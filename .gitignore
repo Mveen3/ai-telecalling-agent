@@ -1,0 +1,39 @@
+Ref_docs/*
+CLAUDE.md
+
+# --- Private working files: never commit ---
+z.txt
+
+# --- Secrets: never commit ---
+.env
+.env.*
+!.env.example
+kaggle.json
+.hidden/
+
+# --- Local tooling ---
+.venv/
+.claude/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.ipynb_checkpoints/
+.vscode/
+.idea/
+
+# --- Runtime outputs (curated samples in outputs/samples/ are committed) ---
+outputs/*
+!outputs/samples/
+
+# --- SQLite runtime store ---
+*.db
+*.db-wal
+*.db-shm
+
+# --- Model and download caches ---
+.cache/
+models/
+hf_cache/
+pretrained_models/

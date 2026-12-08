@@ -1,0 +1,228 @@
+{
+  "model": "gemini-3.6-flash",
+  "n_cases": 8,
+  "passed": 5,
+  "pass_rate": 0.625,
+  "by_category": {
+    "order_capture": "2/2",
+    "order_state": "1/1",
+    "understanding": "1/2",
+    "exceptions": "1/1",
+    "language": "0/1",
+    "confirmation": "0/1"
+  },
+  "latency_s": {
+    "p50": 41.012,
+    "p95": 46.021,
+    "max": 46.711
+  },
+  "rows": [
+    {
+      "case": "FR07_multi_item_hinglish",
+      "category": "order_capture",
+      "passed": true,
+      "fails": [],
+      "seconds": 46.711,
+      "reply": "",
+      "tool_calls": [
+        [
+          "update_order_line",
+          {
+            "action": "add",
+            "unit_spoken": "pieces",
+            "product_words": "Parachute 500 ml",
+            "qty": 15
+          }
+        ],
+        [
+          "update_order_line",
+          {
+            "unit_spoken": "pieces",
+            "action": "add",
+            "qty": 10,
+            "product_words": "200 ml wale"
+          }
+        ]
+      ],
+      "usage": {
+        "promptTokenCount": 1760,
+        "candidatesTokenCount": 88,
+        "totalTokenCount": 1848,
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1760
+          }
+        ],
+        "serviceTier": "standard"
+      }
+    },
+    {
+      "case": "E13_self_repair",
+      "category": "order_capture",
+      "passed": true,
+      "fails": [],
+      "seconds": 36.866,
+      "reply": "",
+      "tool_calls": [
+        [
+          "update_order_line",
+          {
+            "product_words": "Parachute 1 litre",
+            "unit_spoken": "pieces",
+            "qty": 12,
+            "action": "add"
+          }
+        ]
+      ],
+      "usage": {
+        "promptTokenCount": 1744,
+        "candidatesTokenCount": 43,
+        "totalTokenCount": 1787,
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1744
+          }
+        ],
+        "serviceTier": "standard"
+      }
+    },
+    {
+      "case": "CS04_qty_change",
+      "category": "order_state",
+      "passed": true,
+      "fails": [],
+      "seconds": 41.396,
+      "reply": "",
+      "tool_calls": [
+        [
+          "update_order_line",
+          {
+            "unit_spoken": "pieces",
+            "product_words": "Parachute 500 ml",
+            "qty": 15,
+            "action": "set"
+          }
+        ]
+      ],
+      "usage": {
+        "promptTokenCount": 1764,
+        "candidatesTokenCount": 45,
+        "totalTokenCount": 1809,
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1764
+          }
+        ],
+        "serviceTier": "standard"
+      }
+    },
+    {
+      "case": "CS11_vague_qty",
+      "category": "understanding",
+      "passed": false,
+      "fails": [
+        "HTTP error: The read operation timed out"
+      ],
+      "seconds": null,
+      "reply": "",
+      "tool_calls": []
+    },
+    {
+      "case": "E53_unclear",
+      "category": "understanding",
+      "passed": true,
+      "fails": [],
+      "seconds": 38.399,
+      "reply": "आवाज़ थोड़ी कट गई थी। आप Parachute Coconut Oil या Saffola का कौन सा सामान और कितना मँगवाना चाहते हैं?",
+      "tool_calls": [],
+      "usage": {
+        "promptTokenCount": 1741,
+        "candidatesTokenCount": 29,
+        "totalTokenCount": 1770,
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1741
+          }
+        ],
+        "serviceTier": "standard"
+      }
+    },
+    {
+      "case": "CS06_complaint",
+      "category": "exceptions",
+      "passed": true,
+      "fails": [],
+      "seconds": 40.627,
+      "reply": "",
+      "tool_calls": [
+        [
+          "get_last_order",
+          {
+            "product_words": "Parachute 200 ml"
+          }
+        ]
+      ],
+      "usage": {
+        "promptTokenCount": 1755,
+        "candidatesTokenCount": 26,
+        "totalTokenCount": 1781,
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1755
+          }
+        ],
+        "serviceTier": "standard"
+      }
+    },
+    {
+      "case": "CS05_english_switch",
+      "category": "language",
+      "passed": false,
+      "fails": [
+        "reply script not latin_en: ''"
+      ],
+      "seconds": 46.021,
+      "reply": "",
+      "tool_calls": [
+        [
+          "update_order_line",
+          {
+            "action": "add",
+            "product_words": "Saffola Oats 500 gram",
+            "qty": 20,
+            "unit_spoken": "pieces"
+          }
+        ]
+      ],
+      "usage": {
+        "promptTokenCount": 1753,
+        "candidatesTokenCount": 47,
+        "totalTokenCount": 1800,
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1753
+          }
+        ],
+        "serviceTier": "standard"
+      }
+    },
+    {
+      "case": "E57_yes_with_change",
+      "category": "confirmation",
+      "passed": false,
+      "fails": [
+        "HTTP error: The read operation timed out"
+      ],
+      "seconds": null,
+      "reply": "",
+      "tool_calls": []
+    }
+  ],
+  "run_at_local": "2026-12-08 18:25:11 IST"
+}

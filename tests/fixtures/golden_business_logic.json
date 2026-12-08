@@ -1,0 +1,1337 @@
+{
+  "as_of": "2026-11-20",
+  "config": {
+    "due_threshold": 1.0,
+    "replenish_candidate_threshold": 0.8,
+    "safety_days": 7,
+    "clamp_multiplier": 1.5,
+    "sanity_multiplier": 3,
+    "sanity_min_units": 6,
+    "w_urgency": 35,
+    "w_value": 25,
+    "w_opportunity": 15,
+    "w_relationship": 15,
+    "w_recency": 10,
+    "stock_block_penalty": 20,
+    "recency_norm_days": 14,
+    "knn_k": 10,
+    "peer_min_adoption": 0.6,
+    "peer_min_lift_over_base": 0.1
+  },
+  "planner": {
+    "10:00-12:00": {
+      "window": "10:00-12:00",
+      "as_of": "2026-11-20",
+      "eligible": 12,
+      "plan": [
+        {
+          "retailer": "R021",
+          "window": "10:00-12:00",
+          "score": 62.65,
+          "components": {
+            "urgency": 0.602,
+            "value": 0.777,
+            "opportunity": 0.809,
+            "relationship": 0.0,
+            "recency": 1.0,
+            "oos_penalty_share": 0.0
+          },
+          "reasons": [
+            "5 of 10 SKUs due; top: Nihar Naturals Coconut Oil 500 ml (1.47), Saffola Active 1 litre (1.44), Saffola Gold 1 litre (1.32)",
+            "typical order Rs 8,109 (Medium segment)",
+            "6 in-stock cross-sell candidate(s)"
+          ]
+        },
+        {
+          "retailer": "R078",
+          "window": "10:00-12:00",
+          "score": 61.04,
+          "components": {
+            "urgency": 0.8,
+            "value": 0.45,
+            "opportunity": 0.786,
+            "relationship": 0.0,
+            "recency": 1.0,
+            "oos_penalty_share": 0.0
+          },
+          "reasons": [
+            "6 of 10 SKUs due; top: Parachute Coconut Oil 200 ml (2.47), Saffola Oats 1 kg (2.28), Saffola Active 1 litre (1.80)",
+            "typical order Rs 6,263 (Medium segment)",
+            "8 in-stock cross-sell candidate(s)"
+          ]
+        },
+        {
+          "retailer": "R056",
+          "window": "10:00-12:00",
+          "score": 58.29,
+          "components": {
+            "urgency": 0.85,
+            "value": 0.142,
+            "opportunity": 1.0,
+            "relationship": 0.0,
+            "recency": 1.0,
+            "oos_penalty_share": 0.0
+          },
+          "reasons": [
+            "7 of 10 SKUs due; top: Saffola Masala Oats 40 g (2.53), Livon Serum 50 ml (1.95), Parachute Advansed Jasmine 200 ml (1.91)",
+            "typical order Rs 2,188 (Low segment)",
+            "9 in-stock cross-sell candidate(s)"
+          ]
+        },
+        {
+          "retailer": "R027",
+          "window": "10:00-12:00",
+          "score": 57.68,
+          "components": {
+            "urgency": 0.7,
+            "value": 0.636,
+            "opportunity": 0.486,
+            "relationship": 0.0,
+            "recency": 1.0,
+            "oos_penalty_share": 0.0
+          },
+          "reasons": [
+            "4 of 10 SKUs due; top: Parachute Hair Cream 100 g (2.46), Saffola Active 1 litre (2.46), Nihar Naturals Coconut Oil 500 ml (1.79)",
+            "typical order Rs 10,668 (High segment)",
+            "5 in-stock cross-sell candidate(s)"
+          ]
+        },
+        {
+          "retailer": "R091",
+          "window": "10:00-12:00",
+          "score": 51.83,
+          "components": {
+            "urgency": 0.617,
+            "value": 0.668,
+            "opportunity": 0.234,
+            "relationship": 0.0,
+            "recency": 1.0,
+            "oos_penalty_share": 0.0
+          },
+          "reasons": [
+            "4 of 10 SKUs due; top: Parachute Advansed Jasmine 200 ml (1.93), Nihar Naturals Coconut Oil 500 ml (1.75), Nihar Naturals Coconut Oil 200 ml (1.33)",
+            "typical order Rs 7,506 (Medium segment)",
+            "5 in-stock cross-sell candidate(s)"
+          ]
+        }
+      ],
+      "suppressed": []
+    },
+    "12:00-14:00": {
+      "window": "12:00-14:00",
+      "as_of": "2026-11-20",
+      "eligible": 28,
+      "plan": [
+        {
+          "retailer": "R039",
+          "window": "12:00-14:00",
+          "score": 68.17,
+          "components": {
+            "urgency": 0.8,
+            "value": 0.855,
+            "opportunity": 0.586,
+            "relationship": 0.0,
+            "recency": 1.0,
+            "oos_penalty_share": 0.0
+          },
+          "reasons": [
+            "6 of 10 SKUs due; top: Parachute Coconut Oil 200 ml (2.33), Parachute Advansed Aloe Vera 200 ml (2.14), Saffola Oats 1 kg (1.78)",
+            "typical order Rs 8,601 (Medium segment)",
+            "7 in-stock cross-sell candidate(s)"
+          ]
+        },
+        {
+          "retailer": "R068",
+          "window": "12:00-14:00",
+          "score": 66.55,
+          "components": {
+            "urgency": 0.75,
+            "value": 0.612,
+            "opportunity": 1.0,
+            "relationship": 0.0,
+            "recency": 1.0,
+            "oos_penalty_share": 0.0
+          },
+          "reasons": [
+            "5 of 10 SKUs due; top: Set Wet Deodorant 150 ml (3.00), Livon Serum 100 ml (1.93), Saffola Gold 5 litre (1.27)",
+            "typical order Rs 4,167 (Low segment)",
+            "5 in-stock cross-sell candidate(s)"
+          ]
+        },
+        {
+          "retailer": "R014",
+          "window": "12:00-14:00",
+          "score": 63.13,
+          "components": {
+            "urgency": 0.647,
+            "value": 1.0,
+            "opportunity": 0.366,
+            "relationship": 0.0,
+            "recency": 1.0,
+            "oos_penalty_share": 0.0
+          },
+          "reasons": [
+            "5 of 10 SKUs due; top: Parachute Coconut Oil 500 ml (1.67), Saffola Masala Oats 40 g (1.62), Parachute Coconut Oil 200 ml (1.48)",
+            "typical order Rs 17,615 (High segment)",
+            "6 in-stock cross-sell candidate(s)"
+          ]
+        },
+        {
+          "retailer": "R066",
+          "window": "12:00-14:00",
+          "score": 59.02,
+          "components": {
+            "urgency": 0.599,
+            "value": 0.793,
+            "opportunity": 0.548,
+            "relationship": 0.0,
+            "recency": 1.0,
+            "oos_penalty_share": 0.0
+          },
+          "reasons": [
+            "4 of 10 SKUs due; top: Nihar Naturals Coconut Oil 500 ml (2.20), Parachute Coconut Oil 1 litre (1.35), Parachute Advansed Jasmine 200 ml (1.24)",
+            "typical order Rs 8,378 (Medium segment)",
+            "6 in-stock cross-sell candidate(s)"
+          ]
+        },
+        {
+          "retailer": "R022",
+          "window": "12:00-14:00",
+          "score": 58.84,
+          "components": {
+            "urgency": 0.9,
+            "value": 0.094,
+            "opportunity": 1.0,
+            "relationship": 0.0,
+            "recency": 1.0,
+            "oos_penalty_share": 0.0
+          },
+          "reasons": [
+            "8 of 10 SKUs due; top: Set Wet Hair Gel 250 g (2.87), Parachute Coconut Oil 500 ml (2.67), Saffola Active 1 litre (1.80)",
+            "typical order Rs 1,219 (Rural / Semi-urban segment)",
+            "9 in-stock cross-sell candidate(s)"
+          ]
+        }
+      ],
+      "suppressed": [
+        {
+          "retailer": "R025",
+          "reason": "DO_NOT_CALL"
+        }
+      ]
+    },
+    "15:00-17:00": {
+      "window": "15:00-17:00",
+      "as_of": "2026-11-20",
+      "eligible": 18,
+      "plan": [
+        {
+          "retailer": "R079",
+          "window": "15:00-17:00",
+          "score": 66.93,
+          "components": {
+            "urgency": 0.781,
+            "value": 0.583,
+            "opportunity": 1.0,
+            "relationship": 0.0,
+            "recency": 1.0,
+            "oos_penalty_share": 0.0
+          },
+          "reasons": [
+            "6 of 10 SKUs due; top: Saffola Gold 5 litre (2.46), Nihar Naturals Coconut Oil 200 ml (2.05), Saffola Masala Oats 40 g (1.27)",
+            "typical order Rs 4,161 (Low segment)",
+            "8 in-stock cross-sell candidate(s)"
+          ]
+        },
+        {
+          "retailer": "R087",
+          "window": "15:00-17:00",
+          "score": 65.82,
+          "components": {
+            "urgency": 0.8,
+            "value": 0.513,
+            "opportunity": 1.0,
+            "relationship": 0.0,
+            "recency": 1.0,
+            "oos_penalty_share": 0.0
+          },
+          "reasons": [
+            "6 of 10 SKUs due; top: Set Wet Hair Gel 250 g (2.51), Nihar Naturals Coconut Oil 200 ml (2.21), Parachute Advansed Jasmine 200 ml (1.44)",
+            "typical order Rs 6,374 (Medium segment)",
+            "6 in-stock cross-sell candidate(s)"
+          ]
+        },
+        {
+          "retailer": "R013",
+          "window": "15:00-17:00",
+          "score": 60.76,
+          "components": {
+            "urgency": 0.542,
+            "value": 0.871,
+            "opportunity": 1.0,
+            "relationship": 0.0,
+            "recency": 1.0,
+            "oos_penalty_share": 0.25
+          },
+          "reasons": [
+            "4 of 10 SKUs due; top: Parachute Hair Cream 100 g (1.54), Saffola Gold 5 litre (1.52), Livon Serum 50 ml (1.05)",
+            "1 due SKU(s) out of stock at D002 (penalty)",
+            "typical order Rs 8,616 (Medium segment)",
+            "4 in-stock cross-sell candidate(s)"
+          ]
+        },
+        {
+          "retailer": "R093",
+          "window": "15:00-17:00",
+          "score": 60.45,
+          "components": {
+            "urgency": 0.817,
+            "value": 0.622,
+            "opportunity": 0.422,
+            "relationship": 0.0,
+            "recency": 1.0,
+            "oos_penalty_share": 0.0
+          },
+          "reasons": [
+            "7 of 10 SKUs due; top: Livon Serum 100 ml (2.40), Livon Serum 50 ml (1.80), Saffola Peanut Butter 340 g (1.40)",
+            "typical order Rs 6,997 (Medium segment)",
+            "8 in-stock cross-sell candidate(s)"
+          ]
+        },
+        {
+          "retailer": "R080",
+          "window": "15:00-17:00",
+          "score": 53.97,
+          "components": {
+            "urgency": 0.562,
+            "value": 0.818,
+            "opportunity": 0.256,
+            "relationship": 0.0,
+            "recency": 1.0,
+            "oos_penalty_share": 0.0
+          },
+          "reasons": [
+            "4 of 10 SKUs due; top: Parachute Advansed Jasmine 200 ml (1.79), Saffola Active 1 litre (1.37), Parachute Coconut Oil 500 ml (1.19)",
+            "typical order Rs 13,413 (High segment)",
+            "5 in-stock cross-sell candidate(s)"
+          ]
+        }
+      ],
+      "suppressed": [
+        {
+          "retailer": "R001",
+          "reason": "DO_NOT_CALL"
+        }
+      ]
+    },
+    "17:00-19:00": {
+      "window": "17:00-19:00",
+      "as_of": "2026-11-20",
+      "eligible": 39,
+      "plan": [
+        {
+          "retailer": "R074",
+          "window": "17:00-19:00",
+          "score": 71.56,
+          "components": {
+            "urgency": 0.85,
+            "value": 0.672,
+            "opportunity": 1.0,
+            "relationship": 0.0,
+            "recency": 1.0,
+            "oos_penalty_share": 0.0
+          },
+          "reasons": [
+            "7 of 10 SKUs due; top: Saffola Peanut Butter 340 g (2.15), Saffola Oats 1 kg (2.13), Parachute Advansed Aloe Vera 200 ml (1.86)",
+            "typical order Rs 10,922 (High segment)",
+            "8 in-stock cross-sell candidate(s)"
+          ]
+        },
+        {
+          "retailer": "R083",
+          "window": "17:00-19:00",
+          "score": 64.45,
+          "components": {
+            "urgency": 0.709,
+            "value": 0.918,
+            "opportunity": 0.447,
+            "relationship": 0.0,
+            "recency": 1.0,
+            "oos_penalty_share": 0.0
+          },
+          "reasons": [
+            "5 of 10 SKUs due; top: Saffola Gold 1 litre (2.93), Parachute Coconut Oil 1 litre (1.31), Saffola Active 1 litre (1.26)",
+            "typical order Rs 8,812 (Medium segment)",
+            "6 in-stock cross-sell candidate(s)"
+          ]
+        },
+        {
+          "retailer": "R063",
+          "window": "17:00-19:00",
+          "score": 63.79,
+          "components": {
+            "urgency": 0.842,
+            "value": 0.373,
+            "opportunity": 1.0,
+            "relationship": 0.0,
+            "recency": 1.0,
+            "oos_penalty_share": 0.0
+          },
+          "reasons": [
+            "7 of 10 SKUs due; top: Saffola Gold 1 litre (2.16), Set Wet Hair Gel 250 g (2.05), Parachute Hair Cream 100 g (1.70)",
+            "typical order Rs 5,707 (Medium segment)",
+            "9 in-stock cross-sell candidate(s)"
+          ]
+        },
+        {
+          "retailer": "R051",
+          "window": "17:00-19:00",
+          "score": 63.59,
+          "components": {
+            "urgency": 0.9,
+            "value": 0.297,
+            "opportunity": 0.978,
+            "relationship": 0.0,
+            "recency": 1.0,
+            "oos_penalty_share": 0.0
+          },
+          "reasons": [
+            "8 of 10 SKUs due; top: Saffola Active 1 litre (3.90), Saffola Masala Oats 40 g (2.05), Set Wet Deodorant 150 ml (1.60)",
+            "typical order Rs 3,018 (Low segment)",
+            "10 in-stock cross-sell candidate(s)"
+          ]
+        },
+        {
+          "retailer": "R100",
+          "window": "17:00-19:00",
+          "score": 63.09,
+          "components": {
+            "urgency": 0.8,
+            "value": 0.404,
+            "opportunity": 1.0,
+            "relationship": 0.0,
+            "recency": 1.0,
+            "oos_penalty_share": 0.0
+          },
+          "reasons": [
+            "6 of 10 SKUs due; top: Parachute Coconut Oil 1 litre (3.33), Saffola Gold 5 litre (2.75), Parachute Hair Cream 100 g (1.33)",
+            "typical order Rs 5,774 (Medium segment)",
+            "6 in-stock cross-sell candidate(s)"
+          ]
+        }
+      ],
+      "suppressed": [
+        {
+          "retailer": "R082",
+          "reason": "DO_NOT_CALL"
+        }
+      ]
+    }
+  },
+  "retailers": {
+    "R059": {
+      "replenishment": [
+        {
+          "sku": "P013",
+          "name": "Livon Serum 50 ml",
+          "due_ratio": 1.425,
+          "is_due": true,
+          "stock": 116,
+          "last": 8,
+          "days_since": 38,
+          "cover_days": 26.7,
+          "target": 10.1,
+          "est_on_hand": 0.0,
+          "raw": 11,
+          "cap": 14,
+          "suggested": 11,
+          "line_value_inr": 924,
+          "rank_key": 1316.7,
+          "reason": "DUE_REPLENISH"
+        },
+        {
+          "sku": "P016",
+          "name": "Parachute Hair Cream 100 g",
+          "due_ratio": 1.5,
+          "is_due": true,
+          "stock": 30,
+          "last": 6,
+          "days_since": 45,
+          "cover_days": 30.0,
+          "target": 7.4,
+          "est_on_hand": 0.0,
+          "raw": 8,
+          "cap": 11,
+          "suggested": 8,
+          "line_value_inr": 608,
+          "rank_key": 912.0,
+          "reason": "DUE_REPLENISH"
+        },
+        {
+          "sku": "P008",
+          "name": "Saffola Active 1 litre",
+          "due_ratio": 2.8,
+          "is_due": true,
+          "stock": 154,
+          "last": 1,
+          "days_since": 42,
+          "cover_days": 15.0,
+          "target": 1.47,
+          "est_on_hand": 0.0,
+          "raw": 2,
+          "cap": 2,
+          "suggested": 2,
+          "line_value_inr": 312,
+          "rank_key": 873.6,
+          "reason": "DUE_REPLENISH"
+        },
+        {
+          "sku": "P014",
+          "name": "Set Wet Hair Gel 250 g",
+          "due_ratio": 1.033,
+          "is_due": true,
+          "stock": 33,
+          "last": 5,
+          "days_since": 31,
+          "cover_days": 30.0,
+          "target": 6.17,
+          "est_on_hand": 0.0,
+          "raw": 7,
+          "cap": 8,
+          "suggested": 7,
+          "line_value_inr": 700,
+          "rank_key": 723.3,
+          "reason": "DUE_REPLENISH"
+        },
+        {
+          "sku": "P009",
+          "name": "Saffola Oats 500 g",
+          "due_ratio": 0.8,
+          "is_due": false,
+          "stock": 63,
+          "last": 3,
+          "days_since": 24,
+          "cover_days": 30.0,
+          "target": 3.7,
+          "est_on_hand": 0.6,
+          "raw": 4,
+          "cap": 5,
+          "suggested": 4,
+          "line_value_inr": 608,
+          "rank_key": 486.4,
+          "reason": "NEARLY_DUE_REPLENISH"
+        }
+      ],
+      "cross_sell_given_todays_order": {
+        "todays_brands": [
+          "Parachute"
+        ],
+        "candidates": [
+          {
+            "sku": "P013",
+            "name": "Livon Serum 50 ml",
+            "reason": "HISTORY_DUE_OTHER_CATEGORY",
+            "tier": 1,
+            "qty": 11,
+            "stock": 116,
+            "value_inr": 924,
+            "note": "last 8, 38 days ago, due 1.43",
+            "margin_per_unit_inr": 21
+          },
+          {
+            "sku": "P014",
+            "name": "Set Wet Hair Gel 250 g",
+            "reason": "HISTORY_DUE_OTHER_CATEGORY",
+            "tier": 1,
+            "qty": 7,
+            "stock": 33,
+            "value_inr": 700,
+            "note": "last 5, 31 days ago, due 1.03",
+            "margin_per_unit_inr": 25
+          },
+          {
+            "sku": "P008",
+            "name": "Saffola Active 1 litre",
+            "reason": "HISTORY_DUE_OTHER_CATEGORY",
+            "tier": 1,
+            "qty": 2,
+            "stock": 154,
+            "value_inr": 312,
+            "note": "last 1, 42 days ago, due 2.80",
+            "margin_per_unit_inr": 39
+          },
+          {
+            "sku": "P011",
+            "name": "Saffola Masala Oats 40 g",
+            "reason": "HISTORY_DUE_OTHER_CATEGORY",
+            "tier": 1,
+            "qty": 4,
+            "stock": 51,
+            "value_inr": 64,
+            "note": "last 3, 38 days ago, due 1.69",
+            "margin_per_unit_inr": 4
+          }
+        ]
+      },
+      "label": "No clear opportunity",
+      "label_premise": [
+        false,
+        "no label opportunity"
+      ],
+      "cross_sell_after_S2_P003_offered": [
+        {
+          "sku": "P013",
+          "name": "Livon Serum 50 ml",
+          "reason": "HISTORY_DUE_OTHER_CATEGORY",
+          "tier": 1,
+          "qty": 11,
+          "stock": 116,
+          "value_inr": 924,
+          "note": "last 8, 38 days ago, due 1.43",
+          "margin_per_unit_inr": 21
+        },
+        {
+          "sku": "P014",
+          "name": "Set Wet Hair Gel 250 g",
+          "reason": "HISTORY_DUE_OTHER_CATEGORY",
+          "tier": 1,
+          "qty": 7,
+          "stock": 33,
+          "value_inr": 700,
+          "note": "last 5, 31 days ago, due 1.03",
+          "margin_per_unit_inr": 25
+        },
+        {
+          "sku": "P008",
+          "name": "Saffola Active 1 litre",
+          "reason": "HISTORY_DUE_OTHER_CATEGORY",
+          "tier": 1,
+          "qty": 2,
+          "stock": 154,
+          "value_inr": 312,
+          "note": "last 1, 42 days ago, due 2.80",
+          "margin_per_unit_inr": 39
+        },
+        {
+          "sku": "P011",
+          "name": "Saffola Masala Oats 40 g",
+          "reason": "HISTORY_DUE_OTHER_CATEGORY",
+          "tier": 1,
+          "qty": 4,
+          "stock": 51,
+          "value_inr": 64,
+          "note": "last 3, 38 days ago, due 1.69",
+          "margin_per_unit_inr": 4
+        }
+      ]
+    },
+    "R064": {
+      "replenishment": [
+        {
+          "sku": "P003",
+          "name": "Parachute Coconut Oil 1 litre",
+          "due_ratio": 1.089,
+          "is_due": true,
+          "stock": 136,
+          "last": 9,
+          "days_since": 21,
+          "cover_days": 19.3,
+          "target": 12.27,
+          "est_on_hand": 0.0,
+          "raw": 13,
+          "cap": 14,
+          "suggested": 13,
+          "line_value_inr": 4264,
+          "rank_key": 4643.0,
+          "reason": "DUE_REPLENISH"
+        },
+        {
+          "sku": "P001",
+          "name": "Parachute Coconut Oil 500 ml",
+          "due_ratio": 1.896,
+          "is_due": true,
+          "stock": 26,
+          "last": 9,
+          "days_since": 32,
+          "cover_days": 16.9,
+          "target": 12.73,
+          "est_on_hand": 0.0,
+          "raw": 13,
+          "cap": 26,
+          "suggested": 13,
+          "line_value_inr": 2288,
+          "rank_key": 4338.7,
+          "reason": "DUE_REPLENISH"
+        },
+        {
+          "sku": "P018",
+          "name": "Nihar Naturals Coconut Oil 500 ml",
+          "due_ratio": 1.655,
+          "is_due": true,
+          "stock": 43,
+          "last": 11,
+          "days_since": 42,
+          "cover_days": 25.4,
+          "target": 14.03,
+          "est_on_hand": 0.0,
+          "raw": 15,
+          "cap": 20,
+          "suggested": 15,
+          "line_value_inr": 2220,
+          "rank_key": 3673.1,
+          "reason": "DUE_REPLENISH"
+        },
+        {
+          "sku": "P006",
+          "name": "Saffola Gold 1 litre",
+          "due_ratio": 1.6,
+          "is_due": true,
+          "stock": 19,
+          "last": 9,
+          "days_since": 27,
+          "cover_days": 16.9,
+          "target": 12.73,
+          "est_on_hand": 0.0,
+          "raw": 13,
+          "cap": 19,
+          "suggested": 13,
+          "line_value_inr": 2184,
+          "rank_key": 3494.4,
+          "reason": "DUE_REPLENISH"
+        },
+        {
+          "sku": "P009",
+          "name": "Saffola Oats 500 g",
+          "due_ratio": 0.967,
+          "is_due": false,
+          "stock": 8,
+          "last": 14,
+          "days_since": 29,
+          "cover_days": 30.0,
+          "target": 17.27,
+          "est_on_hand": 0.47,
+          "raw": 17,
+          "cap": 8,
+          "suggested": 8,
+          "line_value_inr": 1216,
+          "rank_key": 1175.5,
+          "reason": "NEARLY_DUE_REPLENISH"
+        }
+      ],
+      "cross_sell_given_todays_order": {
+        "todays_brands": [
+          "Parachute"
+        ],
+        "candidates": [
+          {
+            "sku": "P006",
+            "name": "Saffola Gold 1 litre",
+            "reason": "HISTORY_DUE_OTHER_CATEGORY",
+            "tier": 1,
+            "qty": 13,
+            "stock": 19,
+            "value_inr": 2184,
+            "note": "last 9, 27 days ago, due 1.60",
+            "margin_per_unit_inr": 42
+          }
+        ]
+      },
+      "label": "Saffola Gold replenishment",
+      "label_premise": [
+        true,
+        "buys Saffola Gold"
+      ]
+    },
+    "R023": {
+      "replenishment": [
+        {
+          "sku": "P007",
+          "name": "Saffola Gold 5 litre",
+          "due_ratio": 1.773,
+          "is_due": true,
+          "stock": 15,
+          "last": 5,
+          "days_since": 38,
+          "cover_days": 21.4,
+          "target": 6.63,
+          "est_on_hand": 0.0,
+          "raw": 7,
+          "cap": 9,
+          "suggested": 7,
+          "line_value_inr": 5740,
+          "rank_key": 10178.9,
+          "reason": "DUE_REPLENISH"
+        },
+        {
+          "sku": "P018",
+          "name": "Nihar Naturals Coconut Oil 500 ml",
+          "due_ratio": 0.9,
+          "is_due": false,
+          "stock": 36,
+          "last": 10,
+          "days_since": 30,
+          "cover_days": 33.3,
+          "target": 12.1,
+          "est_on_hand": 1.0,
+          "raw": 12,
+          "cap": 17,
+          "suggested": 12,
+          "line_value_inr": 1776,
+          "rank_key": 1598.4,
+          "reason": "NEARLY_DUE_REPLENISH"
+        },
+        {
+          "sku": "P004",
+          "name": "Parachute Advansed Jasmine 200 ml",
+          "due_ratio": 1.653,
+          "is_due": true,
+          "stock": 17,
+          "last": 5,
+          "days_since": 31,
+          "cover_days": 18.8,
+          "target": 6.87,
+          "est_on_hand": 0.0,
+          "raw": 7,
+          "cap": 9,
+          "suggested": 7,
+          "line_value_inr": 672,
+          "rank_key": 1111.0,
+          "reason": "DUE_REPLENISH"
+        },
+        {
+          "sku": "P014",
+          "name": "Set Wet Hair Gel 250 g",
+          "due_ratio": 1.167,
+          "is_due": true,
+          "stock": 100,
+          "last": 4,
+          "days_since": 28,
+          "cover_days": 24.0,
+          "target": 5.17,
+          "est_on_hand": 0.0,
+          "raw": 6,
+          "cap": 9,
+          "suggested": 6,
+          "line_value_inr": 600,
+          "rank_key": 700.0,
+          "reason": "DUE_REPLENISH"
+        },
+        {
+          "sku": "P005",
+          "name": "Parachute Advansed Aloe Vera 200 ml",
+          "due_ratio": 1.05,
+          "is_due": true,
+          "stock": 27,
+          "last": 4,
+          "days_since": 18,
+          "cover_days": 17.1,
+          "target": 5.63,
+          "est_on_hand": 0.0,
+          "raw": 6,
+          "cap": 9,
+          "suggested": 6,
+          "line_value_inr": 600,
+          "rank_key": 630.0,
+          "reason": "DUE_REPLENISH"
+        }
+      ],
+      "cross_sell_given_todays_order": {
+        "todays_brands": [
+          "Parachute"
+        ],
+        "candidates": [
+          {
+            "sku": "P007",
+            "name": "Saffola Gold 5 litre",
+            "reason": "HISTORY_DUE_OTHER_CATEGORY",
+            "tier": 1,
+            "qty": 7,
+            "stock": 15,
+            "value_inr": 5740,
+            "note": "last 5, 38 days ago, due 1.77",
+            "margin_per_unit_inr": 205
+          },
+          {
+            "sku": "P014",
+            "name": "Set Wet Hair Gel 250 g",
+            "reason": "HISTORY_DUE_OTHER_CATEGORY",
+            "tier": 1,
+            "qty": 6,
+            "stock": 100,
+            "value_inr": 600,
+            "note": "last 4, 28 days ago, due 1.17",
+            "margin_per_unit_inr": 25
+          },
+          {
+            "sku": "P013",
+            "name": "Livon Serum 50 ml",
+            "reason": "PREFERRED_BRAND_NEVER_BOUGHT",
+            "tier": 3,
+            "qty": 5,
+            "stock": 5,
+            "value_inr": 420,
+            "note": "prefers Livon, never ordered it",
+            "margin_per_unit_inr": 21
+          }
+        ]
+      },
+      "label": "Parachute 200 ml to 500 ml trade-up",
+      "label_premise": [
+        false,
+        "premise false (no P002, or already buys P001)"
+      ]
+    },
+    "R043": {
+      "replenishment": [
+        {
+          "sku": "P019",
+          "name": "Saffola Honey 500 g",
+          "due_ratio": 2.493,
+          "is_due": true,
+          "stock": 124,
+          "last": 10,
+          "days_since": 44,
+          "cover_days": 17.6,
+          "target": 13.97,
+          "est_on_hand": 0.0,
+          "raw": 14,
+          "cap": 21,
+          "suggested": 14,
+          "line_value_inr": 2520,
+          "rank_key": 6283.2,
+          "reason": "DUE_REPLENISH"
+        },
+        {
+          "sku": "P013",
+          "name": "Livon Serum 50 ml",
+          "due_ratio": 0.971,
+          "is_due": false,
+          "stock": 168,
+          "last": 33,
+          "days_since": 31,
+          "cover_days": 31.9,
+          "target": 40.23,
+          "est_on_hand": 0.97,
+          "raw": 40,
+          "cap": 50,
+          "suggested": 40,
+          "line_value_inr": 3360,
+          "rank_key": 3261.6,
+          "reason": "NEARLY_DUE_REPLENISH"
+        },
+        {
+          "sku": "P016",
+          "name": "Parachute Hair Cream 100 g",
+          "due_ratio": 2.073,
+          "is_due": true,
+          "stock": 17,
+          "last": 11,
+          "days_since": 36,
+          "cover_days": 17.4,
+          "target": 15.43,
+          "est_on_hand": 0.0,
+          "raw": 16,
+          "cap": 17,
+          "suggested": 16,
+          "line_value_inr": 1216,
+          "rank_key": 2520.4,
+          "reason": "DUE_REPLENISH"
+        },
+        {
+          "sku": "P017",
+          "name": "Nihar Naturals Coconut Oil 200 ml",
+          "due_ratio": 0.86,
+          "is_due": false,
+          "stock": 15,
+          "last": 31,
+          "days_since": 32,
+          "cover_days": 37.2,
+          "target": 36.83,
+          "est_on_hand": 4.33,
+          "raw": 33,
+          "cap": 15,
+          "suggested": 15,
+          "line_value_inr": 1140,
+          "rank_key": 980.6,
+          "reason": "NEARLY_DUE_REPLENISH"
+        }
+      ],
+      "cross_sell_given_todays_order": {
+        "todays_brands": [],
+        "candidates": [
+          {
+            "sku": "P019",
+            "name": "Saffola Honey 500 g",
+            "reason": "HISTORY_DUE_OTHER_CATEGORY",
+            "tier": 1,
+            "qty": 14,
+            "stock": 124,
+            "value_inr": 2520,
+            "note": "last 10, 44 days ago, due 2.49",
+            "margin_per_unit_inr": 45
+          },
+          {
+            "sku": "P016",
+            "name": "Parachute Hair Cream 100 g",
+            "reason": "HISTORY_DUE_OTHER_CATEGORY",
+            "tier": 1,
+            "qty": 16,
+            "stock": 17,
+            "value_inr": 1216,
+            "note": "last 11, 36 days ago, due 2.07",
+            "margin_per_unit_inr": 19
+          },
+          {
+            "sku": "P012",
+            "name": "Livon Serum 100 ml",
+            "reason": "PACK_TRADE_UP",
+            "tier": 2,
+            "qty": 17,
+            "stock": 40,
+            "value_inr": 2448,
+            "note": "buys Livon Serum 50 ml (last 33); 17 x Livon Serum 100 ml is about the same volume",
+            "margin_per_unit_inr": 36
+          },
+          {
+            "sku": "P018",
+            "name": "Nihar Naturals Coconut Oil 500 ml",
+            "reason": "PACK_TRADE_UP",
+            "tier": 2,
+            "qty": 12,
+            "stock": 99,
+            "value_inr": 1776,
+            "note": "buys Nihar Naturals Coconut Oil 200 ml (last 31); 12 x Nihar Naturals Coconut Oil 500 ml is about the same volume",
+            "margin_per_unit_inr": 37
+          }
+        ]
+      },
+      "label": "Parachute 200 ml to 500 ml trade-up",
+      "label_premise": [
+        false,
+        "premise false (no P002, or already buys P001)"
+      ]
+    }
+  },
+  "oos_alternatives": {
+    "R059_P001": [
+      {
+        "sku": "P002",
+        "name": "Parachute Coconut Oil 200 ml",
+        "tier": 1,
+        "stock": 14,
+        "bought_before": true,
+        "same_subline": true,
+        "same_pack_size": false
+      },
+      {
+        "sku": "P003",
+        "name": "Parachute Coconut Oil 1 litre",
+        "tier": 1,
+        "stock": 52,
+        "bought_before": false,
+        "same_subline": true,
+        "same_pack_size": false
+      },
+      {
+        "sku": "P005",
+        "name": "Parachute Advansed Aloe Vera 200 ml",
+        "tier": 2,
+        "stock": 59,
+        "bought_before": true,
+        "same_subline": false,
+        "same_pack_size": false
+      },
+      {
+        "sku": "P004",
+        "name": "Parachute Advansed Jasmine 200 ml",
+        "tier": 2,
+        "stock": 145,
+        "bought_before": false,
+        "same_subline": false,
+        "same_pack_size": false
+      },
+      {
+        "sku": "P018",
+        "name": "Nihar Naturals Coconut Oil 500 ml",
+        "tier": 3,
+        "stock": 7,
+        "bought_before": false,
+        "same_subline": true,
+        "same_pack_size": true
+      },
+      {
+        "sku": "P017",
+        "name": "Nihar Naturals Coconut Oil 200 ml",
+        "tier": 3,
+        "stock": 50,
+        "bought_before": false,
+        "same_subline": true,
+        "same_pack_size": false
+      }
+    ],
+    "R064_P002": [
+      {
+        "sku": "P003",
+        "name": "Parachute Coconut Oil 1 litre",
+        "tier": 1,
+        "stock": 136,
+        "bought_before": true,
+        "same_subline": true,
+        "same_pack_size": false
+      },
+      {
+        "sku": "P001",
+        "name": "Parachute Coconut Oil 500 ml",
+        "tier": 1,
+        "stock": 26,
+        "bought_before": true,
+        "same_subline": true,
+        "same_pack_size": false
+      },
+      {
+        "sku": "P005",
+        "name": "Parachute Advansed Aloe Vera 200 ml",
+        "tier": 2,
+        "stock": 91,
+        "bought_before": false,
+        "same_subline": false,
+        "same_pack_size": true
+      },
+      {
+        "sku": "P004",
+        "name": "Parachute Advansed Jasmine 200 ml",
+        "tier": 2,
+        "stock": 15,
+        "bought_before": false,
+        "same_subline": false,
+        "same_pack_size": true
+      },
+      {
+        "sku": "P017",
+        "name": "Nihar Naturals Coconut Oil 200 ml",
+        "tier": 3,
+        "stock": 55,
+        "bought_before": true,
+        "same_subline": true,
+        "same_pack_size": true
+      },
+      {
+        "sku": "P018",
+        "name": "Nihar Naturals Coconut Oil 500 ml",
+        "tier": 3,
+        "stock": 43,
+        "bought_before": true,
+        "same_subline": true,
+        "same_pack_size": false
+      }
+    ],
+    "R043_P006": [
+      {
+        "sku": "P008",
+        "name": "Saffola Active 1 litre",
+        "tier": 2,
+        "stock": 132,
+        "bought_before": false,
+        "same_subline": false,
+        "same_pack_size": true
+      }
+    ],
+    "R019_P009": [
+      {
+        "sku": "P010",
+        "name": "Saffola Oats 1 kg",
+        "tier": 1,
+        "stock": 52,
+        "bought_before": true,
+        "same_subline": true,
+        "same_pack_size": false
+      },
+      {
+        "sku": "P011",
+        "name": "Saffola Masala Oats 40 g",
+        "tier": 2,
+        "stock": 37,
+        "bought_before": false,
+        "same_subline": false,
+        "same_pack_size": false
+      }
+    ],
+    "R016_P005": [
+      {
+        "sku": "P004",
+        "name": "Parachute Advansed Jasmine 200 ml",
+        "tier": 2,
+        "stock": 100,
+        "bought_before": true,
+        "same_subline": true,
+        "same_pack_size": true
+      },
+      {
+        "sku": "P002",
+        "name": "Parachute Coconut Oil 200 ml",
+        "tier": 2,
+        "stock": 10,
+        "bought_before": false,
+        "same_subline": false,
+        "same_pack_size": true
+      },
+      {
+        "sku": "P003",
+        "name": "Parachute Coconut Oil 1 litre",
+        "tier": 2,
+        "stock": 34,
+        "bought_before": true,
+        "same_subline": false,
+        "same_pack_size": false
+      },
+      {
+        "sku": "P001",
+        "name": "Parachute Coconut Oil 500 ml",
+        "tier": 2,
+        "stock": 178,
+        "bought_before": false,
+        "same_subline": false,
+        "same_pack_size": false
+      },
+      {
+        "sku": "P018",
+        "name": "Nihar Naturals Coconut Oil 500 ml",
+        "tier": 3,
+        "stock": 44,
+        "bought_before": false,
+        "same_subline": false,
+        "same_pack_size": false
+      }
+    ],
+    "R041_P015_no_close_alternative": []
+  },
+  "sanity_limits": {
+    "R059_P001": 12,
+    "R059_P002": 18,
+    "R059_P006_no_history": 18,
+    "R023_P001": 6,
+    "R022_P017_floor": 6,
+    "R081_P002": 54
+  },
+  "order_total_limits": {
+    "R059": {
+      "typical_order_value_inr": 4438,
+      "basket_value_inr": 4356,
+      "old_limit_3x_tov_inr": 13314,
+      "limit_inr": 13314,
+      "agent_top3_suggestions_inr": 1844
+    },
+    "R022": {
+      "typical_order_value_inr": 1219,
+      "basket_value_inr": 6724,
+      "old_limit_3x_tov_inr": 3657,
+      "limit_inr": 20172,
+      "agent_top3_suggestions_inr": 8000
+    },
+    "R064": {
+      "typical_order_value_inr": 6267,
+      "basket_value_inr": 16712,
+      "old_limit_3x_tov_inr": 18801,
+      "limit_inr": 50136,
+      "agent_top3_suggestions_inr": 8772
+    }
+  },
+  "suggested_qty_detail": {
+    "R059_P008": {
+      "target": 1.47,
+      "est_on_hand": 0.0,
+      "raw": 2,
+      "cap": 2,
+      "suggested": 2
+    },
+    "R059_P002": {
+      "target": 6.4,
+      "est_on_hand": 2.6,
+      "raw": 4,
+      "cap": 8,
+      "suggested": 4
+    },
+    "R059_P002_retailer_says_4_on_shelf": {
+      "target": 6.4,
+      "est_on_hand": 4.0,
+      "raw": 3,
+      "cap": 8,
+      "suggested": 3
+    },
+    "R064_P006": {
+      "target": 12.73,
+      "est_on_hand": 0.0,
+      "raw": 13,
+      "cap": 19,
+      "suggested": 13
+    },
+    "R024_P014_exact_ceil": {
+      "target": 13.8,
+      "est_on_hand": 7.8,
+      "raw": 6,
+      "cap": 17,
+      "suggested": 6
+    },
+    "R081_P002_stock_clamp": {
+      "target": 19.5,
+      "est_on_hand": 0.0,
+      "raw": 20,
+      "cap": 8,
+      "suggested": 8
+    }
+  },
+  "due_flags": {
+    "R013": {
+      "P009": {
+        "is_due": false,
+        "exact_due_ratio": "11/30",
+        "stock": 0
+      },
+      "P007": {
+        "is_due": true,
+        "exact_due_ratio": "129/85",
+        "stock": 35
+      },
+      "P005": {
+        "is_due": false,
+        "exact_due_ratio": "176/195",
+        "stock": 0
+      },
+      "P017": {
+        "is_due": true,
+        "exact_due_ratio": "1",
+        "stock": 0
+      },
+      "P014": {
+        "is_due": false,
+        "exact_due_ratio": "403/450",
+        "stock": 80
+      },
+      "P002": {
+        "is_due": false,
+        "exact_due_ratio": "39/100",
+        "stock": 10
+      },
+      "P013": {
+        "is_due": true,
+        "exact_due_ratio": "21/20",
+        "stock": 119
+      },
+      "P018": {
+        "is_due": false,
+        "exact_due_ratio": "15/26",
+        "stock": 44
+      },
+      "P004": {
+        "is_due": false,
+        "exact_due_ratio": "38/45",
+        "stock": 100
+      },
+      "P016": {
+        "is_due": true,
+        "exact_due_ratio": "37/24",
+        "stock": 10
+      }
+    }
+  }
+}

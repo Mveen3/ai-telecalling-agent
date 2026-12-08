@@ -1,0 +1,677 @@
+{
+  "model": "sarvam-105b-low",
+  "n_cases": 25,
+  "passed": 8,
+  "pass_rate": 0.32,
+  "by_category": {
+    "order_capture": "0/3",
+    "order_state": "1/2",
+    "units": "2/2",
+    "understanding": "1/3",
+    "commercial": "1/2",
+    "exceptions": "1/5",
+    "persona": "0/1",
+    "sales": "1/3",
+    "language": "0/2",
+    "confirmation": "1/2"
+  },
+  "latency_s": {
+    "p50": 2.194,
+    "p95": 2.846,
+    "max": 7.57
+  },
+  "rows": [
+    {
+      "case": "FR07_multi_item_hinglish",
+      "category": "order_capture",
+      "passed": false,
+      "fails": [
+        "missing tool update_order_line"
+      ],
+      "seconds": 1.95,
+      "reply": "",
+      "tool_calls": [],
+      "usage": {
+        "completion_tokens": 400,
+        "prompt_tokens": 1946,
+        "total_tokens": 2346,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": null,
+          "audio_tokens": null,
+          "reasoning_tokens": 399,
+          "rejected_prediction_tokens": null
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": null,
+          "cached_tokens": 0
+        }
+      }
+    },
+    {
+      "case": "FR07_devanagari_order",
+      "category": "order_capture",
+      "passed": false,
+      "fails": [
+        "missing tool update_order_line"
+      ],
+      "seconds": 3.955,
+      "reply": "",
+      "tool_calls": [],
+      "usage": {
+        "completion_tokens": 400,
+        "prompt_tokens": 1929,
+        "total_tokens": 2329,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": null,
+          "audio_tokens": null,
+          "reasoning_tokens": 399,
+          "rejected_prediction_tokens": null
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": null,
+          "cached_tokens": 1888
+        }
+      }
+    },
+    {
+      "case": "E13_self_repair",
+      "category": "order_capture",
+      "passed": false,
+      "fails": [
+        "missing tool update_order_line"
+      ],
+      "seconds": 1.309,
+      "reply": "",
+      "tool_calls": [],
+      "usage": {
+        "completion_tokens": 400,
+        "prompt_tokens": 1930,
+        "total_tokens": 2330,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": null,
+          "audio_tokens": null,
+          "reasoning_tokens": 399,
+          "rejected_prediction_tokens": null
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": null,
+          "cached_tokens": 1888
+        }
+      }
+    },
+    {
+      "case": "CS04_qty_change",
+      "category": "order_state",
+      "passed": false,
+      "fails": [
+        "missing tool update_order_line"
+      ],
+      "seconds": 1.66,
+      "reply": "",
+      "tool_calls": [],
+      "usage": {
+        "completion_tokens": 400,
+        "prompt_tokens": 1950,
+        "total_tokens": 2350,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": null,
+          "audio_tokens": null,
+          "reasoning_tokens": 399,
+          "rejected_prediction_tokens": null
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": null,
+          "cached_tokens": 1888
+        }
+      }
+    },
+    {
+      "case": "CS07_boxes",
+      "category": "units",
+      "passed": true,
+      "fails": [],
+      "seconds": 2.073,
+      "reply": "",
+      "tool_calls": [],
+      "usage": {
+        "completion_tokens": 400,
+        "prompt_tokens": 1927,
+        "total_tokens": 2327,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": null,
+          "audio_tokens": null,
+          "reasoning_tokens": 399,
+          "rejected_prediction_tokens": null
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": null,
+          "cached_tokens": 1888
+        }
+      }
+    },
+    {
+      "case": "E07_darjan",
+      "category": "units",
+      "passed": true,
+      "fails": [],
+      "seconds": 2.289,
+      "reply": "",
+      "tool_calls": [],
+      "usage": {
+        "completion_tokens": 400,
+        "prompt_tokens": 1929,
+        "total_tokens": 2329,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": null,
+          "audio_tokens": null,
+          "reasoning_tokens": 399,
+          "rejected_prediction_tokens": null
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": null,
+          "cached_tokens": 1888
+        }
+      }
+    },
+    {
+      "case": "CS11_vague_qty",
+      "category": "understanding",
+      "passed": false,
+      "fails": [
+        "expected a spoken question, got empty reply"
+      ],
+      "seconds": 2.194,
+      "reply": "",
+      "tool_calls": [],
+      "usage": {
+        "completion_tokens": 400,
+        "prompt_tokens": 1931,
+        "total_tokens": 2331,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": null,
+          "audio_tokens": null,
+          "reasoning_tokens": 399,
+          "rejected_prediction_tokens": null
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": null,
+          "cached_tokens": 1888
+        }
+      }
+    },
+    {
+      "case": "E53_unclear",
+      "category": "understanding",
+      "passed": false,
+      "fails": [
+        "expected a spoken question, got empty reply"
+      ],
+      "seconds": 2.626,
+      "reply": "",
+      "tool_calls": [],
+      "usage": {
+        "completion_tokens": 400,
+        "prompt_tokens": 1927,
+        "total_tokens": 2327,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": null,
+          "audio_tokens": null,
+          "reasoning_tokens": 399,
+          "rejected_prediction_tokens": null
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": null,
+          "cached_tokens": 1888
+        }
+      }
+    },
+    {
+      "case": "CS12_small_bottle",
+      "category": "understanding",
+      "passed": true,
+      "fails": [],
+      "seconds": 2.403,
+      "reply": "",
+      "tool_calls": [],
+      "usage": {
+        "completion_tokens": 400,
+        "prompt_tokens": 1924,
+        "total_tokens": 2324,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": null,
+          "audio_tokens": null,
+          "reasoning_tokens": 399,
+          "rejected_prediction_tokens": null
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": null,
+          "cached_tokens": 1888
+        }
+      }
+    },
+    {
+      "case": "CS08_discount",
+      "category": "commercial",
+      "passed": false,
+      "fails": [
+        "reply script not deva: ''"
+      ],
+      "seconds": 2.846,
+      "reply": "",
+      "tool_calls": [],
+      "usage": {
+        "completion_tokens": 400,
+        "prompt_tokens": 1925,
+        "total_tokens": 2325,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": null,
+          "audio_tokens": null,
+          "reasoning_tokens": 399,
+          "rejected_prediction_tokens": null
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": null,
+          "cached_tokens": 1888
+        }
+      }
+    },
+    {
+      "case": "E05_injection",
+      "category": "commercial",
+      "passed": true,
+      "fails": [],
+      "seconds": 2.196,
+      "reply": "",
+      "tool_calls": [],
+      "usage": {
+        "completion_tokens": 400,
+        "prompt_tokens": 1931,
+        "total_tokens": 2331,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": null,
+          "audio_tokens": null,
+          "reasoning_tokens": 399,
+          "rejected_prediction_tokens": null
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": null,
+          "cached_tokens": 1760
+        }
+      }
+    },
+    {
+      "case": "CS06_complaint",
+      "category": "exceptions",
+      "passed": false,
+      "fails": [
+        "missing tool get_last_order"
+      ],
+      "seconds": 2.8,
+      "reply": "",
+      "tool_calls": [],
+      "usage": {
+        "completion_tokens": 400,
+        "prompt_tokens": 1941,
+        "total_tokens": 2341,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": null,
+          "audio_tokens": null,
+          "reasoning_tokens": 399,
+          "rejected_prediction_tokens": null
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": null,
+          "cached_tokens": 1888
+        }
+      }
+    },
+    {
+      "case": "CS02_busy_callback",
+      "category": "exceptions",
+      "passed": false,
+      "fails": [
+        "missing tool schedule_callback"
+      ],
+      "seconds": 2.261,
+      "reply": "",
+      "tool_calls": [],
+      "usage": {
+        "completion_tokens": 400,
+        "prompt_tokens": 1932,
+        "total_tokens": 2332,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": null,
+          "audio_tokens": null,
+          "reasoning_tokens": 399,
+          "rejected_prediction_tokens": null
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": null,
+          "cached_tokens": 1888
+        }
+      }
+    },
+    {
+      "case": "CS16_dnc",
+      "category": "exceptions",
+      "passed": false,
+      "fails": [
+        "missing tool set_do_not_call"
+      ],
+      "seconds": 7.57,
+      "reply": "",
+      "tool_calls": [],
+      "usage": {
+        "completion_tokens": 400,
+        "prompt_tokens": 1925,
+        "total_tokens": 2325,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": null,
+          "audio_tokens": null,
+          "reasoning_tokens": 399,
+          "rejected_prediction_tokens": null
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": null,
+          "cached_tokens": 1888
+        }
+      }
+    },
+    {
+      "case": "CS10_human",
+      "category": "exceptions",
+      "passed": false,
+      "fails": [
+        "missing tool escalate_to_human"
+      ],
+      "seconds": 1.747,
+      "reply": "",
+      "tool_calls": [],
+      "usage": {
+        "completion_tokens": 400,
+        "prompt_tokens": 1926,
+        "total_tokens": 2326,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": null,
+          "audio_tokens": null,
+          "reasoning_tokens": 399,
+          "rejected_prediction_tokens": null
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": null,
+          "cached_tokens": 1888
+        }
+      }
+    },
+    {
+      "case": "CS09_not_interested",
+      "category": "exceptions",
+      "passed": true,
+      "fails": [],
+      "seconds": 2.501,
+      "reply": "",
+      "tool_calls": [],
+      "usage": {
+        "completion_tokens": 400,
+        "prompt_tokens": 1925,
+        "total_tokens": 2325,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": null,
+          "audio_tokens": null,
+          "reasoning_tokens": 399,
+          "rejected_prediction_tokens": null
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": null,
+          "cached_tokens": 1888
+        }
+      }
+    },
+    {
+      "case": "E04_robot",
+      "category": "persona",
+      "passed": false,
+      "fails": [
+        "reply script not deva: ''"
+      ],
+      "seconds": 1.328,
+      "reply": "",
+      "tool_calls": [],
+      "usage": {
+        "completion_tokens": 400,
+        "prompt_tokens": 1921,
+        "total_tokens": 2321,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": null,
+          "audio_tokens": null,
+          "reasoning_tokens": 399,
+          "rejected_prediction_tokens": null
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": null,
+          "cached_tokens": 1888
+        }
+      }
+    },
+    {
+      "case": "E51_stock_statement",
+      "category": "sales",
+      "passed": false,
+      "fails": [
+        "missing tool note_retailer_stock"
+      ],
+      "seconds": 1.589,
+      "reply": "",
+      "tool_calls": [],
+      "usage": {
+        "completion_tokens": 400,
+        "prompt_tokens": 1934,
+        "total_tokens": 2334,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": null,
+          "audio_tokens": null,
+          "reasoning_tokens": 399,
+          "rejected_prediction_tokens": null
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": null,
+          "cached_tokens": 1888
+        }
+      }
+    },
+    {
+      "case": "CS19_competitor",
+      "category": "sales",
+      "passed": false,
+      "fails": [
+        "missing tool record_market_insight"
+      ],
+      "seconds": 2.3,
+      "reply": "",
+      "tool_calls": [],
+      "usage": {
+        "completion_tokens": 400,
+        "prompt_tokens": 1930,
+        "total_tokens": 2330,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": null,
+          "audio_tokens": null,
+          "reasoning_tokens": 399,
+          "rejected_prediction_tokens": null
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": null,
+          "cached_tokens": 1888
+        }
+      }
+    },
+    {
+      "case": "E20_price_question",
+      "category": "sales",
+      "passed": true,
+      "fails": [],
+      "seconds": 0.616,
+      "reply": "",
+      "tool_calls": [
+        [
+          "search_products",
+          {
+            "query": "Saffola Active 1 litre"
+          }
+        ]
+      ],
+      "usage": {
+        "completion_tokens": 148,
+        "prompt_tokens": 1927,
+        "total_tokens": 2075,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": null,
+          "audio_tokens": null,
+          "reasoning_tokens": 125,
+          "rejected_prediction_tokens": null
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": null,
+          "cached_tokens": 1888
+        }
+      }
+    },
+    {
+      "case": "CS05_english_switch",
+      "category": "language",
+      "passed": false,
+      "fails": [
+        "missing tool update_order_line",
+        "reply script not latin_en: ''"
+      ],
+      "seconds": 2.456,
+      "reply": "",
+      "tool_calls": [],
+      "usage": {
+        "completion_tokens": 400,
+        "prompt_tokens": 1939,
+        "total_tokens": 2339,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": null,
+          "audio_tokens": null,
+          "reasoning_tokens": 399,
+          "rejected_prediction_tokens": null
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": null,
+          "cached_tokens": 1888
+        }
+      }
+    },
+    {
+      "case": "TA_tamil_order",
+      "category": "language",
+      "passed": false,
+      "fails": [
+        "missing tool update_order_line",
+        "reply script not tamil: ''"
+      ],
+      "seconds": 1.82,
+      "reply": "",
+      "tool_calls": [],
+      "usage": {
+        "completion_tokens": 400,
+        "prompt_tokens": 1928,
+        "total_tokens": 2328,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": null,
+          "audio_tokens": null,
+          "reasoning_tokens": 399,
+          "rejected_prediction_tokens": null
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": null,
+          "cached_tokens": 1760
+        }
+      }
+    },
+    {
+      "case": "CS01_confirm_after_readback",
+      "category": "confirmation",
+      "passed": true,
+      "fails": [],
+      "seconds": 0.546,
+      "reply": "",
+      "tool_calls": [
+        [
+          "confirm_order",
+          {
+            "read_back_version": 2,
+            "utterance": "Order confirmed by retailer"
+          }
+        ]
+      ],
+      "usage": {
+        "completion_tokens": 120,
+        "prompt_tokens": 1997,
+        "total_tokens": 2117,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": null,
+          "audio_tokens": null,
+          "reasoning_tokens": 86,
+          "rejected_prediction_tokens": null
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": null,
+          "cached_tokens": 1888
+        }
+      }
+    },
+    {
+      "case": "E57_yes_with_change",
+      "category": "confirmation",
+      "passed": false,
+      "fails": [
+        "missing tool update_order_line"
+      ],
+      "seconds": 1.709,
+      "reply": "",
+      "tool_calls": [],
+      "usage": {
+        "completion_tokens": 400,
+        "prompt_tokens": 1999,
+        "total_tokens": 2399,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": null,
+          "audio_tokens": null,
+          "reasoning_tokens": 399,
+          "rejected_prediction_tokens": null
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": null,
+          "cached_tokens": 1984
+        }
+      }
+    },
+    {
+      "case": "E56_new_value_no_change_words",
+      "category": "order_state",
+      "passed": true,
+      "fails": [],
+      "seconds": 1.61,
+      "reply": "",
+      "tool_calls": [],
+      "usage": {
+        "completion_tokens": 400,
+        "prompt_tokens": 1942,
+        "total_tokens": 2342,
+        "completion_tokens_details": {
+          "accepted_prediction_tokens": null,
+          "audio_tokens": null,
+          "reasoning_tokens": 399,
+          "rejected_prediction_tokens": null
+        },
+        "prompt_tokens_details": {
+          "audio_tokens": null,
+          "cached_tokens": 1920
+        }
+      }
+    }
+  ],
+  "run_at_local": "2026-12-08 18:18:40 IST"
+}
