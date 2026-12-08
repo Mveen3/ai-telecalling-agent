@@ -128,6 +128,8 @@ Interrupt tools (every phase after OPENING): `log_complaint`, `escalate_to_human
 
 **Move policy.** Each turn, code picks one move (`greet_disclose`, `verify_identity`, `acknowledge`, `ask_stock_level`, `ask_quantity`, `clarify`, `ask_repeat`, `resolve_contradiction`, `recommend_replenishment`, `offer_alternative`, `offer_cross_sell`, `answer_question`, `handle_objection`, `handle_complaint`, `back_off`, `schedule_callback`, `escalate`, `switch_language`, `read_back`, `confirm`, `close`). The LLM phrases it in at most two short sentences and one question. Prompts per phase carry no business logic.
 
+**Rules first, LLM last (D23).** Each turn runs, in order: the language policy; code-decided interrupts (do-not-call, abuse, a request for a person, "are you a robot?"); the answer to the agent's pending question; phase rules (complaint, busy, refusal, discount, competitor, stated stock, price, "bas"); and a deterministic order-line fast path (SKU resolver + quantity parser + cart). Only a turn none of these handle goes to the LLM, whose reply must pass the output rails. Every state-changing reply is a template filled with numbers from code. All six surprise scenarios and all 19 call scenarios pass offline with no LLM at all, which is also how the agent degrades if every provider fails.
+
 **Framework boundary (D02).** `DialogueEngine` is plain Python with no Pipecat imports. One custom Pipecat `FrameProcessor` (`DialogueProcessor`) receives `TranscriptionFrame`s, calls the engine, and emits text for TTS. The text simulator and the tests call the same engine directly, so every scenario runs offline with a scripted LLM.
 
 ## 2.3 Tool contracts
@@ -390,5 +392,6 @@ scripts/       audit_data.py (exists), business_logic_reference.py (exists), pre
 | D20 | Exact arithmetic | Float maths mis-rounds 5 suggestions and 1 due flag | Floats with tolerance | - |
 | D21 | SKU resolver rules (families, units, "Advansed") | Spoken names collide; units differ by SKU | Clarify everything; trust history | Over-asking > 1 per call |
 | D22 | History per SKU with its date; no quantity carry-over to another pack | Orders in the data are per SKU | "The last order" as one basket | - |
+| D23 | Rules first, LLM last: deterministic intents and an order-line fast path before any LLM call; templates for every state-changing reply | Compliance never depends on the model; no LLM latency on common turns; all scenarios pass offline with no LLM | LLM tool calling on every turn | Rules miss > 10% of real utterances in audio replay |
 
 ADRs with the full context for each row are kept in `docs/adr/` as the implementation proceeds.

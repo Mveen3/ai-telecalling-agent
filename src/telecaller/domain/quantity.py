@@ -123,6 +123,9 @@ REPAIR_MARKERS = {"nahi", "nahin", "नहीं", "नही", "no", "sorry", "
 IMPERATIVE_STEMS = {"bhej", "de", "kar", "rakh", "likh", "bata", "daal", "dal", "bhijwa", "mangwa", "bol", "dikha",
                     "le", "chala", "laga", "add", "confirm", "cancel", "hata", "jod", "bana", "bhar",
                     "भेज", "दे", "कर", "रख", "लिख", "बता", "डाल", "भिजवा", "मंगवा", "बोल", "ले", "हटा", "जोड़"}
+#: A number followed by one of these is money or a percentage, not a quantity.
+MONEY_WORDS = {"percent", "%", "pct", "rupaye", "rupay", "rupees", "rs", "₹", "paise", "takka", "रुपये", "रुपए", "प्रतिशत",
+               "टका", "ரூபாய்"}
 #: A number followed by one of these is a time ("ek minute", "5 baje"), not a quantity.
 TIME_WORDS = {"minute", "minutes", "min", "minit", "second", "seconds", "sec", "ghanta", "ghante", "baje", "bajey",
               "din", "hafta", "hafte", "mahina", "mahine", "pm", "am", "o'clock", "मिनट", "सेकंड", "घंटा", "घंटे",
@@ -264,6 +267,9 @@ def parse_quantity(text: str) -> QuantityParse:
             continue
         if i + 1 < len(toks) and toks[i + 1] in TIME_WORDS:
             i += 2  # "ek minute", "5 baje": a time, not a quantity
+            continue
+        if i + 1 < len(toks) and toks[i + 1] in MONEY_WORDS:
+            i += 2  # "5 percent", "100 rupaye": money, never a quantity (CS08)
             continue
         j = i + 1
         # English compounds: "twenty five"
