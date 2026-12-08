@@ -99,6 +99,11 @@ class Session:
     outcome: str | None = None
     ended: bool = False
     started_at: str = ""
+    # The active voice preset (config ``tts.voices``): it fixes the agent's spoken name and the grammatical gender
+    # of first-person verbs ("बोल रही हूँ" vs "बोल रहा हूँ") for every template and the LLM prompt.
+    voice_id: str = "sanchita"
+    agent_name: str = "Sanchita"
+    gender: str = "female"
 
     @property
     def language(self) -> str:
@@ -124,12 +129,16 @@ class DialogueEngine:
         self.detector = LocalLanguageDetector()
 
     # ================================================================== call lifecycle
-    def start(self, retailer_id: str, channel: str = "text_sim") -> tuple[Session, Reply]:
+    def start(self, retailer_id: str, channel: str = "text_sim", voice: str | None = None,
+              call_id: str | None = None) -> tuple[Session, Reply]:
         """Open a call: eligibility, then greeting, AI disclosure, recording notice and identity question.
 
         Args:
             retailer_id: Retailer to call (by ID only).
-            channel: text_sim, voice_webrtc or pstn.
+            channel: text_sim, voice_webrtc, voice_ws or pstn.
+            voice: Voice preset id from ``tts.voices`` (None = the configured default); it sets the agent's name
+                and the grammatical gender of its lines.
+            call_id: An ID created before the call was answered (the console's ring flow), else a new one.
 
         Returns:
             The session and the opening reply.
@@ -141,10 +150,13 @@ class DialogueEngine:
             raise PermissionError(f"{retailer_id} is on the do-not-call list")
         r = self.repo.retailer(retailer_id)
         lang = LANGUAGE_CODES.get(r.preferred_language, "hi-IN")
-        call_id = f"call-{uuid.uuid4().hex[:10]}"
+        call_id = call_id or f"call-{uuid.uuid4().hex[:10]}"
+        voice_id = voice if voice in self.s.tts.voices else self.s.tts.default_voice
+        preset = self.s.tts.preset(voice_id)
         cart = Cart(self.repo, self.s, retailer_id, call_id, channel=channel, language=lang)
         policy = LanguagePolicy(lang, self.s.language_switch.min_confidence, self.s.language_switch.min_content_words)
-        sess = Session(call_id, retailer_id, channel, policy, cart, started_at=self.clock().isoformat())
+        sess = Session(call_id, retailer_id, channel, policy, cart, started_at=self.clock().isoformat(),
+                       voice_id=voice_id, agent_name=preset.agent_name, gender=preset.gender)
         reply = self._ask(sess, "identity", "opening", {"shop": r.retailer_name, "city": r.city}, ["greet_disclose",
                                                                                                     "verify_identity"])
         self._log(sess, "agent", reply.text, reply.moves)
@@ -163,7 +175,7 @@ class DialogueEngine:
             The agent's reply.
         """
         if sess.ended:
-            return Reply(say(sess.language, "closing"), sess.phase, sess.language, end=True)
+            return Reply(self._say(sess, "closing"), sess.phase, sess.language, end=True)
         self._log(sess, "retailer", text, [])
         reply = self._handle(sess, text.strip(), language, confidence)
         if reply.text:
@@ -530,9 +542,9 @@ class DialogueEngine:
         """Implicit confirmation of a captured line, then "anything else?"."""
         sess.unclear_streak = 0
         key = "line_changed" if changed else "line_added"
-        line = say(sess.language, key, **self._names(sess, sku), qty=qty)
+        line = self._say(sess, key, **self._names(sess, sku), qty=qty)
         sess.pending = Pending("more", prompt_key="anything_else")
-        text = f"{line} {say(sess.language, 'anything_else')}"
+        text = f"{line} {self._say(sess, 'anything_else')}"
         return Reply(text, sess.phase, sess.language, moves + ["acknowledge"],
                      [{"tool": "update_order_line", "sku_id": sku, "qty": qty}])
 
@@ -578,7 +590,7 @@ class DialogueEngine:
         if sku is None:
             return self._reprompt(sess, moves + ["answer_question"], prefix="unanswerable")
         p = self.repo.product(sku)
-        facts = say(sess.language, "price_answer", name=p.display_name, mrp=p.mrp_inr, price=p.billing_price_inr,
+        facts = self._say(sess, "price_answer", name=p.display_name, mrp=p.mrp_inr, price=p.billing_price_inr,
                     margin=p.margin_inr)
         rest = self._reprompt(sess, [], prefix="unanswerable").text
         return Reply(f"{facts} {rest}", sess.phase, sess.language, moves + ["answer_question"])
@@ -611,7 +623,7 @@ class DialogueEngine:
         if U.is_negative(text) or U.is_refusal(text):
             sess.pending = None
             self._offer_outcome(sess, sku, kind, "declined")
-            ack = say(sess.language, "decline_ack")
+            ack = self._say(sess, "decline_ack")
             if kind == "replenishment":
                 nxt = self._offer_cross_sell(sess, moves) or self._read_back(sess, moves)
             elif kind == "cross_sell":
@@ -623,7 +635,7 @@ class DialogueEngine:
 
     def _continue_after_offer(self, sess: Session, reply: Reply, kind: str) -> Reply:
         """After an accepted repeat suggestion or cross-sell, move on instead of asking "anything else?"."""
-        line = reply.text.rsplit(say(sess.language, "anything_else"), 1)[0].strip()
+        line = reply.text.rsplit(self._say(sess, "anything_else"), 1)[0].strip()
         nxt = (self._offer_cross_sell(sess, reply.moves) if kind == "replenishment" else None) \
             or self._read_back(sess, reply.moves)
         return Reply(f"{line} {nxt.text}", sess.phase, sess.language, nxt.moves, reply.events + nxt.events, nxt.end)
@@ -701,9 +713,11 @@ class DialogueEngine:
                                                                 "usual": self._last_qty(sess, sku) or "-"},
                              moves + ["clarify"], data={"sku": sku, "qty": sess.cart.lines[sku].quantity})
         lang = sess.language
-        lines = "; ".join(say(lang, "readback_line", name=ln["name"], qty=ln["quantity"],
+        lines = "; ".join(self._say(sess, "readback_line", lang=lang, name=ln["name"], qty=ln["quantity"],
                               unit=unit_word(lang, ln["selling_unit"])) for ln in r.data["lines"])
-        text = f"{say(lang, 'readback_intro')} {lines}. {say(lang, 'readback_total', total=r.data['total_inr'])}"
+        intro = self._say(sess, "readback_intro", lang=lang)
+        total = self._say(sess, "readback_total", lang=lang, total=r.data["total_inr"])
+        text = f"{intro} {lines}. {total}"
         if r.data["order_total_check"]:
             sess.cart.review_flags.append("order_total_above_limit")
         sess.pending = Pending("readback", {"version": r.data["version"]}, "readback_raw", {"text": text})
@@ -724,7 +738,7 @@ class DialogueEngine:
             reply = self._order_line(sess, text, moves=moves) if res.status != "NOT_FOUND" else None
             if reply is not None and sess.pending and sess.pending.kind == "more":
                 rb = self._read_back(sess, reply.moves)
-                line = reply.text.rsplit(say(sess.language, "anything_else"), 1)[0].strip()
+                line = reply.text.rsplit(self._say(sess, "anything_else"), 1)[0].strip()
                 return Reply(f"{line} {rb.text}", sess.phase, sess.language, rb.moves, reply.events + rb.events)
             return reply or self._ask(sess, "more", "what_to_change", {}, moves + ["clarify"])
         if U.is_affirmative(text):
@@ -765,7 +779,7 @@ class DialogueEngine:
         spoken = self._spoken_when(sess, when.when)
         if when.adjusted:
             sess.pending = Pending("callback_time", {"reason": reason}, key, {"when": spoken})
-            return Reply(say(sess.language, key, when=spoken), sess.phase, sess.language,
+            return Reply(self._say(sess, key, when=spoken), sess.phase, sess.language,
                          moves + ["schedule_callback"], [{"tool": "schedule_callback", "due_at": task.due_at}])
         outcome = "CALLBACK_SCHEDULED" if not sess.cart.lines else sess.outcome or "CALLBACK_SCHEDULED"
         rep = self._end(sess, outcome, key, moves + ["schedule_callback"], values={"when": spoken})
@@ -901,22 +915,22 @@ class DialogueEngine:
              then_key: str | None = None) -> Reply:
         """Say a template and remember the question so the next turn can answer it."""
         sess.pending = Pending(kind, data or {}, then_key or key, {} if then_key else values)
-        text = say(sess.language, key, **values)
+        text = self._say(sess, key, **values)
         if then_key:
-            text = f"{text} {say(sess.language, then_key)}"
+            text = f"{text} {self._say(sess, then_key)}"
         return Reply(text, sess.phase, sess.language, moves, events or [])
 
     def _reprompt(self, sess: Session, moves: list[str], prefix: str | None = None,
                   prefix_values: dict[str, Any] | None = None) -> Reply:
         """Say an optional prefix line, then repeat the pending question (in the current language)."""
-        parts = [say(sess.language, prefix, **(prefix_values or {}))] if prefix else []
+        parts = [self._say(sess, prefix, **(prefix_values or {}))] if prefix else []
         p = sess.pending
         if p and p.prompt_key == "readback_raw":
             return self._read_back(sess, moves) if not parts else \
                 Reply(f"{parts[0]} {self._read_back(sess, moves).text}", sess.phase, sess.language, moves)
         if p and p.prompt_key:
             try:
-                parts.append(say(sess.language, p.prompt_key, **p.prompt_values))
+                parts.append(self._say(sess, p.prompt_key, **p.prompt_values))
             except KeyError:
                 pass
         return Reply(" ".join(parts), sess.phase, sess.language, moves)
@@ -929,7 +943,7 @@ class DialogueEngine:
             return self._end(sess, "ESCALATED", "low_understanding", ["escalate"])
         key = "repeat" if sess.unclear_streak == 1 else "repeat_2"
         moves = ["ask_repeat"] + ([f"rail_blocked:{blocked}"] if blocked else [])
-        return Reply(say(sess.language, key), sess.phase, sess.language, moves)
+        return Reply(self._say(sess, key), sess.phase, sess.language, moves)
 
     def _clarify_again(self, sess: Session, slot: str, moves: list[str]) -> Reply:
         """A clarification that failed again: re-ask once, then escalate (2 failures per slot)."""
@@ -944,9 +958,9 @@ class DialogueEngine:
              values: dict[str, Any] | None = None) -> Reply:
         """Close the call with an outcome."""
         sess.outcome, sess.phase, sess.pending, sess.ended = outcome, "CLOSE", None, True
-        text = say(sess.language, key, **(values or {}))
+        text = self._say(sess, key, **(values or {}))
         if key not in ("closing", "dnc_ack", "wrong_party", "callback_booked", "confirmed", "low_understanding"):
-            text = f"{text} {say(sess.language, 'closing')}"
+            text = f"{text} {self._say(sess, 'closing')}"
         return Reply(text, "CLOSE", sess.language, moves, end=True)
 
     def _escalate(self, sess: Session, reason: str, urgency: str, summary: list[str],
@@ -1001,6 +1015,23 @@ class DialogueEngine:
                                               language_start=lang0, language_end=sess.language,
                                               outcome=sess.outcome or "NO_ORDER", started_at=sess.started_at,
                                               ended_at=self.clock().isoformat(), turns=sess.turns))
+
+    def _say(self, sess: Session, key: str, lang: str | None = None, **values: Any) -> str:
+        """Render a template in the call's language with the active voice's name and grammatical gender.
+
+        Decision: every spoken line goes through this one helper instead of calling ``say`` directly, so a voice
+        switch (Sanchita/Aditya) can never leave a feminine verb in a male voice's line, or the reverse.
+
+        Args:
+            sess: The call (language, agent name and gender).
+            key: Template key.
+            lang: Language override (defaults to the call's current language).
+            **values: Values computed by code.
+
+        Returns:
+            The spoken line.
+        """
+        return say(lang or sess.language, key, gender=sess.gender, agent=sess.agent_name, **values)
 
     def _names(self, sess: Session, sku: str) -> dict[str, Any]:
         """Template values for a SKU: full name and unit word in the current language."""

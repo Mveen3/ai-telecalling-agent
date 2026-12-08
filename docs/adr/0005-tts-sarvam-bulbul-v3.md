@@ -1,6 +1,6 @@
 # ADR 0005: Text-to-speech: Sarvam Bulbul v3, voice priya
 
-- **Status:** Accepted, 2026-12-08
+- **Status:** Superseded on 2026-12-09 by ADR 0019 (Bulbul v4 Flash personas chosen by the project owner). Previously: Accepted, 2026-12-08
 - **Decision ID:** D06
 
 ## Context

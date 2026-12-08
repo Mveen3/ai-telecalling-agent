@@ -74,7 +74,7 @@ class Cart:
             settings: Settings (thresholds, clocks).
             retailer_id: Retailer called.
             call_id: Call ID (part of the idempotency key).
-            channel: voice_webrtc, text_sim or pstn.
+            channel: voice_ws, voice_webrtc, text_sim or pstn.
             language: Current language code (copied into the order).
         """
         self.repo, self.settings = repo, settings

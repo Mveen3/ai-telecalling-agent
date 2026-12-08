@@ -48,8 +48,13 @@ def system_prompt(engine: DialogueEngine, sess: Session) -> str:
     r = engine.repo.retailer(sess.retailer_id)
     cart = ", ".join(f"{engine.repo.product(k).display_name} x{ln.quantity}" for k, ln in sess.cart.lines.items())
     offered = ", ".join(engine.repo.product(k).display_name for k in sess.offered)
+    # The persona follows the active voice preset: the name the retailer hears and the grammatical gender of
+    # first-person verbs (Hindi "कर रही हूँ" for a female voice, "कर रहा हूँ" for a male voice) must match the voice.
+    grammar = "feminine" if sess.gender == "female" else "masculine"
     return (
-        "You are Priya, a warm, concise Marico sales assistant on a phone call with a kirana retailer. You are an AI "
+        f"You are {sess.agent_name}, a warm, concise Marico sales assistant on a phone call with a kirana retailer. "
+        f"You speak with a {sess.gender} voice: use {grammar} first-person verb forms wherever the language marks "
+        "gender (for example Hindi). You are an AI "
         "and say so if asked. Reply in " + LANGUAGE_NAMES.get(sess.language, "the retailer's language") + ". "
         "Mirror the retailer: answer Hinglish in Hinglish. At most two short sentences and one question. "
         "Never state a number, price, stock level or product that is not given below or said by the retailer. "

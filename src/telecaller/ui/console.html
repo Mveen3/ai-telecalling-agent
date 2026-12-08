@@ -1,0 +1,37 @@
+<!doctype html>
+<!--
+  Marico console ("/console"): the team's control room for the voice agent demo.
+  - Sign-in card when the backend requires the shared passcode (GET /api/auth/me).
+  - Views (hash routes): #live (online phones, ring one, watch the call live), #planner (who to call and why now),
+    #orders (confirmed order JSON), #escalations (review queue), #records (callbacks, complaints, demand gaps, ...),
+    #insights (KPIs), #text (text simulator on the same engine).
+  - Live data arrives over the /ws/console WebSocket; everything else comes from the JSON API.
+  No build step: plain HTML + CSS + ES modules (assets/console.js). Add ?mock=1 to preview without a backend.
+  Decision: hash routes inside one page over separate HTML pages per view, because the console keeps one live
+  WebSocket and one call store open while the reviewer moves between views (a page load would drop both).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex">
+<title>Marico console · GT Voice Agent</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<script src="/assets/theme-boot.js"></script>
+<link rel="stylesheet" href="/assets/base.css">
+<link rel="stylesheet" href="/assets/callview.css">
+<link rel="stylesheet" href="/assets/console.css">
+<script type="module" src="/assets/console.js"></script>
+</head>
+<body class="console-page">
+<a class="skip" href="#view-root">Skip to content</a>
+<div id="app" class="app-loading" aria-busy="true">
+  <div class="boot">
+    <span class="spinner" aria-hidden="true"></span>
+    <span>Opening the Marico console…</span>
+  </div>
+  <noscript><p class="boot">The console needs JavaScript.</p></noscript>
+</div>
+</body>
+</html>

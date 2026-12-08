@@ -42,13 +42,20 @@ language_switch:
 
 endpointing:
   silence_ms_webrtc: 300
+  silence_ms_ws: 450          # hosted phone call over WebSocket (a 300 ms run split a sentence at a comma)
   silence_ms_phone: 500
   completeness_wait_s: 0.7
 
 llm:
-  primary: {provider: sarvam, model: sarvam-105b-conversations, timeout_s: 2.5}
-  retries: 1
-  fallback: {provider: gemini, model: gemini-3.1-flash-lite, timeout_s: 4.0}
+  # Decision (user, 2026-12-09): Gemini is the main LLM; Sarvam is the hedged fallback (docs/adr/0018).
+  # The model stays a one-line setting: the paid-tier spike re-run decides it (eval/spikes/results/).
+  primary: {provider: gemini, model: gemini-3.6-flash, timeout_s: 3.0, thinking_level: minimal}
+  retries: 0
+  hedge_after_s: 1.2          # start Sarvam in parallel if Gemini is still silent after 1.2 s
+  fallback: {provider: sarvam, model: sarvam-105b-conversations, timeout_s: 2.5}
+  gemini_backend: auto        # auto | ai_studio | vertex (env GEMINI_BACKEND)
+  vertex: {project: null, location: global}   # env GOOGLE_CLOUD_PROJECT, VERTEX_LOCATION
+  judge: {provider: gemini, model: gemini-3.6-flash, timeout_s: 60.0, thinking_level: medium}
   max_tokens: 300
   temperature: 0.2
 
@@ -57,14 +64,31 @@ stt:
   mode: codemix
 
 tts:
-  model: "bulbul:v3"
-  voice: priya
-  voice_gender: female
+  # Decision (user, 2026-12-09): Bulbul v4 Flash personas picked in Sarvam's playground. One persona speaks every
+  # language of the call so the voice never changes when the retailer switches language (S1); per-language
+  # overrides are added only after a native-speaker listen test (scripts/tts_audition.py).
+  model: "bulbul:v4-flash"
+  default_voice: sanchita     # env TTS_DEFAULT_VOICE; the console can pick a voice per call
+  voices:
+    sanchita: {speaker: sanchita_en_market, gender: female, agent_name: Sanchita, gemini_voice: Kore,
+               label: "Sanchita: high-energy, light and bright (customer support)"}
+    aditya: {speaker: aditya_hi_conversational, gender: male, agent_name: Aditya, gemini_voice: Puck,
+             label: "Aditya: persuasive, breathy and lively (sales)"}
+  language_overrides: {}
   pace: 1.0
+  sample_rate: 24000
+  # Sarvam's as-IN is beta-gated (HTTP 400 on 2026-12-09), so Assamese turns use Gemini TTS until access is granted.
+  gemini_tts_model: gemini-3.8-flash-lite-tts
+  gemini_tts_languages: [as-IN]
+
+web:
+  ring_timeout_s: 30
+  max_call_seconds: 600
+  max_concurrent_calls: 3
+  session_hours: 12
 
 escalation:
   sla_hours: {high: 2, normal: 24, low: 48}
 
 persona:
-  agent_name: Priya
   company: Marico

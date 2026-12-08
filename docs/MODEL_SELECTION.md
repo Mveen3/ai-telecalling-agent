@@ -1,23 +1,23 @@
 # Model and provider selection
 
-Stage-by-stage choice of providers for the voice agent, with a weighted scoring matrix, the measurements taken on 2026-12-08 and the cost per call. Decisions are recorded in `docs/ARCHITECTURE.md` (decision table D01-D22).
+Stage-by-stage choice of providers for the voice agent, with a weighted scoring matrix, the measurements taken on 2026-12-08 and 2026-12-09, and the cost per call. Decisions are recorded in `docs/ARCHITECTURE.md` (decision table D01-D26). **Update 2026-12-09:** the project owner chose Gemini as the main LLM (D24), Bulbul v4 Flash personas as the voices (D25) and a Cloud Run hosted demo (D26); section 9 has the new measurements. The tables below keep the 2026-12-08 evaluation as the record of how the first choice was made.
 
 ## 1. Summary
 
 | Stage | Chosen | Fallback chain | Cost | Key evidence | Decision |
 |---|---|---|---|---|---|
-| Call channel | Browser WebRTC (Pipecat `SmallWebRTCTransport`), a simulated outbound call | Text simulator; telephony adapter (stub) | Free | No KYC or telecom registration; same engine as text mode | D13 |
+| Call channel | Hosted: the console rings a retailer's phone browser, voice over WebSocket on Cloud Run (D26). Local: browser WebRTC (Pipecat `SmallWebRTCTransport`) | Text simulator; telephony adapter (stub) | Free (Cloud Run instance while deployed) | No KYC or telecom registration; same engine as text mode | D13, D26 |
 | Noise and echo | Browser echo cancellation and noise suppression; headset on demo day | - | Free | No added latency | - |
 | VAD and end of turn | Sarvam server VAD endpointing + Pipecat `ExternalUserTurnStopStrategy` | Local VAD + silence timeout | Included in STT | Covers all 10 languages; Smart Turn is trained on few Indic languages | D08 |
 | STT | Sarvam `saaras:v4` realtime, `codemix` mode, auto language ID | Sarvam REST per turn → apology + callback | Rs 0.49/min | Language ID 36/36 incl. 8 kHz + noise [M]; p50 0.46 s [M] | D03 |
 | Language ID | Sarvam `language` + `language_confidence` behind a `LanguageDetector` interface | Unicode-script check | Included | One rule for voice and text | D14 |
-| LLM | `sarvam-105b-conversations` | 1 retry → `gemini-3.1-flash-lite` → scripted safe reply + callback | ~Rs 0.08-0.32 per call | 23/25 tool cases, p50 0.32 s, p95 0.58 s [M] | D04, D05 |
-| TTS | Sarvam Bulbul v3, voice `priya`, streaming | HTTP TTS → pre-rendered lines | Rs 30 per 10K chars | Indian voices with stated provenance; one voice across languages | D06 |
-| TTS, Assamese | Indic Parler-TTS (pre-rendered lines) → Azure `as-IN` (live) → offer Hindi/English | as listed | Free / Azure free tier | Bulbul has no Assamese voice | D07 |
+| LLM | **`gemini-3.6-flash`**, thinking `minimal` (owner's decision to use Gemini, 2026-12-09; model chosen by measurement); Gemini API locally, Vertex AI on Cloud Run | `sarvam-105b-conversations` started in parallel after 1.2 s (hedged) → scripted safe reply + callback | Gemini Flash list price per token; under Rs 1 per call at our token counts | 22/25 tool cases, p50 0.81 s, p95 0.90 s [M] (section 9.1) | D24 |
+| TTS | **Sarvam Bulbul v4 Flash** personas `sanchita_en_market` (female, default) / `aditya_hi_conversational` (male), chosen by the owner, streaming | HTTP TTS → pre-rendered lines | Rs 20 per 10K chars [V] | 31/31 OK in 10 languages, p50 1.3 s per whole line vs 5.8 s for v3 [M] | D25 |
+| TTS, Assamese | **Gemini TTS** `gemini-3.8-flash-lite-tts` (`as-IN`) until Sarvam enables its Assamese personas | review flag when no Gemini key | Gemini TTS list price | Sarvam `as-IN`: HTTP 400 "request beta access" [M]; Gemini 3.4-4.6 s per 10 s line [M] | D25 |
 | Orchestration | Pipecat 1.18.0, dialogue engine kept framework-independent | Plain FastAPI WebSocket loop | Free (BSD-2) | Sarvam STT/TTS services, WebRTC transport, latency observers built in | D02 |
 | Storage | SQLite (WAL) behind a repository interface | - | Free | Zero operations, transactional, swappable | D11 |
 | Ops console | FastAPI + WebSocket + static HTML/JS | CLI views | Free | One process, no build step | D15 |
-| Evaluation judge | Deterministic assertions; Gemini (different family) offline for naturalness | Deterministic only | Free tier | Avoids self-preference bias | D18 |
+| Evaluation judge | Deterministic assertions decide pass/fail; Gemini (thinking `medium`) offline for naturalness | Deterministic only | Gemini list price | Same family as the agent's open turns since D24 (mitigations in ADR 0018) | D18, D24 |
 
 Evidence labels: **[M]** measured here (`eval/spikes/results/`), **[V]** vendor-published, **[T]** third-party.
 
@@ -176,3 +176,57 @@ TTS dominates the cost. Bulbul v4 Flash (Rs 20 per 10K characters) would save Rs
 | Real audio is harder than synthetic clips | Keyterms, phonetic resolver, homophone sets, confirm before commit | Entity accuracy on real audio < 85% |
 | Sarvam LLM misbehaves on unseen cases | Code rails; scripted LLM in tests; pass^k evaluation | Pass rate < 90% on the full evaluation |
 | Introductory LLM price ends 2026-12-31 | List price still keeps the LLM under Rs 1 per call | - |
+
+## 9. Update 2026-12-09: Gemini as the main LLM, Bulbul v4 Flash voices
+
+**Decisions by the project owner:**
+- Gemini for every LLM use except speech.
+- The Bulbul v4 Flash voices Sanchita and Aditya, picked in Sarvam's playground. Their API ids were resolved from the playground's own voice catalogue.
+- Speech-to-text stays on `saaras:v4`, Sarvam's latest Saaras model. There is no "flash" variant for speech-to-text.
+
+### 9.1 Gemini measurements (Gemini API, from the development laptop)
+
+| Check | Result |
+|---|---|
+| Models available to the key | Gemini 3.5 / 3.6 / 3.7 / 3.8 Flash, 3.5 / 3.1 Flash-Lite, Pro, TTS (3.8 Flash and Flash-Lite TTS), live and native-audio models |
+| `thinkingLevel: minimal` | Accepted by `gemini-3.6-flash` and `gemini-3.5-flash-lite`; HTTP 400 on `gemini-3.7-flash` and `gemini-3.8-flash` (`low` is their floor) [M] |
+| Latency of short probes | 0.8-7.5 s, with HTTP 503 "high demand" on 3.8 Flash and timeouts on `gemini-flash-latest` [M] |
+| 25-case tool-calling test, free-tier key (first attempt) | Invalid: most requests returned HTTP 429 "requests per day limit exceeded on **Free Tier**" (limit 20 per model per day) [M] |
+
+**Paid-tier re-run (2026-12-09, Gemini API from the development laptop, 25 cases each, same harness as section 4.1):**
+
+| Model (thinking level) | Passed | p50 | p95 | Notes |
+|---|---|---|---|---|
+| **`gemini-3.6-flash` (minimal)** | **22/25** | **0.81 s** | **0.90 s** | Chosen: best pass rate with sub-second p95 |
+| `gemini-3.5-flash` (minimal) | 22/25 | 0.86 s | 1.14 s | Same score, slower tail |
+| `gemini-3.1-flash-lite` | 20/25 | 0.68 s | 0.91 s | |
+| `gemini-3.5-flash-lite` | 19/25 | 0.60 s | 0.77 s | Fastest Gemini, weakest score |
+| `gemini-3.7-flash` (low) | 21/25 | 3.05 s | 4.40 s | `minimal` not supported, too slow for voice |
+| `gemini-3.8-flash` (low) | 20/25 | 2.94 s | 5.01 s | `minimal` not supported, too slow for voice |
+| `sarvam-105b-conversations` (same session) | 20/25 | 0.29 s | 0.35 s | Hedged fallback (23/25 on 2026-12-08) |
+
+Every model failed the two "language" cases of this harness (an English switch and a Tamil order), where the reply's script is checked strictly. In the product, language switching is decided by code (D14) and spoken through templates, not by the LLM, so these cases do not gate the choice.
+
+**Decision:** `gemini-3.6-flash` with `thinkingLevel: minimal` is the primary (`llm.primary`). Its p95 of 0.90 s sits under the 1.2 s hedge, so Sarvam is only started when Gemini is unusually slow.
+
+**Vertex AI region.** Google's model pages (read 2026-12-09) list Standard pay-as-you-go Gemini Flash on the `global` endpoint and the `us`/`eu` multi-regions only. `asia-south1` (Mumbai) is listed for Provisioned Throughput and ML processing. The Cloud Run service therefore runs in Mumbai and calls Vertex AI at `global` by default (`VERTEX_LOCATION`).
+
+### 9.2 Bulbul v4 Flash audition (`scripts/tts_audition.py`)
+
+The test used the production opening line (AI disclosure, recording notice and identity question) through the REST API. Results are in `outputs/voice/auditions/report.json`, and the WAV files are kept for listen tests.
+
+| Persona | Languages returning audio | Whole-line latency (p50) |
+|---|---|---|
+| `sanchita_en_market` (Sanchita, female, "high-energy, light and bright") | hi, en, ta, te, kn, ml, mr, gu, bn, od | 1.3 s across all 31 OK requests |
+| `aditya_hi_conversational` (Aditya, male, "persuasive, breathy and lively") | same 10 languages | (included above) |
+| Native personas for comparison (`aravind_ta_ads`, `pooja_te_conversation`, `chaitra_kn_conversation`, `shilpa_hi_narration`, `ritu_mr_insurance`, `pooja_gu_customer`, `roopa_bn_conversational`) | their own language | (included above) |
+| Any persona with `as-IN` (incl. `kangkana_as_conversational`) | HTTP 400 "Please request beta access to as-IN" | - |
+| Gemini TTS `gemini-3.8-flash-lite-tts` / `gemini-3.8-flash-tts`, `as-IN` | Assamese audio | 3.4 s / 4.6 s per 10 s line |
+
+Bulbul v3 took p50 5.8 s per whole line in the 2026-12-08 speech spike, so v4 Flash is about 4x faster here. The vendor quotes under 250 ms to first audio when streaming.
+
+### 9.3 What still needs people
+
+- **Native-speaker listen tests** of each language with the chosen persona. Any failure goes into `tts.language_overrides`.
+- **Written confirmation from Sarvam** of v4 voice provenance.
+- Measured latency from Cloud Run in Mumbai to Vertex AI `global` after deployment (`scripts/e2e_live_demo.py --base-url ...`).

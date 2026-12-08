@@ -1,6 +1,6 @@
 # ADR 0012: Browser WebRTC as the demo channel
 
-- **Status:** Accepted, 2026-12-08 (decided by the project owner)
+- **Status:** Superseded on 2026-12-09 by ADR 0020 for the hosted demo; the local WebRTC call remains available. Previously: Accepted, 2026-12-08 (decided by the project owner)
 - **Decision ID:** D13
 
 ## Context

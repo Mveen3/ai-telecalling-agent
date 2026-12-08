@@ -1,131 +1,115 @@
 <!doctype html>
 <!--
-  Ops console for the Marico GT telecalling agent (milestone M6, decision D15).
-  One static page, no build step: it reads the FastAPI endpoints in telecaller.api.console_api.
-  Views: Planner (who to call, why now, DNC suppressed), Text call (same engine as voice), Records,
-  Escalations (the human review queue: assign / resolve / close, E62) and KPIs.
+  Landing page of the hosted demo ("/"): one screen that sends each visitor to the right role.
+  - "Marico team" opens the console (/console): call planner, live calls, orders, escalations, insights.
+  - "Join as a retailer" opens the phone app (/retailer): pick a shop, wait, receive the AI agent's call.
+  No build step: plain HTML + CSS + one ES module. All data in the demo is synthetic.
+  Decision: a two-card role chooser over a login-first page, because the demo has two audiences (the team on a
+  laptop and a retailer on a phone) and the retailer side needs no account.
 -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Telecalling Console</title>
-<style>
-  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2433; --muted:#5b6478; --line:#e3e6ec; --brand:#0b6e4f; --warn:#b4531a; --bad:#b42318; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#12151b; --card:#1b2029; --ink:#e7eaf0; --muted:#9aa3b5; --line:#2b3240; --brand:#3fbf8f; --warn:#f0a15b; --bad:#f2786c; } }
-  * { box-sizing: border-box; }
-  body { margin:0; font:14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif; background:var(--bg); color:var(--ink); }
-  header { padding:14px 20px; border-bottom:1px solid var(--line); display:flex; gap:16px; align-items:center; flex-wrap:wrap; background:var(--card); }
-  header h1 { font-size:17px; margin:0 12px 0 0; }
-  nav button { background:none; border:1px solid var(--line); color:var(--ink); padding:6px 12px; border-radius:6px; cursor:pointer; margin-right:6px; }
-  nav button.on { background:var(--brand); color:#fff; border-color:var(--brand); }
-  main { padding:16px 20px; max-width:1200px; margin:0 auto; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px; margin-bottom:14px; }
-  table { width:100%; border-collapse:collapse; font-size:13px; }
-  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
-  th { color:var(--muted); font-weight:600; }
-  .muted { color:var(--muted); } .warn { color:var(--warn); } .bad { color:var(--bad); }
-  .pill { display:inline-block; padding:1px 7px; border-radius:10px; border:1px solid var(--line); font-size:12px; }
-  .chat { height:380px; overflow:auto; border:1px solid var(--line); border-radius:6px; padding:10px; background:var(--bg); }
-  .msg { margin:6px 0; } .a { color:var(--brand); } .r { text-align:right; }
-  input, select { padding:7px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--ink); }
-  button.act { padding:6px 10px; border-radius:6px; border:1px solid var(--brand); background:var(--brand); color:#fff; cursor:pointer; }
-  .kpis { display:flex; gap:12px; flex-wrap:wrap; } .kpi { flex:1 1 140px; } .kpi b { font-size:22px; display:block; }
-  footer { padding:16px 20px; color:var(--muted); font-size:12px; text-align:center; }
-  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
-</style>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Marico GT Voice Agent: an AI sales assistant that calls kirana retailers in their own language.">
+<title>Marico GT Voice Agent</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<script src="/assets/theme-boot.js"></script>
+<link rel="stylesheet" href="/assets/base.css">
+<link rel="stylesheet" href="/assets/landing.css">
 </head>
-<body>
-<header>
-  <h1>Marico GT Telecalling: Ops Console</h1>
-  <nav id="nav"></nav>
-  <span class="muted" id="asof"></span>
+<body class="landing">
+<a class="skip" href="#main">Skip to content</a>
+<header class="land-head">
+  <a class="brand" id="brand-link" href="/">
+    <span id="brand-mark"></span>
+    <span class="brand-name">Marico GT Voice Agent<small>Live demo</small></span>
+  </a>
+  <div class="row">
+    <span class="chip chip-saffron" title="Every retailer, product, price and stock number is synthetic">Synthetic data</span>
+    <span id="theme-slot"></span>
+  </div>
 </header>
-<main id="view"></main>
-<footer>All retailer, product, price, purchase and inventory records are synthetic and illustrative, not Marico internal data.</footer>
-<script>
-const views = { Planner: planner, "Text call": textcall, Records: recordsView, Escalations: escalationsView, KPIs: kpisView };
-const nav = document.getElementById("nav"), view = document.getElementById("view");
-const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]));
-let current = "Planner";
-function render() {
-  nav.innerHTML = Object.keys(views).map(v => `<button class="${v===current?"on":""}" onclick="go('${v}')">${v}</button>`).join("");
-  views[current]();
-}
-function go(v) { current = v; render(); }
-async function j(url, opts) { const r = await fetch(url, opts); if (!r.ok) throw new Error(await r.text()); return r.json(); }
 
-async function planner() {
-  const d = await j("/api/plan");
-  document.getElementById("asof").textContent = `data as of ${d.as_of}`;
-  view.innerHTML = Object.entries(d.windows).map(([w, p]) => `
-    <div class="card"><b>${esc(w)}</b> <span class="muted">${p.eligible} eligible</span>
-    ${p.suppressed.filter(s => s.reason==="DO_NOT_CALL").map(s => `<span class="pill bad">${esc(s.retailer)} suppressed: do not call</span>`).join(" ")}
-    <table><tr><th>#</th><th>Retailer</th><th>Score</th><th>Why now</th><th>Language</th><th></th></tr>
-    ${p.plan.slice(0, 8).map((r, i) => `<tr><td>${i+1}</td><td>${esc(r.retailer)} ${esc(r.name)}<br><span class="muted">${esc(r.city)}</span></td>
-      <td>${r.score}</td><td>${r.reasons.map(esc).join("<br>")}</td><td>${esc(r.language)}</td>
-      <td><button class="act" onclick="callNow('${r.retailer}')">Text call</button></td></tr>`).join("")}
-    </table></div>`).join("");
-}
-let call = null;
-async function callNow(rid) { current = "Text call"; render(); document.getElementById("rid").value = rid; startCall(); }
-function textcall() {
-  view.innerHTML = `<div class="card"><div class="row"><input id="rid" value="R059" size="6"> <button class="act" onclick="startCall()">Start call</button>
-    <span class="muted">The same dialogue engine as the voice call. Type as the retailer.</span></div></div>
-    <div class="card"><div class="chat" id="chat"></div><div class="row" style="margin-top:8px">
-    <input id="say" style="flex:1" placeholder="e.g. Parachute 500 ml ke 10 bhej do" onkeydown="if(event.key==='Enter')send()"> <button class="act" onclick="send()">Send</button></div>
-    <div id="cart" class="muted" style="margin-top:8px"></div></div>`;
-}
-function add(who, text) { const c = document.getElementById("chat"); c.innerHTML += `<div class="msg ${who==="A"?"a":"r"}"><b>${who==="A"?"Agent":"Retailer"}:</b> ${esc(text)}</div>`; c.scrollTop = c.scrollHeight; }
-async function startCall() {
-  const rid = document.getElementById("rid").value.trim();
-  document.getElementById("chat").innerHTML = "";
-  try { const d = await j(`/api/text-call/${rid}`, {method: "POST"}); call = {rid, id: d.call_id}; add("A", d.agent); }
-  catch (e) { add("A", "Not dialled: " + e.message); }
-}
-async function send() {
-  const box = document.getElementById("say"); const text = box.value.trim(); if (!text || !call) return; box.value = "";
-  add("R", text);
-  const d = await j(`/api/text-call/${call.rid}/${call.id}`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({text})});
-  add("A", d.agent);
-  document.getElementById("cart").textContent = `phase ${d.phase} | language ${d.language} | cart ${JSON.stringify(d.cart)}${d.order ? " | order " + d.order.order_id + " Rs " + d.order.order_value_inr : ""}`;
-}
-async function recordsView() {
-  const d = await j("/api/records");
-  view.innerHTML = `<div class="card"><b>Confirmed orders</b><table><tr><th>Order</th><th>Retailer</th><th>Lines</th><th>Value</th><th>Language</th></tr>
-    ${d.orders.map(o => `<tr><td>${esc(o.order_id.slice(0,8))}</td><td>${esc(o.retailer_id)} ${esc(o.retailer_name)}</td>
-      <td>${o.lines.map(l => `${esc(l.product_name)} ${esc(l.pack_size)} x${l.quantity_units}`).join("<br>")}</td><td>Rs ${o.order_value_inr}</td><td>${esc(o.language)}</td></tr>`).join("")}
-    </table></div><div class="card"><b>Records</b><table><tr><th>Kind</th><th>Retailer</th><th>Details</th></tr>
-    ${d.records.slice(0, 80).map(r => `<tr><td><span class="pill">${esc(r._kind)}</span></td><td>${esc(r.retailer_id)}</td>
-      <td class="muted">${esc(JSON.stringify(Object.fromEntries(Object.entries(r).filter(([k]) => !k.startsWith("_") && !["retailer_id","call_id","last_turns","turns"].includes(k)))))}</td></tr>`).join("")}
-    </table></div>`;
-}
-async function escalationsView() {
-  const items = await j("/api/escalations");
-  view.innerHTML = `<div class="card"><b>Escalations queue</b> <span class="muted">urgency, then due time; overdue items flagged</span>
-    <table><tr><th>Reason</th><th>Urgency</th><th>Retailer</th><th>Summary</th><th>Due</th><th>Status</th><th>Action</th></tr>
-    ${items.map(e => `<tr><td>${esc(e.reason)}</td><td class="${e.urgency==="high"?"bad":e.urgency==="normal"?"warn":"muted"}">${esc(e.urgency)}</td>
-      <td>${esc(e.retailer_id)}</td><td>${e.summary.map(esc).join("<br>")}</td>
-      <td class="${e.overdue?"bad":""}">${esc(e.due_at.replace("T"," ").slice(0,16))}</td><td>${esc(e.status)}${e.assigned_to?"<br><span class='muted'>"+esc(e.assigned_to)+"</span>":""}</td>
-      <td><button class="act" onclick="act(${e._id},'assign')">Assign</button> <button class="act" onclick="act(${e._id},'resolve')">Resolve</button></td></tr>`).join("")}
-    </table></div>`;
-}
-async function act(id, action) {
-  const note = action === "resolve" ? prompt("Resolution note") : null;
-  await j(`/api/escalations/${id}`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({action, actor: "reviewer", note})});
-  escalationsView();
-}
-async function kpisView() {
-  const k = await j("/api/kpis");
-  const tile = (label, v) => `<div class="card kpi"><span class="muted">${label}</span><b>${v ?? "-"}</b></div>`;
-  view.innerHTML = `<div class="kpis">${tile("Calls", k.calls)}${tile("Orders", k.orders)}${tile("Conversion", k.conversion)}
-    ${tile("Avg order value (Rs)", k.avg_order_value_inr)}${tile("Lines per order", k.lines_per_order)}
-    ${tile("Cross-sell offered / accepted", `${k.cross_sell_offered} / ${k.cross_sell_accepted}`)}</div>
-    <div class="card"><b>Outcomes</b> ${Object.entries(k.outcomes).map(([o, n]) => `<span class="pill">${esc(o)}: ${n}</span>`).join(" ")}</div>
-    <div class="card"><button class="act" onclick="resetDemo()">Reset demo data</button> <span class="muted">Re-seeds the store from the workbook (run before each rehearsal).</span></div>`;
-}
-async function resetDemo() { if (confirm("Re-seed the demo database?")) { await j("/api/reset", {method: "POST"}); kpisView(); } }
-render();
-</script>
+<main id="main" class="land-main">
+  <section class="hero">
+    <div class="hero-copy">
+      <span class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>General trade, on the phone</span>
+      <h1>Marico GT Voice Agent</h1>
+      <p class="lede">An AI sales assistant that calls kirana retailers in their own language, suggests what they need from
+        their own buying history, checks the distributor's live stock and captures a read-back-confirmed order.</p>
+      <div class="lang-row" id="lang-row" aria-label="Languages the agent speaks"></div>
+
+      <div class="roles">
+        <a class="role-card role-team" id="role-team" href="/console">
+          <span class="role-icon" id="icon-team"></span>
+          <span class="role-text">
+            <span class="role-title">Marico team</span>
+            <span class="role-desc">See who to call and why, ring a retailer's phone, and watch the conversation, cart
+              and order JSON build live.</span>
+          </span>
+          <span class="role-cta">Open the console <span id="arrow-1"></span></span>
+        </a>
+        <a class="role-card role-retailer" id="role-retailer" href="/retailer">
+          <span class="role-icon" id="icon-retailer"></span>
+          <span class="role-text">
+            <span class="role-title">Join as a retailer</span>
+            <span class="role-desc">Open this on your phone, pick a shop and keep the screen on. Marico's AI assistant
+              will call you right here, in the shop's language.</span>
+          </span>
+          <span class="role-cta">Join on this phone <span id="arrow-2"></span></span>
+        </a>
+      </div>
+    </div>
+
+    <div class="hero-visual" aria-hidden="true">
+      <div class="phone">
+        <div class="phone-notch"></div>
+        <div class="phone-screen">
+          <div class="mini-call">
+            <div class="pulse mini-pulse">
+              <span class="ring-wave"></span><span class="ring-wave"></span><span class="ring-wave"></span>
+              <span class="mini-logo" id="mini-logo"></span>
+            </div>
+            <div class="mini-who">Marico · AI sales assistant</div>
+            <div class="mini-sub">Sanchita · <span lang="hi">हिन्दी</span></div>
+          </div>
+          <div class="mini-captions">
+            <p class="cap cap-agent" lang="hi">नमस्ते! मैं Marico की ओर से Sanchita बोल रही हूँ, एक AI assistant।</p>
+            <p class="cap cap-user">haan ji, boliye</p>
+            <p class="cap cap-agent" lang="hi">Livon Serum 50 ml शायद खत्म होने वाला होगा…</p>
+            <p class="cap cap-user">Livon ke 15 bhej do</p>
+          </div>
+          <div class="mini-cart">
+            <span class="mini-cart-line"><span>Livon Serum 50 ml × 15</span><b>₹1,260</b></span>
+            <span class="mini-cart-line"><span>Parachute 200 ml × 10</span><b>₹840</b></span>
+            <span class="mini-total"><span>Order total</span><b>₹2,100</b></span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="how" aria-labelledby="how-title">
+    <h2 id="how-title" class="section-title">How the demo works</h2>
+    <ol class="steps">
+      <li><span class="step-n">1</span><span class="step-icon" data-icon="store"></span>
+        <b>Join on a phone</b><span>Open the retailer page and pick a shop. The phone shows as online.</span></li>
+      <li><span class="step-n">2</span><span class="step-icon" data-icon="headset"></span>
+        <b>Marico calls</b><span>The team sees why this shop is due and presses Call in the console.</span></li>
+      <li><span class="step-n">3</span><span class="step-icon" data-icon="phone"></span>
+        <b>The phone rings</b><span>Accept the incoming call. The agent says it is an AI and checks the shop.</span></li>
+      <li><span class="step-n">4</span><span class="step-icon" data-icon="message"></span>
+        <b>Talk</b><span>Order in any of 11 languages, switch mid-call, change quantities. The order lands live.</span></li>
+    </ol>
+  </section>
+</main>
+
+<footer class="land-foot">
+  All retailers, products, prices, purchase history and stock in this demo are synthetic and illustrative.
+  Calls run in the browser; no phone numbers are dialled.
+</footer>
+<script type="module" src="/assets/landing.js"></script>
 </body>
 </html>

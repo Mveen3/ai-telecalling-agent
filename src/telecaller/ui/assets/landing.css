@@ -1,0 +1,488 @@
+/*
+ * Landing page layout ("/"): hero with the value statement, two role cards, an animated mini phone that shows a
+ * call in progress, and the four-step "how the demo works" strip.
+ * Owns layout only; colours and components come from base.css tokens.
+ */
+
+.land-head {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 18px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.land-main {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 8px 24px 32px;
+}
+
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.75fr);
+  gap: 48px;
+  align-items: center;
+  padding: 20px 0 30px;
+}
+
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.eyebrow-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--live-dot);
+  animation: dot-pulse 1.8s var(--ease) infinite;
+}
+
+.hero h1 {
+  margin-top: 18px;
+  font-size: clamp(34px, 5vw, 56px);
+  font-weight: 760;
+  letter-spacing: -0.03em;
+  line-height: 1.04;
+  background: linear-gradient(100deg, var(--ink) 38%, var(--accent) 72%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.lede {
+  margin-top: 16px;
+  max-width: 620px;
+  font-size: 17px;
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+
+.lang-row {
+  margin-top: 20px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.lang-row .lang {
+  height: 26px;
+  font-size: 13.5px;
+  padding: 0 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  animation: rise-in var(--dur-3) var(--ease-out) both;
+}
+
+.lang-row .lang:nth-child(2n) { animation-delay: 60ms; }
+.lang-row .lang:nth-child(3n) { animation-delay: 120ms; }
+
+.lang-note {
+  font-size: 12.5px;
+  color: var(--ink-2);
+  margin-left: 4px;
+}
+
+.roles {
+  margin-top: 28px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.role-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 22px;
+  border-radius: 20px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  text-decoration: none;
+  box-shadow: var(--shadow-2);
+  overflow: hidden;
+  transition: transform var(--dur-2) var(--ease-out), box-shadow var(--dur-2) var(--ease), border-color var(--dur-2);
+}
+
+.role-card::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 4px;
+  background: var(--role-color, var(--accent));
+}
+
+.role-card:hover {
+  color: var(--ink);
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-3);
+  border-color: var(--line-strong);
+}
+
+.role-retailer {
+  --role-color: var(--saffron-fill);
+}
+
+.role-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent-soft-ink);
+}
+
+.role-retailer .role-icon {
+  background: var(--saffron-soft);
+  color: var(--saffron);
+}
+
+.role-icon svg.icon {
+  width: 24px;
+  height: 24px;
+}
+
+.role-text {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.role-title {
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.role-desc {
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.role-cta {
+  margin-top: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 650;
+  color: var(--accent);
+}
+
+.role-retailer .role-cta {
+  color: var(--saffron);
+}
+
+.role-card:hover .role-cta svg {
+  transform: translateX(4px);
+}
+
+.role-cta svg {
+  transition: transform var(--dur-2) var(--ease-out);
+}
+
+/* -------------------------------------------------------------------- the animated mini phone */
+.hero-visual {
+  display: grid;
+  place-items: center;
+}
+
+.phone {
+  position: relative;
+  width: 300px;
+  height: 600px;
+  border-radius: 46px;
+  padding: 12px;
+  background: linear-gradient(160deg, #232a40, #0d1120);
+  box-shadow: var(--shadow-3), inset 0 0 0 2px rgba(255, 255, 255, 0.06);
+  transform: rotate(2deg);
+}
+
+.phone-notch {
+  position: absolute;
+  top: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 92px;
+  height: 24px;
+  border-radius: 999px;
+  background: #05070e;
+  z-index: 2;
+}
+
+.phone-screen {
+  height: 100%;
+  border-radius: 36px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  padding: 56px 18px 18px;
+  gap: 14px;
+  background:
+    radial-gradient(240px 200px at 50% 18%, rgba(51, 199, 178, 0.35), transparent 70%),
+    linear-gradient(180deg, #0c3b37 0%, #0b1426 72%);
+  color: #f1f5f9;
+}
+
+.mini-call {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.mini-pulse {
+  width: 68px;
+  height: 68px;
+  margin-bottom: 8px;
+  --pulse-color: rgba(127, 230, 214, 0.75);
+}
+
+.mini-pulse .brand-mark {
+  width: 68px;
+  height: 68px;
+  border-radius: 22px;
+}
+
+.mini-pulse .brand-mark svg {
+  width: 38px;
+  height: 38px;
+}
+
+.mini-pulse .brand-mark::after {
+  border-color: #0c3b37;
+  width: 14px;
+  height: 14px;
+}
+
+.mini-who {
+  font-weight: 650;
+  font-size: 14px;
+}
+
+.mini-sub {
+  font-size: 12px;
+  color: rgba(241, 245, 249, 0.75);
+}
+
+.mini-captions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  justify-content: flex-end;
+}
+
+.cap {
+  max-width: 88%;
+  padding: 8px 11px;
+  border-radius: 14px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  opacity: 0;
+  animation: cap-in 9s var(--ease-out) infinite;
+}
+
+.cap-agent {
+  background: rgba(255, 255, 255, 0.12);
+  border-bottom-left-radius: 4px;
+}
+
+.cap-user {
+  align-self: flex-end;
+  background: rgba(242, 163, 58, 0.9);
+  color: #2a1a00;
+  border-bottom-right-radius: 4px;
+}
+
+.cap:nth-child(2) { animation-delay: 1.2s; }
+.cap:nth-child(3) { animation-delay: 2.4s; }
+.cap:nth-child(4) { animation-delay: 3.6s; }
+
+.mini-cart {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.95);
+  color: #1d2230;
+  font-size: 12px;
+}
+
+.mini-cart-line,
+.mini-total {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mini-cart-line {
+  opacity: 0;
+  animation: cap-in 9s var(--ease-out) infinite;
+  animation-delay: 4.4s;
+}
+
+.mini-cart-line:nth-child(2) {
+  animation-delay: 5.2s;
+}
+
+.mini-total {
+  border-top: 1px solid #e2d9c9;
+  padding-top: 6px;
+  font-weight: 700;
+}
+
+@keyframes cap-in {
+  0% { opacity: 0; transform: translateY(8px); }
+  6% { opacity: 1; transform: none; }
+  90% { opacity: 1; transform: none; }
+  100% { opacity: 0; }
+}
+
+/* -------------------------------------------------------------------- how it works */
+.how {
+  padding: 8px 0 12px;
+}
+
+.steps {
+  list-style: none;
+  margin: 14px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  counter-reset: none;
+}
+
+.steps li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 18px 18px 18px;
+  border-radius: 18px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-1);
+}
+
+.steps li b {
+  font-size: 15px;
+}
+
+.steps li > span:last-child {
+  font-size: 13px;
+  color: var(--ink-2);
+  line-height: 1.5;
+}
+
+.step-n {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  font-size: 30px;
+  font-weight: 800;
+  color: var(--line-strong);
+  line-height: 1;
+}
+
+.step-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent-soft-ink);
+  margin-bottom: 4px;
+}
+
+.steps li:nth-child(2n) .step-icon {
+  background: var(--saffron-soft);
+  color: var(--saffron);
+}
+
+.land-foot {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 18px 24px 34px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  border-top: 1px solid var(--line);
+}
+
+/* -------------------------------------------------------------------- responsive */
+@media (max-width: 980px) {
+  .hero {
+    grid-template-columns: 1fr;
+    gap: 28px;
+  }
+
+  .hero-visual {
+    display: none;
+  }
+
+  .steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 620px) {
+  .land-head,
+  .land-main,
+  .land-foot {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .land-head .chip {
+    display: none;
+  }
+
+  .hero {
+    padding-top: 12px;
+  }
+
+  .lede {
+    font-size: 15.5px;
+  }
+
+  .roles {
+    grid-template-columns: 1fr;
+  }
+
+  /* On a phone the retailer role is the likely intent: show it first. */
+  .role-retailer {
+    order: -1;
+  }
+
+  .steps {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cap,
+  .mini-cart-line {
+    opacity: 1;
+    animation: none;
+  }
+}

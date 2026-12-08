@@ -414,6 +414,28 @@ MODEL_CONFIGS: dict[str, tuple[Callable, str, dict[str, Any]]] = {
     "sarvam-105b-low": (call_sarvam, "SARVAM_API_KEY", {"reasoning_effort": "low"}),
     "gemini-3.1-flash-lite": (call_gemini, "GEMINI_API_KEY", {}),
     "gemini-3.6-flash": (call_gemini, "GEMINI_API_KEY", {"thinkingConfig": {"thinkingLevel": "minimal"}}),
+    # Paid-tier (Tier 1) re-run, 2026-12-09. Decision: label each configuration separately (model + thinking
+    # level) so the free-tier results above stay on file as evidence and are never overwritten.
+    "paid-gemini-3.8-flash-minimal": (call_gemini, "GEMINI_API_KEY", {"thinkingConfig": {"thinkingLevel": "minimal"}}),
+    "paid-gemini-3.8-flash-low": (call_gemini, "GEMINI_API_KEY", {"thinkingConfig": {"thinkingLevel": "low"}}),
+    # gemini-3.7-flash and gemini-3.8-flash reject thinkingLevel "minimal" (HTTP 400); "low" is their floor.
+    "paid-gemini-3.7-flash-low": (call_gemini, "GEMINI_API_KEY", {"thinkingConfig": {"thinkingLevel": "low"}}),
+    "paid-gemini-3.6-flash-minimal": (call_gemini, "GEMINI_API_KEY", {"thinkingConfig": {"thinkingLevel": "minimal"}}),
+    "paid-gemini-3.5-flash-minimal": (call_gemini, "GEMINI_API_KEY", {"thinkingConfig": {"thinkingLevel": "minimal"}}),
+    "paid-gemini-3.5-flash-lite": (call_gemini, "GEMINI_API_KEY", {}),
+    "paid-gemini-3.1-flash-lite": (call_gemini, "GEMINI_API_KEY", {}),
+}
+
+# Model id behind each label (labels carry the tier and thinking level; the API needs the bare id).
+MODEL_IDS: dict[str, str] = {
+    "sarvam-105b-low": "sarvam-105b",
+    "paid-gemini-3.8-flash-minimal": "gemini-3.8-flash",
+    "paid-gemini-3.8-flash-low": "gemini-3.8-flash",
+    "paid-gemini-3.7-flash-low": "gemini-3.7-flash",
+    "paid-gemini-3.6-flash-minimal": "gemini-3.6-flash",
+    "paid-gemini-3.5-flash-minimal": "gemini-3.5-flash",
+    "paid-gemini-3.5-flash-lite": "gemini-3.5-flash-lite",
+    "paid-gemini-3.1-flash-lite": "gemini-3.1-flash-lite",
 }
 
 
@@ -429,7 +451,7 @@ def run_model(label: str, cases: list[Case], sleep_s: float) -> dict[str, Any]:
         A JSON-serialisable result dict with per-case rows and aggregates.
     """
     fn, key_name, extra = MODEL_CONFIGS[label]
-    model = "sarvam-105b" if label == "sarvam-105b-low" else label
+    model = MODEL_IDS.get(label, label)
     key = dotenv_values(ROOT / ".env").get(key_name) or ""
     rows, lat = [], []
     for c in cases:

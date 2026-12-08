@@ -61,7 +61,9 @@ class Order(BaseModel):
     confirmation_status: Literal["CONFIRMED", "CANCELLED", "NOT_PLACED"]
     confirmation: OrderConfirmation | None = None
     language: str
-    channel: Literal["voice_webrtc", "text_sim", "pstn"]
+    # voice_ws = the hosted demo (phone browser rings, audio over WebSocket, D26); voice_webrtc = the local browser
+    # call; text_sim = text simulator and console; pstn = a future telephony adapter.
+    channel: Literal["voice_ws", "voice_webrtc", "text_sim", "pstn"]
     agent_version: str
     notes: str = ""
     review_flags: list[str] = Field(default_factory=list)

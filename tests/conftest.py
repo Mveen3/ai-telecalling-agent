@@ -16,6 +16,29 @@ from telecaller.data.repository import SQLiteRepository
 WORKBOOK = ROOT / "data" / "Marico_Synthetic_Data.xlsx"
 
 
+@pytest.fixture(autouse=True)
+def offline_web_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make every test independent of the developer's ``.env``: no network LLM, no console sign-in.
+
+    * ``TELECALLER_DISABLE_LLM=1``: ``telecaller.web.main`` builds its dialogue engine without the LLM chain, so no
+      test can reach a network model;
+    * ``CONSOLE_PASSCODE`` and ``SESSION_SECRET`` are pinned to empty values, which ``telecaller.web.auth`` reads as
+      "sign-in disabled" and "use the per-process signing key". Sign-in tests set a passcode explicitly.
+
+    Decision: pin the two secrets to empty strings over ``monkeypatch.delenv``, because python-dotenv's
+    ``load_dotenv(override=False)`` (called by ``config.load_settings()`` and ``config.key_status()``, possibly in the
+    middle of a test) re-inserts a variable that is missing but never overwrites one that exists, while ``web.auth``
+    reads the variables at request time and treats an empty value exactly like an unset one. monkeypatch restores
+    the original environment after each test.
+
+    Args:
+        monkeypatch: pytest's monkeypatch fixture.
+    """
+    monkeypatch.setenv("TELECALLER_DISABLE_LLM", "1")
+    monkeypatch.setenv("CONSOLE_PASSCODE", "")
+    monkeypatch.setenv("SESSION_SECRET", "")
+
+
 @pytest.fixture()
 def repo(tmp_path: Path) -> SQLiteRepository:
     """A repository on a temporary database, freshly seeded from the workbook.

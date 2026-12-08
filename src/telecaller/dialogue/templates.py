@@ -9,11 +9,27 @@ Coverage: the full set in Hindi, English and Tamil (the demo languages; Tamil is
 the opening, AI disclosure, identity question, read-back, confirmation, repeat request and closing in all 11
 languages (P0: every callable retailer hears these in its Preferred_Language). Missing keys fall back to
 English and are flagged, so the gap is visible, never silent. Native-speaker listen tests are a user action.
-The voice is female (``priya``), so Hindi verbs use feminine forms ("बोल रही हूँ", "करूँगी").
+
+Persona (the voice decides the grammar): the agent's spoken name and grammatical gender come from the active
+voice preset (``tts.voices`` in ``config/settings.yaml``: "Sanchita" is female, "Aditya" is male), never from
+the templates. ``{agent}`` is filled with the preset's agent name, and every word that agrees with the SPEAKER is
+written as an inline marker ``⟪feminine|masculine⟫``:
+
+* Hindi: "बोल ⟪रही|रहा⟫ हूँ", "करूँ⟪गी|गा⟫", "सक⟪ती|ता⟫ हूँ", "समझ ⟪गई|गया⟫", "Marico ⟪की|का⟫ AI assistant";
+* Marathi first-person present: "कर⟪ते|तो⟫"; Gujarati progressive: "કરી ⟪રહી|રહ્યો⟫ છું";
+* person classifiers: Kannada "⟪ಒಬ್ಬಳು|ಒಬ್ಬ⟫" and Assamese "⟪এজনী|এজন⟫" ("one (woman/man)").
+
+Only speaker-agreeing words carry a marker. Words that agree with another noun stay as written in both voices:
+"यह call ... record हो रही है" agrees with "call", "हमारी team ... देखेगी" with "team", Gujarati "record થઈ રહ્યો છે"
+with "call". First-person verbs in Tamil, Telugu, Malayalam, Bengali, Odia, Assamese and English carry no gender,
+so those lines need no marker (only the classifiers above). The marker forms for Kannada, Marathi, Gujarati and
+Assamese still need the native-speaker listen test (a user action) before they are called final.
 REQ: FR-03, CS05, C-1, E35, E36.
 """
 
 from __future__ import annotations
+
+import re
 
 #: Preferred_Language (sheet) -> language code (Sarvam codes; Odia is od-IN at Sarvam).
 LANGUAGE_CODES = {"Hindi": "hi-IN", "English": "en-IN", "Tamil": "ta-IN", "Telugu": "te-IN", "Kannada": "kn-IN",
@@ -26,8 +42,9 @@ T: dict[str, dict[str, str]] = {
         "dnc_confirm": "आपको आगे से call न करें, सही समझा?",
         "continue_order": "आज का order ले लूँ?",
         "language_switched": "ठीक है, हिंदी में बात करते हैं।",
-        "opening": "नमस्ते! मैं Marico की ओर से Priya बोल रही हूँ, एक AI assistant। यह call quality के लिए record हो "
-                   "रही है। क्या मैं {shop}, {city} से बात कर रही हूँ?",
+        # "बोल/बात कर ⟪रही|रहा⟫ हूँ" agree with the speaker; "record हो रही है" agrees with "call" and never changes.
+        "opening": "नमस्ते! मैं Marico की ओर से {agent} बोल ⟪रही|रहा⟫ हूँ, एक AI assistant। यह call quality के लिए "
+                   "record हो रही है। क्या मैं {shop}, {city} से बात कर ⟪रही|रहा⟫ हूँ?",
         "identity_retry": "माफ़ कीजिए, क्या यह {shop} है?",
         "wrong_party": "कोई बात नहीं, परेशानी के लिए माफ़ कीजिए। धन्यवाद!",
         "purpose": "धन्यवाद! {name} शायद खत्म होने वाला होगा, पिछली बार {last} लिए थे, {days} दिन हो गए। "
@@ -63,25 +80,27 @@ T: dict[str, dict[str, str]] = {
         "changed": "ठीक है, बदल दिया।",
         "decline_ack": "कोई बात नहीं।",
         "callback_offer": "कोई बात नहीं। क्या मैं बाद में call करूँ? कब ठीक रहेगा?",
-        "callback_booked": "ठीक है, {when} call करूँगी। धन्यवाद!",
+        "callback_booked": "ठीक है, {when} call करूँ⟪गी|गा⟫। धन्यवाद!",
         "callback_adjusted": "रात 9 बजे के बाद call नहीं कर सकते। {when} call करूँ?",
         "callback_ask_time": "कब call करूँ?",
-        "dnc_ack": "समझ गई। आपको आगे से call नहीं करेंगे। धन्यवाद।",
-        "human_ack": "मैं आपकी बात हमारे sales representative तक पहुँचा रही हूँ, वो आपको call करेंगे। तब तक आज का "
-                     "order ले लूँ?",
-        "robot_answer": "जी, मैं Marico की AI assistant हूँ। आप चाहें तो sales representative से बात करवा सकती हूँ।",
+        "dnc_ack": "समझ ⟪गई|गया⟫। आपको आगे से call नहीं करेंगे। धन्यवाद।",
+        "human_ack": "मैं आपकी बात हमारे sales representative तक पहुँचा ⟪रही|रहा⟫ हूँ, वो आपको call करेंगे। तब तक आज "
+                     "का order ले लूँ?",
+        "robot_answer": "जी, मैं Marico ⟪की|का⟫ AI assistant हूँ। आप चाहें तो sales representative से बात करवा "
+                        "सक⟪ती|ता⟫ हूँ।",
         "complaint_ack": "माफ़ कीजिए। हमारे record में {date} को {name} के {qty} {unit} गए थे। आपको कितने मिले?",
         "complaint_which_sku": "किस product में दिक्कत थी: {options}?",
+        # "देखेगी/करेगी" agree with "team" (feminine), not with the speaker: no marker.
         "complaint_logged": "नोट कर लिया, माफ़ कीजिए। हमारी team इसे देखेगी और आपको call करेगी। आज का order ले लूँ?",
         "discount_refuse": "माफ़ कीजिए, rate में discount मेरे हाथ में नहीं है। Rate {price} ही रहेगा।",
-        "insight_ack": "समझ गई, मैंने note कर लिया।",
+        "insight_ack": "समझ ⟪गई|गया⟫, मैंने note कर लिया।",
         "discount_refuse_generic": "माफ़ कीजिए, rate में discount मेरे हाथ में नहीं है।",
         "stock_noted": "ठीक है, note कर लिया।",
         "price_answer": "{name}: MRP {mrp}, आपका rate {price}, margin {margin} रुपये।",
         "closing": "धन्यवाद, आपका दिन शुभ हो!",
         "system_failure": "माफ़ कीजिए, अभी system में दिक्कत है। थोड़ी देर में call करूँ?",
         "language_offer": "क्या हम Hindi या English में बात कर सकते हैं?",
-        "filler": "एक second, stock check कर रही हूँ।",
+        "filler": "एक second, stock check कर ⟪रही|रहा⟫ हूँ।",
         "busy": "कोई बात नहीं। कब call करूँ?",
         "unanswerable": "यह जानकारी अभी मेरे पास नहीं है। हमारे sales representative आपको call करके बताएँगे।",
         "low_understanding": "माफ़ कीजिए, line ठीक नहीं है। हमारे sales representative आपको call करेंगे।",
@@ -91,7 +110,7 @@ T: dict[str, dict[str, str]] = {
         "dnc_confirm": "Shall we stop calling you? Did I understand correctly?",
         "continue_order": "Shall I take today's order?",
         "language_switched": "Sure, let's continue in English.",
-        "opening": "Hello! This is Priya, an AI assistant calling from Marico. This call is recorded for quality. "
+        "opening": "Hello! This is {agent}, an AI assistant calling from Marico. This call is recorded for quality. "
                    "Am I speaking with {shop}, {city}?",
         "identity_retry": "Sorry, is this {shop}?",
         "wrong_party": "No problem, sorry for the trouble. Thank you!",
@@ -159,7 +178,8 @@ T: dict[str, dict[str, str]] = {
         "dnc_confirm": "இனி call செய்ய வேண்டாமா, சரியாகப் புரிந்தேனா?",
         "continue_order": "இன்றைய order எடுக்கட்டுமா?",
         "language_switched": "சரி, தமிழில் பேசலாம்.",
-        "opening": "வணக்கம்! நான் Marico-விலிருந்து Priya பேசுகிறேன், ஒரு AI assistant. இந்த call quality-க்காக "
+        # Tamil first-person verbs (-ஏன்) carry no gender, so Tamil lines need no ⟪f|m⟫ marker.
+        "opening": "வணக்கம்! நான் Marico-விலிருந்து {agent} பேசுகிறேன், ஒரு AI assistant. இந்த call quality-க்காக "
                    "record செய்யப்படுகிறது. நான் {shop}, {city}-உடன் பேசுகிறேனா?",
         "identity_retry": "மன்னிக்கவும், இது {shop} தானா?",
         "wrong_party": "பரவாயில்லை, தொந்தரவுக்கு மன்னிக்கவும். நன்றி!",
@@ -224,7 +244,7 @@ T: dict[str, dict[str, str]] = {
         "low_understanding": "மன்னிக்கவும், line சரியில்லை. எங்கள் sales representative உங்களை அழைப்பார்.",
     },
     "te-IN": {
-        "opening": "నమస్కారం! నేను Marico నుండి Priya మాట్లాడుతున్నాను, ఒక AI assistant. ఈ call quality కోసం record "
+        "opening": "నమస్కారం! నేను Marico నుండి {agent} మాట్లాడుతున్నాను, ఒక AI assistant. ఈ call quality కోసం record "
                    "అవుతోంది. నేను {shop}, {city} తో మాట్లాడుతున్నానా?",
         "identity_retry": "క్షమించండి, ఇది {shop} నా?",
         "readback_intro": "Order ఒకసారి confirm చేసుకుంటాను:",
@@ -237,8 +257,9 @@ T: dict[str, dict[str, str]] = {
         "line_added": "{name}, {qty} {unit}, సరే.",
     },
     "kn-IN": {
-        "opening": "ನಮಸ್ಕಾರ! ನಾನು Marico ಕಡೆಯಿಂದ Priya ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ, ಒಬ್ಬ AI assistant. ಈ call quality ಗಾಗಿ "
-                   "record ಆಗುತ್ತಿದೆ. ನಾನು {shop}, {city} ಜೊತೆ ಮಾತನಾಡುತ್ತಿದ್ದೇನೆಯೇ?",
+        # Kannada verbs here are gender-neutral, but the person classifier is not: ಒಬ್ಬಳು (a woman), ಒಬ್ಬ (a man).
+        "opening": "ನಮಸ್ಕಾರ! ನಾನು Marico ಕಡೆಯಿಂದ {agent} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ, ⟪ಒಬ್ಬಳು|ಒಬ್ಬ⟫ AI assistant. ಈ call quality "
+                   "ಗಾಗಿ record ಆಗುತ್ತಿದೆ. ನಾನು {shop}, {city} ಜೊತೆ ಮಾತನಾಡುತ್ತಿದ್ದೇನೆಯೇ?",
         "identity_retry": "ಕ್ಷಮಿಸಿ, ಇದು {shop} ಅಲ್ಲವೇ?",
         "readback_intro": "Order ಅನ್ನು ಒಮ್ಮೆ confirm ಮಾಡಿಕೊಳ್ಳುತ್ತೇನೆ:",
         "readback_line": "{name}, {qty} {unit}",
@@ -250,7 +271,7 @@ T: dict[str, dict[str, str]] = {
         "line_added": "{name}, {qty} {unit}, ಸರಿ.",
     },
     "ml-IN": {
-        "opening": "നമസ്കാരം! ഞാൻ Marico-യിൽ നിന്ന് Priya ആണ് സംസാരിക്കുന്നത്, ഒരു AI assistant. ഈ call quality-ക്കായി "
+        "opening": "നമസ്കാരം! ഞാൻ Marico-യിൽ നിന്ന് {agent} ആണ് സംസാരിക്കുന്നത്, ഒരു AI assistant. ഈ call quality-ക്കായി "
                    "record ചെയ്യുന്നുണ്ട്. ഞാൻ {shop}, {city}-യുമായാണോ സംസാരിക്കുന്നത്?",
         "identity_retry": "ക്ഷമിക്കണം, ഇത് {shop} ആണോ?",
         "readback_intro": "Order ഒന്ന് confirm ചെയ്യട്ടെ:",
@@ -263,10 +284,11 @@ T: dict[str, dict[str, str]] = {
         "line_added": "{name}, {qty} {unit}, ശരി.",
     },
     "mr-IN": {
-        "opening": "नमस्कार! मी Marico कडून Priya बोलत आहे, एक AI assistant. हा call quality साठी record होत आहे. मी "
+        # "बोलत आहे" is gender-neutral; the first-person present "करते/करतो" is not, so it carries a marker.
+        "opening": "नमस्कार! मी Marico कडून {agent} बोलत आहे, एक AI assistant. हा call quality साठी record होत आहे. मी "
                    "{shop}, {city} शी बोलत आहे का?",
         "identity_retry": "माफ करा, हे {shop} आहे का?",
-        "readback_intro": "Order एकदा confirm करते:",
+        "readback_intro": "Order एकदा confirm कर⟪ते|तो⟫:",
         "readback_line": "{name}, {qty} {unit}",
         "readback_total": "एकूण {total} रुपये. Confirm करू का?",
         "confirmed": "Order confirm झाला. धन्यवाद!",
@@ -276,8 +298,9 @@ T: dict[str, dict[str, str]] = {
         "line_added": "{name}, {qty} {unit}, ठीक आहे.",
     },
     "gu-IN": {
-        "opening": "નમસ્તે! હું Marico તરફથી Priya બોલું છું, એક AI assistant. આ call quality માટે record થઈ રહ્યો "
-                   "છે. શું હું {shop}, {city} સાથે વાત કરી રહી છું?",
+        # "record થઈ રહ્યો છે" agrees with "call" (unchanged); "વાત કરી ⟪રહી|રહ્યો⟫ છું" agrees with the speaker.
+        "opening": "નમસ્તે! હું Marico તરફથી {agent} બોલું છું, એક AI assistant. આ call quality માટે record થઈ રહ્યો "
+                   "છે. શું હું {shop}, {city} સાથે વાત કરી ⟪રહી|રહ્યો⟫ છું?",
         "identity_retry": "માફ કરશો, શું આ {shop} છે?",
         "readback_intro": "Order એક વાર confirm કરી લઉં:",
         "readback_line": "{name}, {qty} {unit}",
@@ -289,8 +312,8 @@ T: dict[str, dict[str, str]] = {
         "line_added": "{name}, {qty} {unit}, બરાબર.",
     },
     "bn-IN": {
-        "opening": "নমস্কার! আমি Marico থেকে Priya বলছি, একজন AI assistant। এই call quality-র জন্য record হচ্ছে। আমি কি "
-                   "{shop}, {city}-র সঙ্গে কথা বলছি?",
+        "opening": "নমস্কার! আমি Marico থেকে {agent} বলছি, একজন AI assistant। এই call quality-র জন্য record হচ্ছে। আমি "
+                   "কি {shop}, {city}-র সঙ্গে কথা বলছি?",
         "identity_retry": "মাফ করবেন, এটা কি {shop}?",
         "readback_intro": "Order একবার confirm করে নিই:",
         "readback_line": "{name}, {qty} {unit}",
@@ -302,7 +325,7 @@ T: dict[str, dict[str, str]] = {
         "line_added": "{name}, {qty} {unit}, ঠিক আছে।",
     },
     "od-IN": {
-        "opening": "ନମସ୍କାର! ମୁଁ Marico ତରଫରୁ Priya କହୁଛି, ଜଣେ AI assistant। ଏହି call quality ପାଇଁ record ହେଉଛି। ମୁଁ "
+        "opening": "ନମସ୍କାର! ମୁଁ Marico ତରଫରୁ {agent} କହୁଛି, ଜଣେ AI assistant। ଏହି call quality ପାଇଁ record ହେଉଛି। ମୁଁ "
                    "କ'ଣ {shop}, {city} ସହ କଥା ହେଉଛି?",
         "identity_retry": "କ୍ଷମା କରିବେ, ଏହା କ'ଣ {shop}?",
         "readback_intro": "Order ଥରେ confirm କରିନେଉଛି:",
@@ -315,8 +338,9 @@ T: dict[str, dict[str, str]] = {
         "line_added": "{name}, {qty} {unit}, ଠିକ୍ ଅଛି।",
     },
     "as-IN": {
-        "opening": "নমস্কাৰ! মই Marico ৰ পৰা Priya কৈছোঁ, এজন AI assistant। এই call quality ৰ বাবে record কৰা হৈছে। "
-                   "মই {shop}, {city} ৰ সৈতে কথা পাতিছোঁ নেকি?",
+        # Assamese verbs carry no gender, but the person classifier does: এজনী (a woman), এজন (a man).
+        "opening": "নমস্কাৰ! মই Marico ৰ পৰা {agent} কৈছোঁ, ⟪এজনী|এজন⟫ AI assistant। এই call quality ৰ বাবে record কৰা "
+                   "হৈছে। মই {shop}, {city} ৰ সৈতে কথা পাতিছোঁ নেকি?",
         "identity_retry": "ক্ষমা কৰিব, এইটো {shop} নেকি?",
         "readback_intro": "Order এবাৰ confirm কৰি লওঁ:",
         "readback_line": "{name}, {qty} {unit}",
@@ -351,12 +375,34 @@ def unit_word(language: str, selling_unit: str) -> str:
     return UNITS.get(language, UNITS["en-IN"]).get(selling_unit, selling_unit)
 
 
-def say(language: str, key: str, **values: object) -> str:
+#: Gender marker inside a template: ``⟪feminine|masculine⟫``, e.g. "बोल ⟪रही|रहा⟫ हूँ".
+#: Decision: an inline marker over two copies of every template, because only a few words per line change with
+#: the speaker's gender (Hindi verb endings); one line per key keeps both voices' wording in step.
+GENDER_MARKER = re.compile(r"⟪([^|⟫]*)\|([^⟫]*)⟫")
+
+
+def render_gender(template: str, gender: str) -> str:
+    """Resolve every ``⟪feminine|masculine⟫`` marker for the speaking voice's gender.
+
+    Args:
+        template: Template text, possibly with markers.
+        gender: ``"female"`` or ``"male"`` (the active voice preset's gender).
+
+    Returns:
+        The text with each marker replaced by the matching form.
+    """
+    group = 2 if gender == "male" else 1
+    return GENDER_MARKER.sub(lambda m: m.group(group), template)
+
+
+def say(language: str, key: str, *, gender: str = "female", agent: str = "Sanchita", **values: object) -> str:
     """Render a template in a language, falling back to English when a key is missing there.
 
     Args:
         language: Language code such as ``"hi-IN"``.
         key: Template key.
+        gender: The speaking voice's gender; selects the ``⟪f|m⟫`` forms (Hindi verbs agree with the speaker).
+        agent: The agent's spoken name (from the active voice preset), available to templates as ``{agent}``.
         **values: Values computed by code (names, quantities, prices).
 
     Returns:
@@ -364,7 +410,7 @@ def say(language: str, key: str, **values: object) -> str:
     """
     table = T.get(language, T["en-IN"])
     template = table.get(key) or T["en-IN"][key]
-    return template.format(**values)
+    return render_gender(template, gender).format(agent=agent, **values)
 
 
 def has_template(language: str, key: str) -> bool:

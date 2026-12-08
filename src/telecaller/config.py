@@ -14,6 +14,7 @@ import os
 from datetime import date, datetime, time
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 import yaml
 from dotenv import load_dotenv
@@ -75,36 +76,142 @@ class EndpointingSettings(BaseModel):
     """Voice turn-taking settings (decision D08)."""
 
     silence_ms_webrtc: int = 300
+    # Decision: the hosted phone call (voice over WebSocket from a mobile browser) waits 450 ms, not 300 ms, because a
+    # live run with 300 ms split "Haan ji, boliye" at the comma into two turns (2026-12-09); +0.15 s per turn buys
+    # fewer cut-off sentences from people pausing mid-order on a mobile network.
+    silence_ms_ws: int = 450
     silence_ms_phone: int = 500
     completeness_wait_s: float = 0.7
 
 
 class ModelRef(BaseModel):
-    """One LLM provider/model with its per-call timeout."""
+    """One LLM provider/model with its per-call timeout.
 
-    provider: str
+    ``thinking_level`` applies to Gemini 3.x models only (``minimal`` | ``low`` | ``medium`` | ``high``; None keeps
+    the model's default). Gemini 3.7/3.8 Flash reject ``minimal`` (HTTP 400, measured 2026-12-09), so the
+    lowest level a model accepts must be configured per model.
+    """
+
+    provider: Literal["gemini", "sarvam"]
     model: str
     timeout_s: float = 4.0
+    thinking_level: str | None = None
+
+
+class VertexSettings(BaseModel):
+    """Where Gemini runs when the backend is Vertex AI (the Google Cloud deployment).
+
+    Decision: default location ``global``. Google's model pages list ``asia-south1`` (Mumbai) for current Gemini
+    Flash models only under Provisioned Throughput and ML processing; Standard pay-as-you-go is served from the
+    ``global`` endpoint and the ``us``/``eu`` multi-regions (read 2026-12-09). ``VERTEX_LOCATION`` overrides it.
+    """
+
+    project: str | None = None
+    location: str = "global"
 
 
 class LLMSettings(BaseModel):
-    """LLM chain (decisions D04, D05): primary, retries, then fallback."""
+    """LLM chain (decisions D04, D05, revised 2026-12-09 by the user's decision: Gemini is the main LLM).
 
-    primary: ModelRef = ModelRef(provider="sarvam", model="sarvam-105b-conversations", timeout_s=4.0)
-    retries: int = 1
-    fallback: ModelRef | None = ModelRef(provider="gemini", model="gemini-3.1-flash-lite", timeout_s=6.0)
+    Order: the Gemini primary; if it has not answered after ``hedge_after_s`` seconds, the Sarvam fallback is
+    started in parallel and the first valid answer wins (a hedged request); when both fail the engine speaks a
+    scripted safe reply and offers a callback. ``gemini_backend``: ``ai_studio`` (API key), ``vertex`` (Google
+    Cloud service-account credentials) or ``auto`` (Vertex when a Google Cloud project is configured).
+    """
+
+    primary: ModelRef = ModelRef(provider="gemini", model="gemini-3.6-flash", timeout_s=3.0, thinking_level="minimal")
+    retries: int = 0
+    hedge_after_s: float | None = 1.2
+    fallback: ModelRef | None = ModelRef(provider="sarvam", model="sarvam-105b-conversations", timeout_s=2.5)
+    gemini_backend: Literal["auto", "ai_studio", "vertex"] = "auto"
+    vertex: VertexSettings = VertexSettings()
+    judge: ModelRef | None = ModelRef(provider="gemini", model="gemini-3.6-flash", timeout_s=60.0,
+                                      thinking_level="medium")
     max_tokens: int = 300
     temperature: float = 0.2
 
 
 class SpeechSettings(BaseModel):
-    """STT and TTS model settings (decisions D03, D06)."""
+    """STT settings (decision D03): Sarvam ``saaras:v4`` realtime, the latest Saaras model."""
 
     model: str
     mode: str | None = None
-    voice: str | None = None
-    voice_gender: str | None = None
+
+
+class VoicePreset(BaseModel):
+    """One selectable agent voice: a Bulbul v4 Flash persona plus the persona it implies.
+
+    The voice decides the grammar: Hindi first-person verbs agree with the speaker's gender ("बोल रही हूँ" vs
+    "बोल रहा हूँ"), so templates and the LLM prompt read ``gender`` and ``agent_name`` from the active preset.
+    """
+
+    speaker: str
+    gender: Literal["female", "male"]
+    agent_name: str
+    label: str = ""
+    gemini_voice: str = "Kore"
+
+
+class TTSSettings(BaseModel):
+    """TTS settings (decision D06, revised 2026-12-09 by the user's decision: Bulbul v4 Flash personas).
+
+    ``language_overrides`` maps a voice preset to per-language persona ids; it stays empty until a native-speaker
+    listen test shows the chosen persona sounds wrong in a language (auditions: ``scripts/tts_audition.py``).
+    Languages in ``gemini_tts_languages`` are spoken by Gemini TTS because Sarvam's ``as-IN`` is beta-gated
+    (HTTP 400 "Please request beta access to as-IN", measured 2026-12-09).
+    """
+
+    model: str = "bulbul:v4-flash"
+    default_voice: str = "sanchita"
+    voices: dict[str, VoicePreset] = Field(default_factory=lambda: {
+        "sanchita": VoicePreset(speaker="sanchita_en_market", gender="female", agent_name="Sanchita",
+                                label="Sanchita: high-energy, light and bright (customer support)",
+                                gemini_voice="Kore"),
+        "aditya": VoicePreset(speaker="aditya_hi_conversational", gender="male", agent_name="Aditya",
+                              label="Aditya: persuasive, breathy and lively (sales)", gemini_voice="Puck"),
+    })
+    language_overrides: dict[str, dict[str, str]] = Field(default_factory=dict)
     pace: float = 1.0
+    sample_rate: int = 24000
+    gemini_tts_model: str = "gemini-3.8-flash-lite-tts"
+    gemini_tts_languages: list[str] = Field(default_factory=lambda: ["as-IN"])
+
+    def preset(self, voice_id: str | None = None) -> VoicePreset:
+        """Return a voice preset by id, falling back to the default voice for an unknown or missing id.
+
+        Args:
+            voice_id: Preset id such as ``"aditya"``; None means the default.
+
+        Returns:
+            The preset.
+        """
+        return self.voices.get(voice_id or self.default_voice) or self.voices[self.default_voice]
+
+    def speaker_for(self, voice_id: str | None, language: str) -> str:
+        """The Bulbul persona id to use for a voice preset in one language (override, else the preset's own).
+
+        Args:
+            voice_id: Preset id (None = default).
+            language: Language code such as ``"ta-IN"``.
+
+        Returns:
+            The persona id.
+        """
+        vid = voice_id if voice_id in self.voices else self.default_voice
+        return self.language_overrides.get(vid, {}).get(language) or self.preset(vid).speaker
+
+
+class WebSettings(BaseModel):
+    """The hosted demo (Marico console + retailer phone app): ringing, limits and sessions.
+
+    Secrets are not settings: ``CONSOLE_PASSCODE`` (enables the Marico sign-in) and ``SESSION_SECRET`` (signs the
+    session cookie) come from the environment (``.env`` locally, Secret Manager on Google Cloud).
+    """
+
+    ring_timeout_s: int = 30
+    max_call_seconds: int = 600
+    max_concurrent_calls: int = 3
+    session_hours: int = 12
 
 
 class Paths(BaseModel):
@@ -139,9 +246,10 @@ class Settings(BaseModel):
     endpointing: EndpointingSettings = EndpointingSettings()
     llm: LLMSettings = LLMSettings()
     stt: SpeechSettings = SpeechSettings(model="saaras:v4", mode="codemix")
-    tts: SpeechSettings = SpeechSettings(model="bulbul:v3", voice="priya", voice_gender="female")
+    tts: TTSSettings = TTSSettings()
+    web: WebSettings = WebSettings()
     escalation: dict = Field(default_factory=lambda: {"sla_hours": {"high": 2, "normal": 24, "low": 48}})
-    persona: dict = Field(default_factory=lambda: {"agent_name": "Priya", "company": "Marico"})
+    persona: dict = Field(default_factory=lambda: {"company": "Marico"})
 
     @field_validator("calling_hours", mode="before")
     @classmethod
@@ -171,7 +279,43 @@ def load_settings(path: str | None = None) -> Settings:
     """
     load_dotenv(ROOT / ".env", override=False)  # values stay in os.environ; never printed
     raw = yaml.safe_load(Path(path or DEFAULT_SETTINGS).read_text(encoding="utf-8")) or {}
-    return Settings.model_validate(raw)
+    return Settings.model_validate(apply_env_overrides(raw, os.environ))
+
+
+#: Environment variables that may override a YAML value: name -> path in the settings tree.
+#: Decision: a short, explicit allow-list instead of a generic "SETTINGS__a__b" scheme, so a deployment can only
+#: change what is meant to differ between a laptop and Google Cloud (storage paths, LLM backend and model, the
+#: default voice) and never a business threshold.
+ENV_OVERRIDES: dict[str, tuple[str, ...]] = {
+    "TELECALLER_DB_PATH": ("paths", "database"),
+    "TELECALLER_OUTPUTS": ("paths", "outputs"),
+    "GEMINI_BACKEND": ("llm", "gemini_backend"),
+    "GOOGLE_CLOUD_PROJECT": ("llm", "vertex", "project"),
+    "VERTEX_LOCATION": ("llm", "vertex", "location"),
+    "LLM_PRIMARY_MODEL": ("llm", "primary", "model"),
+    "TTS_DEFAULT_VOICE": ("tts", "default_voice"),
+}
+
+
+def apply_env_overrides(raw: dict, env: os._Environ | dict) -> dict:
+    """Apply the allow-listed environment overrides to the raw YAML tree (non-empty values only).
+
+    Args:
+        raw: Parsed YAML (modified in place and returned).
+        env: The environment mapping (``os.environ`` in production, a dict in tests).
+
+    Returns:
+        The updated tree.
+    """
+    for name, path in ENV_OVERRIDES.items():
+        value = env.get(name)
+        if not value:
+            continue
+        node = raw
+        for key in path[:-1]:
+            node = node.setdefault(key, {})
+        node[path[-1]] = value
+    return raw
 
 
 def key_status(names: list[str]) -> dict[str, bool]:

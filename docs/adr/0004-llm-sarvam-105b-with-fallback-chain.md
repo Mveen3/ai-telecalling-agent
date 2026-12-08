@@ -1,6 +1,6 @@
 # ADR 0004: LLM: sarvam-105b-conversations, with a fallback chain
 
-- **Status:** Accepted, 2026-12-08 (decided by the project owner)
+- **Status:** Superseded on 2026-12-09 by ADR 0018 (the project owner chose Gemini as the main LLM; Sarvam is now the hedged fallback). Accepted 2026-12-08.
 - **Decision ID:** D04, D05
 
 ## Context

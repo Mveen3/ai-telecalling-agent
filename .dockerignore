@@ -1,0 +1,26 @@
+# Build context for the container image: only what the app needs. Secrets and private folders never leave the laptop.
+.env
+.env.*
+!.env.example
+kaggle.json
+.hidden/
+Ref_docs/
+CLAUDE.md
+z.txt
+.git/
+.venv/
+.claude/
+.vscode/
+.idea/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+outputs/
+*.db
+*.db-wal
+*.db-shm
+tests/
+eval/
+docs/
+scripts/

@@ -1,0 +1,28 @@
+# Files uploaded to Cloud Build by "gcloud run deploy --source .". Same rule as .dockerignore: secrets and private
+# folders are never uploaded. (gcloud reads this file instead of .gitignore when it exists.)
+.gcloudignore
+.env
+.env.*
+!.env.example
+kaggle.json
+.hidden/
+Ref_docs/
+CLAUDE.md
+z.txt
+.git/
+.gitignore
+.venv/
+.claude/
+.vscode/
+.idea/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+outputs/
+*.db
+*.db-wal
+*.db-shm
+tests/
+eval/
+docs/

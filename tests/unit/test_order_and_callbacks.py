@@ -154,3 +154,21 @@ def test_E38_callback_phrases_resolved_on_demo_clock(text, now, expected, adjust
 def test_E38_later_without_time_asks() -> None:
     """'baad mein' gives no time: the agent asks for one instead of guessing."""
     assert resolve_callback_time("baad mein", NOW).when is None
+
+
+@pytest.mark.parametrize("channel", ["voice_ws", "voice_webrtc", "text_sim"])
+def test_FR11_order_confirms_on_every_channel(repo, settings, channel: str) -> None:
+    """An order confirmed on any live channel, including the hosted phone call (voice_ws), passes the order schema.
+
+    Regression: the hosted demo's channel was missing from the order model, so confirming a phone order raised a
+    validation error. REQ: FR-11, D26.
+
+    Args:
+        repo: Fresh repository.
+        settings: Project settings.
+        channel: The call channel.
+    """
+    c = Cart(repo, settings, "R059", f"call-{channel}", channel=channel)
+    c.apply("P013", 10)
+    r = c.confirm(c.summary().data["version"], "haan confirm", 4, NOW)
+    assert r.ok and r.data["order"]["channel"] == channel
