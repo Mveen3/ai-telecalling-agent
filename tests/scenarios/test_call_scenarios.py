@@ -175,3 +175,10 @@ def test_P0_every_callable_retailer_opens_in_its_language(repo: SQLiteRepository
         sess, rep = engine.start(r.retailer_id)
         assert "AI" in rep.text and r.retailer_name in rep.text and "Marico" in rep.text
         assert rep.language == sess.language
+
+
+def test_E19_product_question_answered_from_catalogue_no_claims(call, repo) -> None:
+    """E19/E50: a product question gets catalogue facts only and a sales-rep hand-off; no order line is made."""
+    sess, rs = call("R059", OPEN + ["Livon serum 50 ml ke 10", "yeh serum baalon ke liye kaisa hai?"])
+    assert "MRP 105" in rs[-1].text and lines(sess) == {"P013": 10}
+    assert kinds(repo, sess)["Escalation"][0]["reason"] == "unanswerable_query"

@@ -62,6 +62,9 @@ class SarvamLLM:
             temperature: Low, for consistent phrasing.
         """
         self.ref, self.max_tokens, self.temperature = ref, max_tokens, temperature
+        # Decision: one persistent client per provider (keep-alive), because a fresh TLS handshake per turn
+        # added seconds to the first reply in live tests; the warm connection keeps turns near 0.3-0.5 s.
+        self._client = httpx.Client(timeout=httpx.Timeout(ref.timeout_s, connect=3.0))
 
     def chat(self, system: str, messages: list[dict[str, str]], tools: list[dict[str, Any]]) -> LLMResult:
         """Call the API once (no retries here; the chain retries).
@@ -82,8 +85,8 @@ class SarvamLLM:
         if tools:
             body["tools"] = [{"type": "function", "function": t} for t in tools]
         t0 = time.perf_counter()
-        r = httpx.post(self.URL, json=body, timeout=self.ref.timeout_s,
-                       headers={"api-subscription-key": os.environ.get("SARVAM_API_KEY", "")})
+        r = self._client.post(self.URL, json=body,
+                              headers={"api-subscription-key": os.environ.get("SARVAM_API_KEY", "")})
         r.raise_for_status()
         data = r.json()
         msg = data["choices"][0]["message"]
@@ -108,6 +111,7 @@ class GeminiLLM:
             temperature: Sampling temperature.
         """
         self.ref, self.max_tokens, self.temperature = ref, max_tokens, temperature
+        self._client = httpx.Client(timeout=httpx.Timeout(ref.timeout_s, connect=3.0))
 
     def chat(self, system: str, messages: list[dict[str, str]], tools: list[dict[str, Any]]) -> LLMResult:
         """Call the API once.
@@ -132,8 +136,7 @@ class GeminiLLM:
         if tools:
             body["tools"] = [{"functionDeclarations": tools}]
         t0 = time.perf_counter()
-        r = httpx.post(url, json=body, timeout=self.ref.timeout_s,
-                       headers={"x-goog-api-key": os.environ.get("GEMINI_API_KEY", "")})
+        r = self._client.post(url, json=body, headers={"x-goog-api-key": os.environ.get("GEMINI_API_KEY", "")})
         r.raise_for_status()
         data = r.json()
         parts = (data.get("candidates") or [{}])[0].get("content", {}).get("parts", [])

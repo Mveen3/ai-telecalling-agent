@@ -415,6 +415,8 @@ class DialogueEngine:
                 return self._reprompt(sess, moves + ["answer_question"], prefix="price_answer",
                                       prefix_values={"name": p.display_name, "mrp": p.mrp_inr,
                                                      "price": p.billing_price_inr, "margin": p.margin_inr})
+        if self._has_order_line(sess, text) and U.is_question(text) and parse_quantity(text).value is None:
+            return self._product_question(sess, text, moves)
         if self._has_order_line(sess, text):
             sess.phase = "ORDER_CAPTURE" if sess.phase in ("PURPOSE", "IDENTITY_VERIFIED") else sess.phase
             return self._order_line(sess, text, moves=moves)
@@ -557,6 +559,29 @@ class DialogueEngine:
                                                 "alt_unit": unit_word(sess.language, alt_p.selling_unit)},
                          moves + ["offer_alternative"],
                          data={"sku": alt["sku"], "qty": None, "kind": "alternative", "source": "retailer"})
+
+    def _product_question(self, sess: Session, text: str, moves: list[str]) -> Reply:
+        """A question about a product (E19, E50): answer only from catalogue fields, never with claims.
+
+        Decision: not routed to the LLM, because a free-text answer about a hair serum or an edible oil could
+        make an efficacy or health claim that no rail can verify; the data holds names, packs and prices only,
+        so the agent says those and hands the rest to a sales representative (unanswerable_query).
+        """
+        res = resolve_sku(self.repo, text, sess.retailer_id, sess.context_sku)
+        sku = res.sku
+        if sku is None and res.candidates:
+            # "yeh serum" refers to the product just discussed, or the one matching line in the cart.
+            in_cart = [k for k in res.candidates if k in sess.cart.lines]
+            sku = sess.context_sku if sess.context_sku in res.candidates else \
+                (in_cart[0] if len(in_cart) == 1 else res.candidates[0])
+        self._escalate(sess, "unanswerable_query", "low", [f"Product question beyond catalogue data: {text}"])
+        if sku is None:
+            return self._reprompt(sess, moves + ["answer_question"], prefix="unanswerable")
+        p = self.repo.product(sku)
+        facts = say(sess.language, "price_answer", name=p.display_name, mrp=p.mrp_inr, price=p.billing_price_inr,
+                    margin=p.margin_inr)
+        rest = self._reprompt(sess, [], prefix="unanswerable").text
+        return Reply(f"{facts} {rest}", sess.phase, sess.language, moves + ["answer_question"])
 
     # ================================================================== offers, recommendations, read-back
     def _on_offer(self, sess: Session, text: str, moves: list[str]) -> Reply | None:

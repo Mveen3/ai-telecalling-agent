@@ -55,6 +55,9 @@ def system_prompt(engine: DialogueEngine, sess: Session) -> str:
         "Never state a number, price, stock level or product that is not given below or said by the retailer. "
         "Never promise discounts, schemes, free goods, credit or delivery dates. Never claim you noted, added or "
         "booked anything: call a tool instead. If unsure what the retailer meant, ask them to repeat. "
+        "You know only the call state below: for anything else (company details, offices, product benefits, "
+        "health effects, delivery status, account balance) say you do not have that information and that a sales "
+        "representative will call back; never guess. "
         f"Call phase: {sess.phase}. Shop: {r.retailer_name}, {r.city} (identity verified: "
         f"{sess.phase not in ('OPENING',)}). Cart: {cart or 'empty'}. Offered this call: {offered or 'nothing'}."
     )

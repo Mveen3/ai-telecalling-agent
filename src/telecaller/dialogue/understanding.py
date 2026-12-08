@@ -342,3 +342,19 @@ def is_backchannel(text: str) -> bool:
     toks = [t.strip(".,!?।") for t in normalise(text).split()]
     toks = [t for t in toks if t]
     return 0 < len(toks) <= 3 and all(t in BACKCHANNELS for t in toks) and not set(toks) & ALWAYS_INTERRUPT
+
+
+QUESTION = [r"\?\s*$", r"\b(kaisa|kaisi|kaise|kya|kyun|kyon|kab|kaun|kahan|how|what|which|why|when|where|does|is it|"
+            r"batao|bataiye|samjhao)\b", r"कैसा|कैसी|क्या|क्यों|कब|कौन|बताइए|எப்படி|என்ன|ఎలా|ಹೇಗೆ"]
+
+
+def is_question(text: str) -> bool:
+    """True for a question ("yeh serum kaisa hai?", "what is the difference?").
+
+    Args:
+        text: Utterance.
+
+    Returns:
+        Whether the turn asks something.
+    """
+    return _has(text, QUESTION)

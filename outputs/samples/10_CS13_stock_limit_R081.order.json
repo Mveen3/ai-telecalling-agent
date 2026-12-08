@@ -1,8 +1,8 @@
 {
   "schema_version": "1.0",
-  "order_id": "76fec85c-cfdf-4b05-9074-4c19183cc850",
-  "idempotency_key": "call-015c404ff3:1",
-  "call_id": "call-015c404ff3",
+  "order_id": "a989d572-bd33-477e-a414-6ebd7ed4cd3f",
+  "idempotency_key": "call-c575a4a35d:1",
+  "call_id": "call-c575a4a35d",
   "retailer_id": "R081",
   "retailer_name": "Om Daily Needs",
   "distributor_id": "D009",
