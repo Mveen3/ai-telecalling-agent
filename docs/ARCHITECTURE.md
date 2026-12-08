@@ -394,4 +394,4 @@ scripts/       audit_data.py (exists), business_logic_reference.py (exists), pre
 | D22 | History per SKU with its date; no quantity carry-over to another pack | Orders in the data are per SKU | "The last order" as one basket | - |
 | D23 | Rules first, LLM last: deterministic intents and an order-line fast path before any LLM call; templates for every state-changing reply | Compliance never depends on the model; no LLM latency on common turns; all scenarios pass offline with no LLM | LLM tool calling on every turn | Rules miss > 10% of real utterances in audio replay |
 
-ADRs with the full context for each row are kept in `docs/adr/` as the implementation proceeds.
+Full records for each decision: [docs/adr/](adr/README.md).
