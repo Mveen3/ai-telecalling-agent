@@ -1,0 +1,56 @@
+{
+  "schema_version": "1.0",
+  "order_id": "a0ce5599-548c-45f8-95e2-b28fbeca5b1f",
+  "idempotency_key": "call-2175f977ce:2",
+  "call_id": "call-2175f977ce",
+  "retailer_id": "R059",
+  "retailer_name": "Sharma Agency",
+  "distributor_id": "D006",
+  "created_at": "2026-11-20T17:30:00",
+  "data_as_of": "2026-11-20",
+  "currency": "INR",
+  "lines": [
+    {
+      "sku_id": "P013",
+      "brand": "Livon",
+      "product_name": "Livon Serum",
+      "pack_size": "50 ml",
+      "selling_unit": "piece",
+      "quantity_units": 10,
+      "unit_price_inr": 84,
+      "mrp_inr": 105,
+      "line_value_inr": 840,
+      "stock_checked_units": 116,
+      "stock_snapshot_date": "2026-11-20",
+      "source": "retailer"
+    },
+    {
+      "sku_id": "P016",
+      "brand": "Parachute",
+      "product_name": "Parachute Hair Cream",
+      "pack_size": "100 g",
+      "selling_unit": "piece",
+      "quantity_units": 12,
+      "unit_price_inr": 76,
+      "mrp_inr": 95,
+      "line_value_inr": 912,
+      "stock_checked_units": 30,
+      "stock_snapshot_date": "2026-11-20",
+      "source": "retailer"
+    }
+  ],
+  "total_units": 22,
+  "order_value_inr": 1752,
+  "confirmation_status": "CONFIRMED",
+  "confirmation": {
+    "utterance": "yes",
+    "turn_index": 16,
+    "timestamp": "2026-11-20T17:30:00",
+    "read_back_version": 2
+  },
+  "language": "en-IN",
+  "channel": "text_sim",
+  "agent_version": "0.1.0",
+  "notes": "",
+  "review_flags": []
+}

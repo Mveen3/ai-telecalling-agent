@@ -95,6 +95,7 @@ class Session:
     callback_offered: bool = False
     cross_sell_offers: int = 0
     cross_sell_accepted: int = 0
+    complaint_logged: bool = False
     outcome: str | None = None
     ended: bool = False
     started_at: str = ""
@@ -721,10 +722,11 @@ class DialogueEngine:
     # ================================================================== callbacks, refusals, complaints
     def _refusal(self, sess: Session, moves: list[str]) -> Reply:
         """Accept the first "no" (CS09); offer one callback, never re-pitch (S6)."""
-        sess.outcome = "NOT_INTERESTED"
+        # A call whose main event was a logged complaint keeps that outcome (end_call enum: COMPLAINT_LOGGED).
+        sess.outcome = "COMPLAINT_LOGGED" if sess.complaint_logged else "NOT_INTERESTED"
         sess.phase = "NOT_INTERESTED"
         if sess.callback_offered:
-            return self._end(sess, "NOT_INTERESTED", "closing", moves + ["close"])
+            return self._end(sess, sess.outcome, "closing", moves + ["close"])
         sess.callback_offered = True
         return self._ask(sess, "callback_offer", "callback_offer", {}, moves + ["back_off", "schedule_callback"],
                          data={"reason": "declined today"})
@@ -783,6 +785,7 @@ class DialogueEngine:
                                  reported_qty=reported, description=text,
                                  severity="high" if reported == 0 else "normal")
         tid = self._record("ComplaintTicket", sess, ticket)
+        sess.complaint_logged = True
         p = self.repo.product(data["sku"])
         self._escalate(sess, "complaint", "high" if reported == 0 else "normal",
                        [f"Complaint on {data['order_ref']} ({p.display_name}): expected {data['expected']}, "

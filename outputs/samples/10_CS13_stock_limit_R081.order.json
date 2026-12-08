@@ -1,0 +1,42 @@
+{
+  "schema_version": "1.0",
+  "order_id": "76fec85c-cfdf-4b05-9074-4c19183cc850",
+  "idempotency_key": "call-015c404ff3:1",
+  "call_id": "call-015c404ff3",
+  "retailer_id": "R081",
+  "retailer_name": "Om Daily Needs",
+  "distributor_id": "D009",
+  "created_at": "2026-11-20T17:30:00",
+  "data_as_of": "2026-11-20",
+  "currency": "INR",
+  "lines": [
+    {
+      "sku_id": "P002",
+      "brand": "Parachute",
+      "product_name": "Parachute Coconut Oil",
+      "pack_size": "200 ml",
+      "selling_unit": "piece",
+      "quantity_units": 8,
+      "unit_price_inr": 84,
+      "mrp_inr": 105,
+      "line_value_inr": 672,
+      "stock_checked_units": 8,
+      "stock_snapshot_date": "2026-11-20",
+      "source": "retailer"
+    }
+  ],
+  "total_units": 8,
+  "order_value_inr": 672,
+  "confirmation_status": "CONFIRMED",
+  "confirmation": {
+    "utterance": "haan",
+    "turn_index": 16,
+    "timestamp": "2026-11-20T17:30:00",
+    "read_back_version": 1
+  },
+  "language": "hi-IN",
+  "channel": "text_sim",
+  "agent_version": "0.1.0",
+  "notes": "",
+  "review_flags": []
+}

@@ -1,0 +1,42 @@
+{
+  "schema_version": "1.0",
+  "order_id": "3a647446-b2dd-4a6d-aac0-22957eeb645a",
+  "idempotency_key": "call-8a170ffc46:1",
+  "call_id": "call-8a170ffc46",
+  "retailer_id": "R050",
+  "retailer_name": "Gupta Traders",
+  "distributor_id": "D005",
+  "created_at": "2026-11-20T17:30:00",
+  "data_as_of": "2026-11-20",
+  "currency": "INR",
+  "lines": [
+    {
+      "sku_id": "P001",
+      "brand": "Parachute",
+      "product_name": "Parachute Coconut Oil",
+      "pack_size": "500 ml",
+      "selling_unit": "piece",
+      "quantity_units": 10,
+      "unit_price_inr": 176,
+      "mrp_inr": 220,
+      "line_value_inr": 1760,
+      "stock_checked_units": 125,
+      "stock_snapshot_date": "2026-11-20",
+      "source": "retailer"
+    }
+  ],
+  "total_units": 10,
+  "order_value_inr": 1760,
+  "confirmation_status": "CONFIRMED",
+  "confirmation": {
+    "utterance": "ஆமா",
+    "turn_index": 14,
+    "timestamp": "2026-11-20T17:30:00",
+    "read_back_version": 1
+  },
+  "language": "ta-IN",
+  "channel": "text_sim",
+  "agent_version": "0.1.0",
+  "notes": "",
+  "review_flags": []
+}

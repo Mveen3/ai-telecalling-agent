@@ -1,0 +1,56 @@
+{
+  "schema_version": "1.0",
+  "order_id": "26f285b6-751a-4e5f-b0fb-4d68a389eb6e",
+  "idempotency_key": "call-0acb9ccbd3:2",
+  "call_id": "call-0acb9ccbd3",
+  "retailer_id": "R064",
+  "retailer_name": "Mahalaxmi Agency",
+  "distributor_id": "D007",
+  "created_at": "2026-11-20T17:30:00",
+  "data_as_of": "2026-11-20",
+  "currency": "INR",
+  "lines": [
+    {
+      "sku_id": "P001",
+      "brand": "Parachute",
+      "product_name": "Parachute Coconut Oil",
+      "pack_size": "500 ml",
+      "selling_unit": "piece",
+      "quantity_units": 10,
+      "unit_price_inr": 176,
+      "mrp_inr": 220,
+      "line_value_inr": 1760,
+      "stock_checked_units": 26,
+      "stock_snapshot_date": "2026-11-20",
+      "source": "retailer"
+    },
+    {
+      "sku_id": "P006",
+      "brand": "Saffola",
+      "product_name": "Saffola Gold",
+      "pack_size": "1 litre",
+      "selling_unit": "1-litre pack",
+      "quantity_units": 13,
+      "unit_price_inr": 168,
+      "mrp_inr": 210,
+      "line_value_inr": 2184,
+      "stock_checked_units": 19,
+      "stock_snapshot_date": "2026-11-20",
+      "source": "cross_sell"
+    }
+  ],
+  "total_units": 23,
+  "order_value_inr": 3944,
+  "confirmation_status": "CONFIRMED",
+  "confirmation": {
+    "utterance": "haan",
+    "turn_index": 14,
+    "timestamp": "2026-11-20T17:30:00",
+    "read_back_version": 2
+  },
+  "language": "hi-IN",
+  "channel": "text_sim",
+  "agent_version": "0.1.0",
+  "notes": "",
+  "review_flags": []
+}
