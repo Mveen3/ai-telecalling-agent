@@ -318,3 +318,27 @@ def selection_index(text: str, n: int) -> int | None:
         if idx < n and re.search(pat, t):
             return idx
     return None
+
+
+#: Backchannels: while the agent is speaking these are neither an interruption nor a confirmation (E34).
+BACKCHANNELS = {"haan", "haa", "han", "haanji", "hanji", "ji", "jee", "achha", "acha", "accha", "theek", "thik", "hai",
+                "hmm", "hm", "hmmm", "mm", "ok", "okay", "seri", "sari", "aamaa", "aama", "avunu", "sare", "houdu",
+                "athe", "sheri", "ho", "bara", "barabar", "hoi", "uh", "huh", "हाँ", "हां", "जी", "अच्छा", "ठीक",
+                "है", "हम्म", "ओके", "சரி", "ஆமா", "అవును", "ಹೌದು", "ശരി", "हो", "হ্যাঁ", "হয়"}
+#: Words that always interrupt the agent, even alone (E33).
+ALWAYS_INTERRUPT = {"nahi", "nahin", "ruko", "wait", "galat", "illa", "vaddu", "beda", "venda", "nako", "no", "stop",
+                    "नहीं", "रुको", "गलत", "இல்லை", "వద్దు", "ಬೇಡ", "വേണ്ട", "नको"}
+
+
+def is_backchannel(text: str) -> bool:
+    """True for a short acknowledgement with no content ("haan ji", "hmm", "theek hai", "seri").
+
+    Args:
+        text: Final transcript heard while the agent was speaking.
+
+    Returns:
+        Whether to ignore it (no interruption, no state change).
+    """
+    toks = [t.strip(".,!?।") for t in normalise(text).split()]
+    toks = [t for t in toks if t]
+    return 0 < len(toks) <= 3 and all(t in BACKCHANNELS for t in toks) and not set(toks) & ALWAYS_INTERRUPT

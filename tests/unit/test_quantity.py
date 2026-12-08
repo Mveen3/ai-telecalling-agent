@@ -145,3 +145,10 @@ def test_E11_same_as_last_time_detected() -> None:
     """'pichhli baar jitna' uses the last-order quantity, then states it. REQ: E11."""
     assert is_same_as_last_time("pichhli baar jitna bhej do")
     assert is_same_as_last_time("same as last time")
+
+
+def test_E34_backchannels_are_not_turns() -> None:
+    """While the agent speaks, "haan ji"/"hmm"/"seri" are ignored; "nahi ruko" or real content interrupts."""
+    from telecaller.dialogue.understanding import is_backchannel
+    assert is_backchannel("haan ji") and is_backchannel("hmm") and is_backchannel("theek hai") and is_backchannel("சரி")
+    assert not is_backchannel("nahi ruko") and not is_backchannel("Livon 12 kar do") and not is_backchannel("")
