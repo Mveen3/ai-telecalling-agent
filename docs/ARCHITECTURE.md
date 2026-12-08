@@ -275,7 +275,7 @@ Levers: stream every stage; synthesise sentence by sentence; prefetch the retail
 | Failure | Detection | Fallback | What the retailer hears | Record |
 |---|---|---|---|---|
 | STT stream drops | socket error or silence timeout | reconnect with backoff; REST transcription per turn | "Ek second... aawaaz phir se aayi" | latency and error log |
-| LLM timeout or error | 1.5 s timeout, 5xx | one retry, then `gemini-3.1-flash-lite`, then a scripted reply | a safe template; a callback offer if repeated | `system_failure` escalation after the chain fails |
+| LLM timeout or error | 2.5 s timeout, 5xx | one retry, then `gemini-3.1-flash-lite`, then a scripted reply | a safe template; a callback offer if repeated | `system_failure` escalation after the chain fails |
 | TTS failure | error frame | HTTP TTS, then pre-rendered lines | same content, or a callback offer | error log |
 | Domain tool error | exception or validation error | no hallucinated answer | apology and callback offer | `system_failure` escalation |
 | Network or WebRTC drop | transport disconnect | cart kept as a draft (`NOT_PLACED`); a callback task | - | `DROPPED` outcome |

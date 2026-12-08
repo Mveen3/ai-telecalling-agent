@@ -95,7 +95,8 @@ def test_suggested_qty_exact_arithmetic(repo: SQLiteRepository, settings: Settin
     rid, sku = parts[0], parts[1]
     stated = 4 if "says_4" in key else None
     st = next(x for x in F.sku_states(repo, rid) if x.sku_id == sku)
-    assert F.suggested_qty(st, settings.business, stated_on_hand=stated).as_dict() == GOLDEN["suggested_qty_detail"][key]
+    got = F.suggested_qty(st, settings.business, stated_on_hand=stated).as_dict()
+    assert got == GOLDEN["suggested_qty_detail"][key]
 
 
 def test_R013_P017_due_exactly_one(repo: SQLiteRepository, settings: Settings) -> None:

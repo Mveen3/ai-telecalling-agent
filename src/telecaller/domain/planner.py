@@ -14,8 +14,8 @@ from typing import Any
 
 from telecaller.config import BusinessSettings
 from telecaller.data.repository import SQLiteRepository
-from telecaller.domain.recommender import cross_sell_candidates
 from telecaller.domain.features import sku_states
+from telecaller.domain.recommender import cross_sell_candidates
 
 
 def _pct_rank(values: dict[str, int], key: str) -> float:

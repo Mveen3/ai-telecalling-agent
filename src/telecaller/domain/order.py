@@ -1,0 +1,274 @@
+"""The order cart: invariants I1-I10, versioned read-back and idempotent confirmation (decision D17).
+
+This is the only code path that can create an order. Rules enforced here, each with a unit test:
+I1 positive whole units >= MOQ; I2/I2b never above ``available_now`` at the mapped distributor; I3 a resolved
+SKU only; I4 multi-unit words are clarified before they reach the cart; I5 a retailer-stated quantity above
+the sanity limit is held as ``PENDING`` until re-confirmed; I6 an order is created only by ``confirm`` with
+the read-back version just played, no pending line and at least one line, under an idempotency key
+(call_id + version) so a repeated "haan, confirm" never duplicates it; I7 prices only from the product master;
+I8 out-of-stock SKUs never enter the cart; I10 ``set`` and ``add`` are distinct and the last value wins.
+
+Decision: an explicit state machine over letting the LLM "remember" the order, because order state is the
+one thing that must be exactly right; the LLM only ever sees the cart through tool results.
+REQ: FR-09, FR-10, FR-11, FC-08, FC-09, CS04, CS13, CS17, E23-E30, I1-I10.
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+from telecaller.config import Settings
+from telecaller.data.repository import SQLiteRepository
+from telecaller.domain.features import order_total_limit, sanity_limit
+from telecaller.domain.outcomes import Order, OrderConfirmation, OrderLine
+
+AGENT_VERSION = "0.1.0"
+
+
+@dataclass
+class CartLine:
+    """One line in the cart.
+
+    Attributes:
+        sku_id: Resolved SKU.
+        quantity: Whole selling units.
+        source: retailer, recommendation or cross_sell.
+        state: ``OK`` or ``PENDING`` (a retailer-stated quantity awaiting re-confirmation, I5).
+        utterance: The words the quantity came from.
+    """
+
+    sku_id: str
+    quantity: int
+    source: str = "retailer"
+    state: str = "OK"
+    utterance: str = ""
+
+
+@dataclass
+class CartResult:
+    """What a cart operation did, in a form a tool can return to the dialogue engine.
+
+    Attributes:
+        ok: Whether the cart changed as asked.
+        code: ``OK``, ``OUT_OF_STOCK``, ``STOCK_LIMIT``, ``SANITY_CONFIRM``, ``INVALID_QTY``, ``NOT_IN_CART``.
+        data: Numbers the reply may quote (all from code, never from the LLM).
+    """
+
+    ok: bool
+    code: str
+    data: dict[str, Any] = field(default_factory=dict)
+
+
+class Cart:
+    """The order cart of one call."""
+
+    def __init__(self, repo: SQLiteRepository, settings: Settings, retailer_id: str, call_id: str,
+                 channel: str = "text_sim", language: str = "hi-IN") -> None:
+        """Create an empty cart.
+
+        Args:
+            repo: Repository (stock, prices, idempotent order storage).
+            settings: Settings (thresholds, clocks).
+            retailer_id: Retailer called.
+            call_id: Call ID (part of the idempotency key).
+            channel: voice_webrtc, text_sim or pstn.
+            language: Current language code (copied into the order).
+        """
+        self.repo, self.settings = repo, settings
+        self.retailer = repo.retailer(retailer_id)
+        self.call_id, self.channel, self.language = call_id, channel, language
+        self.lines: dict[str, CartLine] = {}
+        self.version = 0
+        self.readback_version: int | None = None
+        self.status = "OPEN"
+        self.order: dict[str, Any] | None = None
+        self.review_flags: list[str] = []
+
+    # ------------------------------------------------------------------ helpers
+    @property
+    def distributor_id(self) -> str:
+        """The retailer's mapped distributor (stock is checked only there: I2)."""
+        return self.retailer.distributor_id
+
+    def available(self, sku_id: str) -> int:
+        """Units available now for this call (its own holds not subtracted).
+
+        Args:
+            sku_id: SKU ID.
+
+        Returns:
+            Units.
+        """
+        return self.repo.available_now(self.distributor_id, sku_id, self.call_id)
+
+    def _changed(self, sku_id: str) -> None:
+        """Bump the version, invalidate any read-back (CS17, E25) and refresh the stock hold.
+
+        Args:
+            sku_id: The SKU whose line changed.
+        """
+        self.version += 1
+        self.readback_version = None
+        line = self.lines.get(sku_id)
+        self.repo.set_hold(self.call_id, self.distributor_id, sku_id, line.quantity if line else 0,
+                           self.settings.business.stock_hold_ttl_seconds)
+
+    # ------------------------------------------------------------------ operations
+    def apply(self, sku_id: str, qty: int, action: str = "set", source: str = "retailer", utterance: str = "",
+              sanity_confirmed: bool = False) -> CartResult:
+        """Add to, set or remove a line, enforcing I1, I2, I5, I8 and I10.
+
+        Args:
+            sku_id: A RESOLVED SKU (I3 is enforced by the resolver before this call).
+            qty: Units the retailer stated (or the agent proposed and the retailer accepted).
+            action: ``set`` (replace), ``add`` (increase) or ``remove``.
+            source: retailer, recommendation or cross_sell.
+            utterance: The retailer's words (kept with the line).
+            sanity_confirmed: True when the retailer has just re-confirmed a high quantity.
+
+        Returns:
+            The result; on ``SANITY_CONFIRM`` the line is held as PENDING with the stated quantity.
+        """
+        if action == "remove":
+            if sku_id not in self.lines:
+                return CartResult(False, "NOT_IN_CART", {"sku_id": sku_id})
+            del self.lines[sku_id]
+            self._changed(sku_id)
+            return CartResult(True, "OK", {"sku_id": sku_id, "removed": True})
+        product = self.repo.product(sku_id)
+        if not isinstance(qty, int) or qty <= 0 or qty < product.moq_units:
+            return CartResult(False, "INVALID_QTY", {"sku_id": sku_id, "moq": product.moq_units})  # I1
+        current = self.lines[sku_id].quantity if sku_id in self.lines else 0
+        new_qty = current + qty if action == "add" else qty  # I10: set and add are distinct
+        avail = self.available(sku_id)
+        if avail <= 0:
+            return CartResult(False, "OUT_OF_STOCK", {"sku_id": sku_id, "available": 0})  # I8
+        if new_qty > avail:
+            return CartResult(False, "STOCK_LIMIT", {"sku_id": sku_id, "available": avail, "requested": new_qty})  # I2
+        limit = sanity_limit(self.repo, self.retailer.retailer_id, sku_id, self.settings.business)
+        if source == "retailer" and new_qty > limit and not sanity_confirmed:
+            # I5 (D19): hold the stated number until the retailer confirms it ("pachaas bola ya pandrah?").
+            self.lines[sku_id] = CartLine(sku_id, new_qty, source, "PENDING", utterance)
+            self._changed(sku_id)
+            return CartResult(False, "SANITY_CONFIRM", {"sku_id": sku_id, "quantity": new_qty,
+                                                        "limit": float(limit)})
+        self.lines[sku_id] = CartLine(sku_id, new_qty, source, "OK", utterance)
+        self._changed(sku_id)
+        return CartResult(True, "OK", {"sku_id": sku_id, "quantity": new_qty, "previous": current,
+                                       "available": avail, "line_value_inr": new_qty * product.billing_price_inr})
+
+    def confirm_pending(self, sku_id: str) -> CartResult:
+        """The retailer re-confirmed a high quantity: the pending line becomes a normal line (I5).
+
+        Args:
+            sku_id: SKU of the pending line.
+
+        Returns:
+            The result.
+        """
+        line = self.lines.get(sku_id)
+        if not line or line.state != "PENDING":
+            return CartResult(False, "NOT_IN_CART", {"sku_id": sku_id})
+        line.state = "OK"
+        self._changed(sku_id)
+        return CartResult(True, "OK", {"sku_id": sku_id, "quantity": line.quantity})
+
+    # ------------------------------------------------------------------ read-back and confirmation (I6)
+    def total_value(self) -> int:
+        """Order value in rupees at billing prices (I7).
+
+        Returns:
+            Rupees.
+        """
+        return sum(ln.quantity * self.repo.product(ln.sku_id).billing_price_inr for ln in self.lines.values())
+
+    def summary(self) -> CartResult:
+        """Produce the read-back and issue its version; refused while a line is pending (I6).
+
+        Returns:
+            ``OK`` with ``version``, ``lines`` (full names, quantities, values) and ``total``; or ``PENDING_LINES``
+            or ``EMPTY``.
+        """
+        pending = [k for k, ln in self.lines.items() if ln.state != "OK"]
+        if pending:
+            return CartResult(False, "PENDING_LINES", {"pending": pending})
+        if not self.lines:
+            return CartResult(False, "EMPTY", {})
+        lines = [{"sku_id": k, "name": self.repo.product(k).display_name, "quantity": ln.quantity,
+                  "selling_unit": self.repo.product(k).selling_unit,
+                  "line_value_inr": ln.quantity * self.repo.product(k).billing_price_inr}
+                 for k, ln in sorted(self.lines.items())]
+        total = self.total_value()
+        over = total > order_total_limit(self.repo, self.retailer.retailer_id, self.settings.business)
+        self.readback_version = self.version
+        return CartResult(True, "OK", {"version": self.version, "lines": lines, "total_units":
+                                       sum(ln["quantity"] for ln in lines), "total_inr": total,
+                                       "order_total_check": over})
+
+    def confirm(self, version: int, utterance: str, turn_index: int, now: datetime) -> CartResult:
+        """Create the order from the read-back just played (I6, D17).
+
+        Args:
+            version: The read-back version the retailer said yes to.
+            utterance: The retailer's confirmation, in its own turn.
+            turn_index: Turn number of the confirmation.
+            now: Demo-clock time.
+
+        Returns:
+            ``OK`` with the order (``created`` False for a duplicate), or ``STALE_READBACK`` / ``EMPTY``.
+        """
+        if self.status == "CONFIRMED" and self.order is not None:
+            stored, _ = self.repo.save_confirmed_order(self.order)
+            return CartResult(True, "OK", {"order": stored, "created": False})
+        if not self.lines:
+            return CartResult(False, "EMPTY", {})
+        if self.readback_version is None or version != self.readback_version or version != self.version:
+            return CartResult(False, "STALE_READBACK", {"current_version": self.version})
+        snapshot_date = self.settings.as_of_date.isoformat()
+        lines = []
+        for k, ln in sorted(self.lines.items()):
+            p = self.repo.product(k)
+            lines.append(OrderLine(sku_id=k, brand=p.brand, product_name=p.product_name, pack_size=p.pack_size,
+                                   selling_unit=p.selling_unit, quantity_units=ln.quantity,
+                                   unit_price_inr=p.billing_price_inr, mrp_inr=p.mrp_inr,
+                                   line_value_inr=ln.quantity * p.billing_price_inr,
+                                   stock_checked_units=self.available(k), stock_snapshot_date=snapshot_date,
+                                   source=ln.source))
+        order = Order(order_id=str(uuid.uuid4()), idempotency_key=f"{self.call_id}:{version}", call_id=self.call_id,
+                      retailer_id=self.retailer.retailer_id, retailer_name=self.retailer.retailer_name,
+                      distributor_id=self.distributor_id, created_at=now.isoformat(), data_as_of=snapshot_date,
+                      lines=lines, total_units=sum(x.quantity_units for x in lines),
+                      order_value_inr=sum(x.line_value_inr for x in lines), confirmation_status="CONFIRMED",
+                      confirmation=OrderConfirmation(utterance=utterance, turn_index=turn_index,
+                                                     timestamp=now.isoformat(), read_back_version=version),
+                      language=self.language, channel=self.channel, agent_version=AGENT_VERSION,
+                      review_flags=list(self.review_flags))
+        stored, created = self.repo.save_confirmed_order(order.model_dump())
+        self.repo.release_holds(self.call_id)
+        self.status, self.order = "CONFIRMED", stored
+        return CartResult(True, "OK", {"order": stored, "created": created})
+
+    def cancel(self) -> CartResult:
+        """Cancel before confirmation: nothing is sent to the OMS (E24).
+
+        Returns:
+            ``OK`` with the cancelled draft.
+        """
+        self.status = "CANCELLED"
+        self.repo.release_holds(self.call_id)
+        return CartResult(True, "OK", {"draft": self.draft("CANCELLED")})
+
+    def draft(self, status: str = "NOT_PLACED") -> dict[str, Any]:
+        """The unconfirmed cart as a draft record (never sent to the OMS).
+
+        Args:
+            status: NOT_PLACED or CANCELLED.
+
+        Returns:
+            Draft dict.
+        """
+        return {"call_id": self.call_id, "retailer_id": self.retailer.retailer_id, "status": status,
+                "lines": [{"sku_id": k, "quantity": ln.quantity, "state": ln.state} for k, ln in self.lines.items()]}

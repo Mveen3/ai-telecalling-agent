@@ -90,7 +90,7 @@ Re-seed the store between demo calls (`scripts/reset_demo_state.py`, planned): c
 ### Quantity and unit understanding
 | ID | P | Mechanism |
 |---|---|---|
-| E06 | P0 | Multi-unit words (box, peti, carton, case, crate) → `NEEDS_CLARIFICATION`; single-unit synonyms (piece, bottle, pack, pouch, dabba, jar; sachet for P011) are accepted (D21) |
+| E06 | P0 | Multi-unit words (box, peti, carton, case, crate, dabba) → `NEEDS_CLARIFICATION`; single-unit synonyms (piece, bottle, pack, packet, pouch, jar; sachet for P011) are accepted (D21) |
 | E07 | P0 | "darjan" = 12 and "aadha darjan" = 6 as number words, confirmed as pieces |
 | E08 | P1 | Fractions (dedh, dhai, sawa, paune) on piece units → clarify |
 | E09 | P0 | Homophone sets (saat/saath, pandrah/pachaas, fifteen/fifty; also सात/साथ and बीस/बीज, seen in our STT test) → targeted two-option question; the sanity check catches the rest |

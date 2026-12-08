@@ -62,7 +62,8 @@ def test_I2b_second_order_capped_by_available_now(repo: SQLiteRepository) -> Non
     assert repo.available_now("D006", "P002") == 14
     repo.save_confirmed_order({"order_id": "o1", "idempotency_key": "call1:1", "retailer_id": "R059",
                                "distributor_id": "D006", "confirmation_status": "CONFIRMED",
-                               "created_at": "2026-11-20T17:40:00", "lines": [{"sku_id": "P002", "quantity_units": 10}]})
+                               "created_at": "2026-11-20T17:40:00",
+                               "lines": [{"sku_id": "P002", "quantity_units": 10}]})
     assert repo.available_now("D006", "P002") == 4
 
 

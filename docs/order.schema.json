@@ -1,0 +1,251 @@
+{
+  "$defs": {
+    "OrderConfirmation": {
+      "description": "Evidence of the explicit confirmation after the read-back (I6).",
+      "properties": {
+        "utterance": {
+          "title": "Utterance",
+          "type": "string"
+        },
+        "turn_index": {
+          "title": "Turn Index",
+          "type": "integer"
+        },
+        "timestamp": {
+          "title": "Timestamp",
+          "type": "string"
+        },
+        "read_back_version": {
+          "title": "Read Back Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "utterance",
+        "turn_index",
+        "timestamp",
+        "read_back_version"
+      ],
+      "title": "OrderConfirmation",
+      "type": "object"
+    },
+    "OrderLine": {
+      "description": "One order line, priced from the product master (I7).",
+      "properties": {
+        "sku_id": {
+          "pattern": "^P\\d{3}$",
+          "title": "Sku Id",
+          "type": "string"
+        },
+        "brand": {
+          "title": "Brand",
+          "type": "string"
+        },
+        "product_name": {
+          "title": "Product Name",
+          "type": "string"
+        },
+        "pack_size": {
+          "title": "Pack Size",
+          "type": "string"
+        },
+        "selling_unit": {
+          "title": "Selling Unit",
+          "type": "string"
+        },
+        "quantity_units": {
+          "description": "Whole selling units (I1)",
+          "exclusiveMinimum": 0,
+          "title": "Quantity Units",
+          "type": "integer"
+        },
+        "unit_price_inr": {
+          "description": "Distributor billing price",
+          "exclusiveMinimum": 0,
+          "title": "Unit Price Inr",
+          "type": "integer"
+        },
+        "mrp_inr": {
+          "exclusiveMinimum": 0,
+          "title": "Mrp Inr",
+          "type": "integer"
+        },
+        "line_value_inr": {
+          "exclusiveMinimum": 0,
+          "title": "Line Value Inr",
+          "type": "integer"
+        },
+        "stock_checked_units": {
+          "description": "available_now at confirmation (I2b)",
+          "minimum": 0,
+          "title": "Stock Checked Units",
+          "type": "integer"
+        },
+        "stock_snapshot_date": {
+          "title": "Stock Snapshot Date",
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "retailer",
+            "recommendation",
+            "cross_sell"
+          ],
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sku_id",
+        "brand",
+        "product_name",
+        "pack_size",
+        "selling_unit",
+        "quantity_units",
+        "unit_price_inr",
+        "mrp_inr",
+        "line_value_inr",
+        "stock_checked_units",
+        "stock_snapshot_date",
+        "source"
+      ],
+      "title": "OrderLine",
+      "type": "object"
+    }
+  },
+  "description": "A confirmed order captured by the AI telecalling agent after a versioned read-back. Sent to the order-management system with Idempotency-Key = idempotency_key.",
+  "properties": {
+    "schema_version": {
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "order_id": {
+      "title": "Order Id",
+      "type": "string"
+    },
+    "idempotency_key": {
+      "description": "call_id + ':' + read-back version (D17)",
+      "title": "Idempotency Key",
+      "type": "string"
+    },
+    "call_id": {
+      "title": "Call Id",
+      "type": "string"
+    },
+    "retailer_id": {
+      "pattern": "^R\\d{3}$",
+      "title": "Retailer Id",
+      "type": "string"
+    },
+    "retailer_name": {
+      "title": "Retailer Name",
+      "type": "string"
+    },
+    "distributor_id": {
+      "pattern": "^D\\d{3}$",
+      "title": "Distributor Id",
+      "type": "string"
+    },
+    "created_at": {
+      "description": "Demo-clock timestamp",
+      "title": "Created At",
+      "type": "string"
+    },
+    "data_as_of": {
+      "title": "Data As Of",
+      "type": "string"
+    },
+    "currency": {
+      "const": "INR",
+      "default": "INR",
+      "title": "Currency",
+      "type": "string"
+    },
+    "lines": {
+      "items": {
+        "$ref": "#/$defs/OrderLine"
+      },
+      "title": "Lines",
+      "type": "array"
+    },
+    "total_units": {
+      "minimum": 0,
+      "title": "Total Units",
+      "type": "integer"
+    },
+    "order_value_inr": {
+      "minimum": 0,
+      "title": "Order Value Inr",
+      "type": "integer"
+    },
+    "confirmation_status": {
+      "enum": [
+        "CONFIRMED",
+        "CANCELLED",
+        "NOT_PLACED"
+      ],
+      "title": "Confirmation Status",
+      "type": "string"
+    },
+    "confirmation": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OrderConfirmation"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "language": {
+      "title": "Language",
+      "type": "string"
+    },
+    "channel": {
+      "enum": [
+        "voice_webrtc",
+        "text_sim",
+        "pstn"
+      ],
+      "title": "Channel",
+      "type": "string"
+    },
+    "agent_version": {
+      "title": "Agent Version",
+      "type": "string"
+    },
+    "notes": {
+      "default": "",
+      "title": "Notes",
+      "type": "string"
+    },
+    "review_flags": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Review Flags",
+      "type": "array"
+    }
+  },
+  "required": [
+    "order_id",
+    "idempotency_key",
+    "call_id",
+    "retailer_id",
+    "retailer_name",
+    "distributor_id",
+    "created_at",
+    "data_as_of",
+    "lines",
+    "total_units",
+    "order_value_inr",
+    "confirmation_status",
+    "language",
+    "channel",
+    "agent_version"
+  ],
+  "title": "Marico GT telecalling order",
+  "type": "object"
+}
