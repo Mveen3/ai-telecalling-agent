@@ -1,0 +1,37 @@
+# Project metadata and tool configuration.
+# Decision: a src/ layout installed in editable mode (pip install -e .) rather than PYTHONPATH tricks,
+# so `python -m telecaller...`, pytest and scripts all import the same package the same way.
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "telecaller"
+version = "0.1.0"
+description = "AI voice telecalling agent for Marico General Trade retailers (prototype)"
+readme = "README.md"
+requires-python = ">=3.11"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "."]
+testpaths = ["tests"]
+markers = ["online: needs network access and API keys (skipped by default; run with -m online)"]
+addopts = "-q -m 'not online'"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+src = ["src", "tests", "scripts", "eval"]
+
+[tool.ruff.lint]
+# Decision: pydocstyle (D) is enabled so the "docstring for every function" project rule is enforced by
+# the linter, not by memory. Google convention matches the Args/Returns style used throughout.
+select = ["E", "F", "W", "I", "B", "UP", "D"]
+ignore = ["D105", "D107"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"

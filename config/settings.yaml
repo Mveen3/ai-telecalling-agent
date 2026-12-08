@@ -1,0 +1,70 @@
+# Runtime configuration. Every business threshold lives here, not in code or prompts
+# ("config over code"); docs/BUSINESS_LOGIC.md explains each key with worked examples.
+
+# Data clock: all recency logic uses the data's as-of date, never today's date.
+as_of_date: "2026-11-20"
+# Demo clock: call-time rules (calling window, callback resolution). 17:30 sits inside R059's window.
+demo_clock: "2026-11-20T17:30:00"
+calling_hours: ["09:00", "21:00"]
+
+paths:
+  workbook: data/Marico_Synthetic_Data.xlsx
+  database: outputs/telecaller.db
+  outputs: outputs
+
+business:
+  due_threshold: 1.0
+  replenish_candidate_threshold: 0.8
+  safety_days: 7
+  clamp_multiplier: 1.5
+  sanity_multiplier: 3
+  sanity_min_units: 6
+  weights: {urgency: 35, value: 25, opportunity: 15, relationship: 15, recency: 10}
+  stock_block_penalty: 20
+  recency_norm_days: 14
+  knn_k: 10
+  peer_min_adoption: 0.6
+  peer_min_lift_over_base: 0.10
+  retry_gap_min: 30
+  weekly_attempt_cap: 6
+  min_days_between_calls: 2
+  stock_hold_ttl_seconds: 900
+
+understanding:
+  max_clarifications_per_slot: 2
+  max_unclear_streak: 3
+  low_language_confidence: 0.8
+  weak_sku_match_score: 80
+
+language_switch:
+  min_confidence: 0.8
+  min_content_words: 3
+
+endpointing:
+  silence_ms_webrtc: 300
+  silence_ms_phone: 500
+  completeness_wait_s: 0.7
+
+llm:
+  primary: {provider: sarvam, model: sarvam-105b-conversations, timeout_s: 4.0}
+  retries: 1
+  fallback: {provider: gemini, model: gemini-3.1-flash-lite, timeout_s: 6.0}
+  max_tokens: 300
+  temperature: 0.2
+
+stt:
+  model: "saaras:v4"
+  mode: codemix
+
+tts:
+  model: "bulbul:v3"
+  voice: priya
+  voice_gender: female
+  pace: 1.0
+
+escalation:
+  sla_hours: {high: 2, normal: 24, low: 48}
+
+persona:
+  agent_name: Priya
+  company: Marico
