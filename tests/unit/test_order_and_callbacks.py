@@ -18,7 +18,17 @@ NOW = datetime(2026, 11, 20, 17, 30)
 
 
 def cart(repo: SQLiteRepository, settings: Settings, rid: str = "R059", call: str = "call-1") -> Cart:
-    """A fresh cart for a retailer."""
+    """A fresh cart for a retailer.
+
+    Args:
+        repo: The test repository.
+        settings: Project settings.
+        rid: Retailer ID.
+        call: Call ID (holds are kept per call).
+
+    Returns:
+        An empty cart.
+    """
     return Cart(repo, settings, rid, call)
 
 
@@ -160,8 +170,8 @@ def test_E38_later_without_time_asks() -> None:
 def test_FR11_order_confirms_on_every_channel(repo, settings, channel: str) -> None:
     """An order confirmed on any live channel, including the hosted phone call (voice_ws), passes the order schema.
 
-    Regression: the hosted demo's channel was missing from the order model, so confirming a phone order raised a
-    validation error. REQ: FR-11, D26.
+    Guards against an order model that rejects a live channel (confirming a phone order would then fail
+    validation). REQ: FR-11, D26.
 
     Args:
         repo: Fresh repository.

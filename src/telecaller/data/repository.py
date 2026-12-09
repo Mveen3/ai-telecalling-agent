@@ -1,17 +1,15 @@
 """Repository interface and its SQLite implementation (decision D11).
 
-Why SQLite (WAL) behind an interface: zero operations for a prototype, transactional writes (an order and
-its stock effect commit together), and the dialogue engine never sees SQL, so Postgres or a distributor
-(DMS) API can replace it without touching business logic. Rejected: Postgres (operations overhead for a
-single-node demo) and in-memory dicts (no durable records for the console or the evaluation).
+Decision: SQLite (WAL) behind an interface, over Postgres (operations overhead) or in-memory dicts (no durable
+records), because writes are transactional and the engine never sees SQL, so Postgres or a DMS API can replace it.
 
 Storage layout:
 * master data (retailers, products, history, stock snapshot, preferences) is seeded from the workbook into
   ``master`` rows (JSON payloads validated by the Pydantic schemas) and cached in memory at start-up;
 * runtime records (callbacks, complaints, escalations, ...) go to one ``records`` table, one JSON payload per
-  record, validated by their Pydantic models before writing. Decision: one generic table instead of fourteen
-  bespoke ones, because the console only needs filter-by-kind/retailer/call, and new record kinds then need
-  no migration;
+  record, validated by their Pydantic models before writing.
+  Decision: one generic table over fourteen bespoke ones, because the console only filters by kind, retailer or
+  call, and a new record kind then needs no migration;
 * confirmed orders go to ``orders`` with a UNIQUE idempotency key, so a repeated "haan, confirm" can never
   create a second order (invariant I6, decision D17);
 * ``stock_holds`` keeps short-lived in-cart holds per call (invariant I2b).
@@ -43,38 +41,92 @@ class Repository(Protocol):
     """What the domain and dialogue layers may ask of the data store."""
 
     def retailer(self, retailer_id: str) -> Retailer:
-        """Return one retailer by ID."""
+        """Return one retailer by ID.
+
+        Args:
+            retailer_id: Retailer ID (never a name: 100 retailers share 78 names).
+
+        Returns:
+            The retailer.
+        """
 
     def retailers(self) -> list[Retailer]:
         """Return all retailers."""
 
     def product(self, sku_id: str) -> Product:
-        """Return one product by SKU ID."""
+        """Return one product by SKU ID.
+
+        Args:
+            sku_id: SKU ID, e.g. ``"P002"``.
+
+        Returns:
+            The product.
+        """
 
     def products(self) -> list[Product]:
         """Return the catalogue."""
 
     def history(self, retailer_id: str) -> list[PurchaseRecord]:
-        """Return the retailer's per-SKU purchase history (10 rows)."""
+        """Return the retailer's per-SKU purchase history (10 rows).
+
+        Args:
+            retailer_id: Retailer ID.
+
+        Returns:
+            One purchase record per SKU the retailer buys.
+        """
 
     def preference(self, retailer_id: str) -> RetailerPreference:
-        """Return the retailer's preferences."""
+        """Return the retailer's preferences.
+
+        Args:
+            retailer_id: Retailer ID.
+
+        Returns:
+            Calling window, language, preferred brands, typical order value and do-not-call flag.
+        """
 
     def snapshot_stock(self, distributor_id: str, sku_id: str) -> int:
-        """Return the stock snapshot for one distributor and SKU."""
+        """Return the stock snapshot for one distributor and SKU.
+
+        Args:
+            distributor_id: Distributor ID, e.g. ``"D006"``.
+            sku_id: SKU ID.
+
+        Returns:
+            Units in the workbook's snapshot.
+        """
 
     def available_now(self, distributor_id: str, sku_id: str, call_id: str | None = None) -> int:
-        """Return sellable units now (snapshot minus confirmed orders and other calls' holds)."""
+        """Return sellable units now (snapshot minus confirmed orders and other calls' holds).
+
+        Args:
+            distributor_id: The retailer's mapped distributor (I2).
+            sku_id: SKU ID.
+            call_id: The asking call, whose own hold is not subtracted.
+
+        Returns:
+            Non-negative sellable units (I2b).
+        """
 
     def is_do_not_call(self, retailer_id: str) -> bool:
-        """Return True when the sheet flag or a runtime request says do not call."""
+        """Return True when the sheet flag or a runtime request says do not call.
+
+        Args:
+            retailer_id: Retailer ID.
+
+        Returns:
+            Whether the retailer must not be called (E02, CS16).
+        """
 
 
 class SQLiteRepository:
     """SQLite-backed repository seeded from the workbook.
 
-    Thread-safe for the demo's needs: one connection guarded by a lock (Pipecat runs the voice pipeline on
-    asyncio; the console API may read concurrently).
+    Thread-safe for the demo's needs: one connection, and every read and write holds the same re-entrant
+    lock (Pipecat runs the voice pipeline on asyncio, while FastAPI runs the console's plain ``def``
+    endpoints on a thread pool, so several threads use the connection at once). Reads go through
+    :meth:`_fetchall`, which fetches all rows before releasing the lock.
     """
 
     def __init__(self, db_path: Path | str, workbook: Path | str | None = None, *, reseed: bool = False) -> None:
@@ -146,6 +198,15 @@ class SQLiteRepository:
     def _cache(self) -> None:
         """Load master data into memory (it is read-only during calls)."""
         def load(kind: str, model: Any) -> dict[str, Any]:
+            """Read every master row of one kind and validate it into its model.
+
+            Args:
+                kind: The ``master.kind`` value (retailer, product, purchase, ...).
+                model: The Pydantic model class of that kind.
+
+            Returns:
+                The validated models keyed by their master key.
+            """
             cur = self._db.execute("SELECT key, payload FROM master WHERE kind = ?", (kind,))
             return {k: model.model_validate_json(p) for k, p in cur.fetchall()}
 
@@ -161,6 +222,25 @@ class SQLiteRepository:
             self._history.setdefault(p.retailer_id, []).append(p)
         for rows in self._history.values():
             rows.sort(key=lambda p: p.sku_id)
+
+    def _fetchall(self, sql: str, args: Iterable[Any] = ()) -> list[sqlite3.Row]:
+        """Run a read query and fetch every row while holding the connection lock.
+
+        Decision: reads take the same re-entrant lock as writes, over unlocked reads or a connection per thread,
+        because the console's thread pool and the live call share one ``sqlite3`` connection.
+
+        Unlocked concurrent ``execute`` calls on one connection raised ``InterfaceError: bad parameter or other API
+        misuse`` under console load. Revisit with Postgres or more than one worker process.
+
+        Args:
+            sql: A parameterised SELECT statement.
+            args: The query parameters.
+
+        Returns:
+            All rows, fetched before the lock is released, so no cursor outlives the lock.
+        """
+        with self._lock:
+            return self._db.execute(sql, tuple(args)).fetchall()
 
     # ------------------------------------------------------------------ master data
     def retailer(self, retailer_id: str) -> Retailer:
@@ -240,8 +320,8 @@ class SQLiteRepository:
         Returns:
             Findings in plain language.
         """
-        cur = self._db.execute("SELECT payload FROM master WHERE kind = 'data_quality' ORDER BY CAST(key AS INT)")
-        return [json.loads(p) for (p,) in cur.fetchall()]
+        rows = self._fetchall("SELECT payload FROM master WHERE kind = 'data_quality' ORDER BY CAST(key AS INT)")
+        return [json.loads(p) for (p,) in rows]
 
     # ------------------------------------------------------------------ stock (I2, I2b)
     def snapshot_stock(self, distributor_id: str, sku_id: str) -> int:
@@ -343,8 +423,8 @@ class SQLiteRepository:
         Returns:
             The order JSON, or None.
         """
-        row = self._db.execute("SELECT payload FROM orders WHERE order_id = ?", (order_id,)).fetchone()
-        return json.loads(row[0]) if row else None
+        rows = self._fetchall("SELECT payload FROM orders WHERE order_id = ?", (order_id,))
+        return json.loads(rows[0][0]) if rows else None
 
     def orders(self, retailer_id: str | None = None) -> list[dict[str, Any]]:
         """Return confirmed orders, newest first.
@@ -358,7 +438,7 @@ class SQLiteRepository:
         q, args = "SELECT payload FROM orders", ()
         if retailer_id:
             q, args = q + " WHERE retailer_id = ?", (retailer_id,)
-        return [json.loads(p) for (p,) in self._db.execute(q + " ORDER BY created_at DESC", args).fetchall()]
+        return [json.loads(p) for (p,) in self._fetchall(q + " ORDER BY created_at DESC", args)]
 
     # ------------------------------------------------------------------ records
     def add_record(self, kind: str, payload: dict[str, Any], *, retailer_id: str | None = None,
@@ -410,7 +490,7 @@ class SQLiteRepository:
                 args.append(val)
         q = "SELECT id, kind, payload FROM records" + (" WHERE " + " AND ".join(clauses) if clauses else "")
         out = []
-        for rid, k, p in self._db.execute(q + " ORDER BY id", args).fetchall():
+        for rid, k, p in self._fetchall(q + " ORDER BY id", args):
             d = json.loads(p)
             d.update({"_id": rid, "_kind": k})
             out.append(d)
@@ -431,8 +511,9 @@ class SQLiteRepository:
         return bool(self.records("DNCUpdate", retailer_id=retailer_id))
 
     def close(self) -> None:
-        """Close the database connection."""
-        self._db.close()
+        """Close the database connection, waiting for any query in flight on another thread."""
+        with self._lock:
+            self._db.close()
 
 
 def _now_iso() -> str:

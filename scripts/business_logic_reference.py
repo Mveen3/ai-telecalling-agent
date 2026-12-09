@@ -103,35 +103,51 @@ class Config:
 CFG = Config()
 
 #: Pack trade-ups within the same product line (smaller -> larger pack); also an upsell (FR-08).
-TRADE_UPS: dict[str, str] = {"P002": "P001", "P001": "P003", "P017": "P018", "P013": "P012", "P009": "P010", "P006": "P007"}
+TRADE_UPS: dict[str, str] = {
+    "P002": "P001",
+    "P001": "P003",
+    "P017": "P018",
+    "P013": "P012",
+    "P009": "P010",
+    "P006": "P007",
+}
 
-#: Cross-sell reason codes, strongest first (D12c). Candidates are ranked by this tier, then by
-#: value inside a tier. Decision: tier-first over value x relevance weights, because a weighted
-#: product let a high-value trade-up (R064: 9 x Saffola Gold 5 L, Rs 7,380) outrank the
-#: history-backed, due Saffola Gold 1 L that CS14 intends; the retailer's own history is the
-#: most explainable reason, so it always wins when it exists.
+#: Cross-sell reason codes, strongest first (D12c); candidates rank by tier, then by value inside a tier.
+#: Decision: tier-first over value x relevance weights, because weights let R064's Rs 7,380 5 L trade-up
+#: outrank the history-backed, due 1 L that CS14 intends (the retailer's own history is the clearest reason).
 REASON_TIERS: tuple[str, ...] = (
-    "HISTORY_DUE_OTHER_CATEGORY",    # bought before, due now, not in today's brands/categories (brief Part D, CS14)
-    "PACK_TRADE_UP",                 # bigger pack of a product the store already buys (also an upsell, FR-08)
+    "HISTORY_DUE_OTHER_CATEGORY",  # bought before, due now, not in today's brands/categories (brief Part D, CS14)
+    "PACK_TRADE_UP",  # bigger pack of a product the store already buys (also an upsell, FR-08)
     "PREFERRED_BRAND_NEVER_BOUGHT",  # retailer says it prefers the brand but has never ordered it
-    "PEER_WHITE_SPACE",              # clearly higher adoption among similar outlets
-    "LABEL_PREMISE_HOLDS",           # the sheet's Cross_Sell_Opportunity label, only if its premise holds
+    "PEER_WHITE_SPACE",  # clearly higher adoption among similar outlets
+    "LABEL_PREMISE_HOLDS",  # the sheet's Cross_Sell_Opportunity label, only if its premise holds
 )
 TIER: dict[str, int] = {reason: i + 1 for i, reason in enumerate(REASON_TIERS)}
 
-#: Substitute group and sub-line per SKU, for out-of-stock alternatives (D12e). Decision: explicit
-#: groups over the sheet's Category, because Category is too coarse for Foods and Personal care
-#: (it would offer Oats for Honey, or Hair Gel for a Deodorant). A singleton group means
+#: Substitute group and sub-line per SKU, for out-of-stock alternatives (D12e). A singleton group means
 #: "no close alternative": the agent offers a back-in-stock callback instead.
+#: Decision: explicit groups over the sheet's Category, which is too coarse (Oats for Honey, Hair Gel for Deo).
 SUBSTITUTES: dict[str, tuple[str, str]] = {
-    "P001": ("coconut_oil", "plain"), "P002": ("coconut_oil", "plain"), "P003": ("coconut_oil", "plain"),
-    "P017": ("coconut_oil", "plain"), "P018": ("coconut_oil", "plain"),
-    "P004": ("coconut_oil", "advansed"), "P005": ("coconut_oil", "advansed"),
-    "P006": ("edible_oil", "gold"), "P007": ("edible_oil", "gold"), "P008": ("edible_oil", "active"),
-    "P009": ("oats", "plain"), "P010": ("oats", "plain"), "P011": ("oats", "masala"),
-    "P012": ("serum", "serum"), "P013": ("serum", "serum"),
-    "P014": ("hair_gel", "gel"), "P015": ("deodorant", "deodorant"), "P016": ("hair_cream", "cream"),
-    "P019": ("honey", "honey"), "P020": ("peanut_butter", "spread"),
+    "P001": ("coconut_oil", "plain"),
+    "P002": ("coconut_oil", "plain"),
+    "P003": ("coconut_oil", "plain"),
+    "P017": ("coconut_oil", "plain"),
+    "P018": ("coconut_oil", "plain"),
+    "P004": ("coconut_oil", "advansed"),
+    "P005": ("coconut_oil", "advansed"),
+    "P006": ("edible_oil", "gold"),
+    "P007": ("edible_oil", "gold"),
+    "P008": ("edible_oil", "active"),
+    "P009": ("oats", "plain"),
+    "P010": ("oats", "plain"),
+    "P011": ("oats", "masala"),
+    "P012": ("serum", "serum"),
+    "P013": ("serum", "serum"),
+    "P014": ("hair_gel", "gel"),
+    "P015": ("deodorant", "deodorant"),
+    "P016": ("hair_cream", "cream"),
+    "P019": ("honey", "honey"),
+    "P020": ("peanut_butter", "spread"),
 }
 
 
@@ -172,18 +188,38 @@ def load() -> dict[str, pd.DataFrame]:
     Returns:
         Dict with keys rm, pm, ph, inv, rp (DataFrames).
     """
+
     def num(df: pd.DataFrame, cols: list[str]) -> pd.DataFrame:
-        """Convert the named columns to int64 in place and return the frame."""
+        """Convert the named columns to int64 in place and return the frame.
+
+        Args:
+            df: A sheet read with ``dtype=str``.
+            cols: Columns that hold whole numbers.
+
+        Returns:
+            The same frame, for chaining.
+        """
         for c in cols:
             df[c] = pd.to_numeric(df[c]).astype("int64")
         return df
 
     rm = num(pd.read_excel(XLSX, "Retailer_Master", dtype=str), ["Estimated_Monthly_Sales_INR"])
-    pm = num(pd.read_excel(XLSX, "Product_Master", dtype=str), ["MRP_INR", "Distributor_Billing_Price_INR", "MOQ_Units"])
-    ph = num(pd.read_excel(XLSX, "Purchase_History", dtype=str), ["Last_Order_Quantity_Units", "Previous_Order_Quantity_Units",
-                                                                    "Average_Monthly_Quantity_Units", "Days_Since_Last_Order"])
+    pm = num(
+        pd.read_excel(XLSX, "Product_Master", dtype=str), ["MRP_INR", "Distributor_Billing_Price_INR", "MOQ_Units"]
+    )
+    ph = num(
+        pd.read_excel(XLSX, "Purchase_History", dtype=str),
+        [
+            "Last_Order_Quantity_Units",
+            "Previous_Order_Quantity_Units",
+            "Average_Monthly_Quantity_Units",
+            "Days_Since_Last_Order",
+        ],
+    )
     inv = num(pd.read_excel(XLSX, "Distributor_Inventory", dtype=str), ["Available_Stock_Units"])
-    rp = num(pd.read_excel(XLSX, "Retailer_Preferences", dtype=str), ["Purchase_Frequency_Days", "Typical_Order_Value_INR"])
+    rp = num(
+        pd.read_excel(XLSX, "Retailer_Preferences", dtype=str), ["Purchase_Frequency_Days", "Typical_Order_Value_INR"]
+    )
     return {"rm": rm, "pm": pm, "ph": ph, "inv": inv, "rp": rp}
 
 
@@ -234,7 +270,7 @@ class World:
         ph["due_ratio"] = dd * a / (30 * last)
         ph["is_due"] = dd * a >= 30 * last
         ph["is_candidate"] = 10 * dd * a >= 240 * last
-        ph["stock"] = [self.stock[(self.dist[r], s)] for r, s in zip(ph["Retailer_ID"], ph["SKU_ID"])]
+        ph["stock"] = [self.stock[(self.dist[r], s)] for r, s in zip(ph["Retailer_ID"], ph["SKU_ID"], strict=True)]
         self.ph = ph
         self.bought = ph.groupby("Retailer_ID")["SKU_ID"].apply(set).to_dict()
         self.penetration = (ph.groupby("SKU_ID")["Retailer_ID"].nunique() / d["rm"].shape[0]).to_dict()
@@ -311,11 +347,21 @@ def suggested_qty(row: pd.Series, available_now: int, stated_on_hand: int | None
     # Decision (D20): exact Fractions, not floats. daily_rate x (cover_days + safety) simplifies to
     # Last + safety x Avg / 30; the float version ceils 5 rows one unit too high (R024/P014: 7, exact 6).
     target = Fraction(last) + Fraction(CFG.safety_days * avg, 30)
-    est = Fraction(stated_on_hand) if stated_on_hand is not None else max(Fraction(0), Fraction(last) - Fraction(avg * days, 30))
+    est = (
+        Fraction(stated_on_hand)
+        if stated_on_hand is not None
+        else max(Fraction(0), Fraction(last) - Fraction(avg * days, 30))
+    )
     raw = math.ceil(target - est)
     cap = min(math.ceil(Fraction(str(CFG.clamp_multiplier)) * max(last, prev)), available_now)
     sugg = 0 if available_now == 0 else max(1, min(raw, cap))
-    return {"target": round(float(target), 2), "est_on_hand": round(float(est), 2), "raw": raw, "cap": cap, "suggested": sugg}
+    return {
+        "target": round(float(target), 2),
+        "est_on_hand": round(float(est), 2),
+        "raw": raw,
+        "cap": cap,
+        "suggested": sugg,
+    }
 
 
 def sanity_limit_qty(w: World, rid: str, sku: str) -> Fraction:
@@ -337,8 +383,16 @@ def sanity_limit_qty(w: World, rid: str, sku: str) -> Fraction:
     r = w.rows(rid)
     if sku in r.index:
         x = r.loc[sku]
-        base = Fraction(CFG.sanity_multiplier * int(max(x["Last_Order_Quantity_Units"], x["Previous_Order_Quantity_Units"],
-                                                        x["Average_Monthly_Quantity_Units"])))
+        base = Fraction(
+            CFG.sanity_multiplier
+            * int(
+                max(
+                    x["Last_Order_Quantity_Units"],
+                    x["Previous_Order_Quantity_Units"],
+                    x["Average_Monthly_Quantity_Units"],
+                )
+            )
+        )
     else:
         base = CFG.sanity_multiplier * w.segment_median_exact(sku, w.segment[rid])
     # Decision (D19): a floor of sanity_min_units, because one-unit histories give a limit of 3
@@ -350,9 +404,9 @@ def order_total_limit_inr(w: World, rid: str) -> int:
     """Invariant I5 (order total) and the post-confirmation review flag threshold (D19).
 
     3 x max(Typical_Order_Value_INR, B), where B = sum over the retailer's bought SKUs of
-    Last x billing price. Decision: TOV alone is ~0.42 B in this data (history is per-SKU
-    visits), so 3 x TOV fired on the agent's own top-3 suggestions for 8 retailers and on
-    "same as last time" for 30.
+    Last x billing price.
+    Decision: max(TOV, B) over TOV alone, because TOV is ~0.42 B here (per-SKU visits), so 3 x TOV fired on the
+    agent's own top-3 suggestions for 8 retailers and on "same as last time" for 30.
 
     Args:
         w: World.
@@ -382,11 +436,22 @@ def replenishment_candidates(w: World, rid: str) -> list[dict[str, Any]]:
             continue
         q = suggested_qty(x, int(x["stock"]))
         value = q["suggested"] * w.price[sku]
-        out.append({"sku": sku, "name": w.name[sku], "due_ratio": round(float(x["due_ratio"]), 3), "is_due": bool(x["is_due"]),
-                    "stock": int(x["stock"]), "last": int(x["Last_Order_Quantity_Units"]), "days_since": int(x["Days_Since_Last_Order"]),
-                    "cover_days": round(float(x["cover_days"]), 1), **q, "line_value_inr": int(value),
-                    "rank_key": round(float(x["due_ratio"]) * value, 1),
-                    "reason": "DUE_REPLENISH" if x["is_due"] else "NEARLY_DUE_REPLENISH"})
+        out.append(
+            {
+                "sku": sku,
+                "name": w.name[sku],
+                "due_ratio": round(float(x["due_ratio"]), 3),
+                "is_due": bool(x["is_due"]),
+                "stock": int(x["stock"]),
+                "last": int(x["Last_Order_Quantity_Units"]),
+                "days_since": int(x["Days_Since_Last_Order"]),
+                "cover_days": round(float(x["cover_days"]), 1),
+                **q,
+                "line_value_inr": int(value),
+                "rank_key": round(float(x["due_ratio"]) * value, 1),
+                "reason": "DUE_REPLENISH" if x["is_due"] else "NEARLY_DUE_REPLENISH",
+            }
+        )
     return sorted(out, key=lambda c: (-c["rank_key"], c["sku"]))
 
 
@@ -396,9 +461,9 @@ def oos_alternatives(w: World, rid: str, sku: str) -> list[dict[str, Any]]:
     Only SKUs in the same substitute group qualify (D12e). Tiers: (1) same product, other pack;
     (2) same brand, other product in the group; (3) other Marico brand in the group (Parachute
     <-> Nihar coconut oil). Within a tier: same sub-line first, then same pack size, then bought
-    before, then larger stock. Decision: stock-first ordering offered Parachute 1 L before
-    Advansed Jasmine 200 ml for an Aloe Vera 200 ml request; similarity is what the retailer
-    wants. An empty list means "no close alternative" (back-in-stock callback).
+    before, then larger stock. An empty list means "no close alternative" (back-in-stock callback).
+    Decision: similarity before stock, because stock-first offered Parachute 1 L before Advansed Jasmine 200 ml
+    for an Aloe Vera 200 ml request; similarity is what the retailer wants.
 
     Args:
         w: World.
@@ -420,11 +485,28 @@ def oos_alternatives(w: World, rid: str, sku: str) -> list[dict[str, Any]]:
             tier = 2
         else:
             tier = 3
-        out.append({"sku": other, "name": w.name[other], "tier": tier, "stock": w.stock[(dist, other)],
-                    "bought_before": other in w.bought[rid], "same_subline": SUBSTITUTES[other][1] == subline,
-                    "same_pack_size": w.pack[other] == w.pack[sku]})
-    return sorted(out, key=lambda a: (a["tier"], not a["same_subline"], not a["same_pack_size"],
-                                      not a["bought_before"], -a["stock"], a["sku"]))
+        out.append(
+            {
+                "sku": other,
+                "name": w.name[other],
+                "tier": tier,
+                "stock": w.stock[(dist, other)],
+                "bought_before": other in w.bought[rid],
+                "same_subline": SUBSTITUTES[other][1] == subline,
+                "same_pack_size": w.pack[other] == w.pack[sku],
+            }
+        )
+    return sorted(
+        out,
+        key=lambda a: (
+            a["tier"],
+            not a["same_subline"],
+            not a["same_pack_size"],
+            not a["bought_before"],
+            -a["stock"],
+            a["sku"],
+        ),
+    )
 
 
 def peer_white_space(w: World, rid: str) -> list[dict[str, Any]]:
@@ -450,7 +532,13 @@ def peer_white_space(w: World, rid: str) -> list[dict[str, Any]]:
             continue
         adoption = sum(sku in w.bought[r] for _, r in sims) / max(1, len(sims))
         if adoption >= CFG.peer_min_adoption and adoption >= w.penetration[sku] + CFG.peer_min_lift_over_base:
-            out.append({"sku": sku, "adoption_among_peers": round(adoption, 2), "base_penetration": round(w.penetration[sku], 2)})
+            out.append(
+                {
+                    "sku": sku,
+                    "adoption_among_peers": round(adoption, 2),
+                    "base_penetration": round(w.penetration[sku], 2),
+                }
+            )
     return out
 
 
@@ -466,7 +554,10 @@ def label_premise(w: World, rid: str) -> tuple[bool, str]:
     """
     lab, b = w.label[rid], w.bought[rid]
     if lab == "Saffola Gold replenishment":
-        return bool(b & {"P006", "P007"}), "buys Saffola Gold" if b & {"P006", "P007"} else "never bought Saffola Gold (conflict)"
+        return bool(b & {"P006", "P007"}), "buys Saffola Gold" if b & {
+            "P006",
+            "P007",
+        } else "never bought Saffola Gold (conflict)"
     if lab == "Parachute 200 ml to 500 ml trade-up":
         ok = "P002" in b and "P001" not in b
         return ok, "buys P002 and not P001" if ok else "premise false (no P002, or already buys P001)"
@@ -479,8 +570,13 @@ def label_premise(w: World, rid: str) -> tuple[bool, str]:
     return False, "no label opportunity"
 
 
-def cross_sell_candidates(w: World, rid: str, todays_brands: set[str], todays_categories: set[str],
-                          exclude: frozenset[str] | set[str] = frozenset()) -> list[dict[str, Any]]:
+def cross_sell_candidates(
+    w: World,
+    rid: str,
+    todays_brands: set[str],
+    todays_categories: set[str],
+    exclude: frozenset[str] | set[str] = frozenset(),
+) -> list[dict[str, Any]]:
     """BUSINESS_LOGIC.md section 7: explore-item candidates with reason codes, ranked by reason tier, then value.
 
     Args:
@@ -498,38 +594,71 @@ def cross_sell_candidates(w: World, rid: str, todays_brands: set[str], todays_ca
     cands: dict[str, dict[str, Any]] = {}
 
     def add(sku: str, reason: str, qty: int, note: str) -> None:
-        """Insert or upgrade a candidate if it is in stock and not excluded (keeps the strongest tier)."""
+        """Insert or upgrade a candidate when in stock and not excluded (keeps the strongest tier).
+
+        Args:
+            sku: Candidate SKU.
+            reason: Reason code from ``REASON_TIERS``.
+            qty: Suggested quantity (capped to the available stock, at least 1).
+            note: Plain-language reason shown in the worked examples.
+        """
         stock = w.stock[(dist, sku)]
         if stock <= 0 or sku in exclude:
             return
         qty = max(1, min(qty, stock))
         if sku not in cands or TIER[reason] < cands[sku]["tier"]:
-            cands[sku] = {"sku": sku, "name": w.name[sku], "reason": reason, "tier": TIER[reason], "qty": qty,
-                          "stock": stock, "value_inr": qty * w.price[sku], "note": note,
-                          "margin_per_unit_inr": w.mrp[sku] - w.price[sku]}
+            cands[sku] = {
+                "sku": sku,
+                "name": w.name[sku],
+                "reason": reason,
+                "tier": TIER[reason],
+                "qty": qty,
+                "stock": stock,
+                "value_inr": qty * w.price[sku],
+                "note": note,
+                "margin_per_unit_inr": w.mrp[sku] - w.price[sku],
+            }
 
     history_due: set[str] = set()
     for sku, x in rows.iterrows():  # 1. history-backed, due, other brand/category than today's order
         if x["is_due"] and w.brand[sku] not in todays_brands and w.category[sku] not in todays_categories:
             history_due.add(sku)
-            add(sku, "HISTORY_DUE_OTHER_CATEGORY", suggested_qty(x, w.stock[(dist, sku)])["suggested"],
-                f"last {int(x['Last_Order_Quantity_Units'])}, {int(x['Days_Since_Last_Order'])} days ago, due {x['due_ratio']:.2f}")
+            add(
+                sku,
+                "HISTORY_DUE_OTHER_CATEGORY",
+                suggested_qty(x, w.stock[(dist, sku)])["suggested"],
+                f"last {int(x['Last_Order_Quantity_Units'])}, {int(x['Days_Since_Last_Order'])} days ago, "
+                f"due {x['due_ratio']:.2f}",
+            )
     for small, big in TRADE_UPS.items():  # 2. pack trade-up within a bought product
-        # Decision (D12b): only when the smaller pack is itself coming due (due_ratio >= 0.8): a
+        # Decision (D12b): only when the smaller pack is itself coming due (due_ratio >= 0.8), because a
         # bigger pack is a natural upsell at reorder time, not while the shelf is still full.
-        # Decision (D12d): skip it when the smaller pack is already a history-due offer (one offer
-        # per product line), and size it by volume, not by a segment median: R064's median-based
-        # 9 x 5 L (45 L) replaced a habit of 9 x 1 L.
+        # Decision (D12d): one offer per product line, sized by volume over a segment median, because the
+        # median gave R064 9 x 5 L (45 L) for a habit of 9 x 1 L.
         if small in b and big not in b and bool(rows.loc[small, "is_candidate"]) and small not in history_due:
             last_small = int(rows.loc[small, "Last_Order_Quantity_Units"])
             qty = max(1, math.floor(last_small * w.volume[small] / w.volume[big] + Fraction(1, 2)))
-            add(big, "PACK_TRADE_UP", qty, f"buys {w.name[small]} (last {last_small}); {qty} x {w.name[big]} is about the same volume")
+            add(
+                big,
+                "PACK_TRADE_UP",
+                qty,
+                f"buys {w.name[small]} (last {last_small}); {qty} x {w.name[big]} is about the same volume",
+            )
     for brand in w.pref_brands[rid] - {w.brand[s] for s in b}:  # 3. preferred brand never bought
         best = max((s for s in w.price if w.brand[s] == brand), key=lambda s: (w.penetration[s], s))
-        add(best, "PREFERRED_BRAND_NEVER_BOUGHT", w.segment_median_last(best, w.segment[rid]), f"prefers {brand}, never ordered it")
+        add(
+            best,
+            "PREFERRED_BRAND_NEVER_BOUGHT",
+            w.segment_median_last(best, w.segment[rid]),
+            f"prefers {brand}, never ordered it",
+        )
     for p in peer_white_space(w, rid):  # 4. peer white-space
-        add(p["sku"], "PEER_WHITE_SPACE", w.segment_median_last(p["sku"], w.segment[rid]),
-            f"{p['adoption_among_peers']:.0%} of similar outlets vs {p['base_penetration']:.0%} overall")
+        add(
+            p["sku"],
+            "PEER_WHITE_SPACE",
+            w.segment_median_last(p["sku"], w.segment[rid]),
+            f"{p['adoption_among_peers']:.0%} of similar outlets vs {p['base_penetration']:.0%} overall",
+        )
     ok, why = label_premise(w, rid)  # 5. the sheet label, only if its premise holds
     if ok and w.label[rid] == "Saffola Oats cross-sell":
         add("P009", "LABEL_PREMISE_HOLDS", w.segment_median_last("P009", w.segment[rid]), why)
@@ -537,8 +666,9 @@ def cross_sell_candidates(w: World, rid: str, todays_brands: set[str], todays_ca
     return sorted(cands.values(), key=lambda c: (c["tier"], -c["value_inr"], c["sku"]))
 
 
-def priority(w: World, rid: str, todays_window: str, days_since_last_call: int | None = None,
-             relationship: float = 0.0) -> dict[str, Any]:
+def priority(
+    w: World, rid: str, todays_window: str, days_since_last_call: int | None = None, relationship: float = 0.0
+) -> dict[str, Any]:
     """BUSINESS_LOGIC.md section 3: priority score (0-100) with its components and 'why now' reasons.
 
     urgency = 0.5 x min(mean due_ratio of top-3 due SKUs, 2)/2 + 0.5 x share of SKUs due
@@ -566,25 +696,39 @@ def priority(w: World, rid: str, todays_window: str, days_since_last_call: int |
     seg_ids = [r for r in callable_ids if w.segment[r] == w.segment[rid]]
     value = 0.5 * float(tov.rank(pct=True)[rid]) + 0.5 * float(tov[seg_ids].rank(pct=True)[rid])
     cs = cross_sell_candidates(w, rid, set(), set())
-    # Decision: opportunity = value of the single best in-stock cross-sell as a share of the
-    # retailer's typical order (capped at 1). Only one offer is made per call, so the best
-    # candidate is what matters. Alternative rejected: min(#candidates, 3)/3, which saturates
-    # at 1.0 for ~95% of retailers on this data (most have 5-8 candidates) and ranks nothing.
+    # Decision: opportunity = best in-stock cross-sell value / typical order (capped at 1), over the candidate
+    # count, which saturates for ~95% of retailers (most have 5-8 candidates); one offer per call, so the best counts.
     opportunity = min(cs[0]["value_inr"] / w.tov[rid], 1.0) if cs else 0.0
     recency = 1.0 if days_since_last_call is None else min(days_since_last_call / CFG.recency_norm_days, 1.0)
     oos_share = float((due["stock"] == 0).mean()) if len(due) else 0.0
-    score = (CFG.w_urgency * urgency + CFG.w_value * value + CFG.w_opportunity * opportunity +
-             CFG.w_relationship * relationship + CFG.w_recency * recency - CFG.stock_block_penalty * oos_share)
+    score = (
+        CFG.w_urgency * urgency
+        + CFG.w_value * value
+        + CFG.w_opportunity * opportunity
+        + CFG.w_relationship * relationship
+        + CFG.w_recency * recency
+        - CFG.stock_block_penalty * oos_share
+    )
     reasons = [f"{len(due)} of 10 SKUs due; top: " + ", ".join(f"{w.name[s]} ({r:.2f})" for s, r in top3.items())]
     if oos_share:
         reasons.append(f"{int((due['stock'] == 0).sum())} due SKU(s) out of stock at {w.dist[rid]} (penalty)")
     reasons.append(f"typical order Rs {w.tov[rid]:,} ({w.segment[rid]} segment)")
     if cs:
         reasons.append(f"{len(cs)} in-stock cross-sell candidate(s)")
-    return {"retailer": rid, "window": todays_window, "score": round(score, 2),
-            "components": {"urgency": round(urgency, 3), "value": round(value, 3), "opportunity": round(opportunity, 3),
-                           "relationship": relationship, "recency": recency, "oos_penalty_share": round(oos_share, 3)},
-            "reasons": reasons}
+    return {
+        "retailer": rid,
+        "window": todays_window,
+        "score": round(score, 2),
+        "components": {
+            "urgency": round(urgency, 3),
+            "value": round(value, 3),
+            "opportunity": round(opportunity, 3),
+            "relationship": relationship,
+            "recency": recency,
+            "oos_penalty_share": round(oos_share, 3),
+        },
+        "reasons": reasons,
+    }
 
 
 def in_window(window: str, clock: time) -> bool:
@@ -625,7 +769,13 @@ def plan_window(w: World, window: str) -> dict[str, Any]:
             continue
         ranked.append(priority(w, r, window))
     ranked.sort(key=lambda p: (-p["score"], p["retailer"]))
-    return {"window": window, "as_of": AS_OF_DATE.isoformat(), "eligible": len(ranked), "plan": ranked, "suppressed": suppressed}
+    return {
+        "window": window,
+        "as_of": AS_OF_DATE.isoformat(),
+        "eligible": len(ranked),
+        "plan": ranked,
+        "suppressed": suppressed,
+    }
 
 
 # --------------------------------------------------------------------------------------
@@ -645,34 +795,52 @@ def worked_examples(w: World) -> dict[str, Any]:
     for win in ex["planner"].values():  # keep the golden file compact: top 5 per window
         win["plan"] = win["plan"][:5]
     ex["retailers"] = {}
-    for rid, todays in {"R059": ({"Parachute"}, {"Coconut oil"}), "R064": ({"Parachute"}, {"Coconut oil"}),
-                        "R023": ({"Parachute"}, {"Coconut oil"}), "R043": (set(), set())}.items():
+    for rid, todays in {
+        "R059": ({"Parachute"}, {"Coconut oil"}),
+        "R064": ({"Parachute"}, {"Coconut oil"}),
+        "R023": ({"Parachute"}, {"Coconut oil"}),
+        "R043": (set(), set()),
+    }.items():
         ex["retailers"][rid] = {
             "replenishment": replenishment_candidates(w, rid)[:5],
-            "cross_sell_given_todays_order": {"todays_brands": sorted(todays[0]), "candidates": cross_sell_candidates(w, rid, *todays)[:4]},
-            "label": w.label[rid], "label_premise": label_premise(w, rid),
+            "cross_sell_given_todays_order": {
+                "todays_brands": sorted(todays[0]),
+                "candidates": cross_sell_candidates(w, rid, *todays)[:4],
+            },
+            "label": w.label[rid],
+            "label_premise": label_premise(w, rid),
         }
     # After S2 the Parachute 1 L alternative has been offered, so it is never re-pitched as a cross-sell.
     ex["retailers"]["R059"]["cross_sell_after_S2_P003_offered"] = cross_sell_candidates(
-        w, "R059", {"Parachute"}, {"Coconut oil"}, exclude={"P003"})[:4]
+        w, "R059", {"Parachute"}, {"Coconut oil"}, exclude={"P003"}
+    )[:4]
     ex["oos_alternatives"] = {
-        "R059_P001": oos_alternatives(w, "R059", "P001"), "R064_P002": oos_alternatives(w, "R064", "P002"),
+        "R059_P001": oos_alternatives(w, "R059", "P001"),
+        "R064_P002": oos_alternatives(w, "R064", "P002"),
         "R043_P006": oos_alternatives(w, "R043", "P006"),
-        "R019_P009": oos_alternatives(w, "R019", "P009"),           # clean tier-1, bought before (S2 alternative fixture)
-        "R016_P005": oos_alternatives(w, "R016", "P005"),           # same sub-line + pack first (Advansed Jasmine 200 ml)
+        "R019_P009": oos_alternatives(w, "R019", "P009"),  # clean tier-1, bought before (S2 alternative fixture)
+        "R016_P005": oos_alternatives(w, "R016", "P005"),  # same sub-line + pack first (Advansed Jasmine 200 ml)
         "R041_P015_no_close_alternative": oos_alternatives(w, "R041", "P015"),  # deodorant: back-in-stock callback
     }
-    ex["sanity_limits"] = {k: as_number(v) for k, v in {
-        "R059_P001": sanity_limit_qty(w, "R059", "P001"), "R059_P002": sanity_limit_qty(w, "R059", "P002"),
-        "R059_P006_no_history": sanity_limit_qty(w, "R059", "P006"), "R023_P001": sanity_limit_qty(w, "R023", "P001"),
-        "R022_P017_floor": sanity_limit_qty(w, "R022", "P017"), "R081_P002": sanity_limit_qty(w, "R081", "P002"),
-    }.items()}
+    ex["sanity_limits"] = {
+        k: as_number(v)
+        for k, v in {
+            "R059_P001": sanity_limit_qty(w, "R059", "P001"),
+            "R059_P002": sanity_limit_qty(w, "R059", "P002"),
+            "R059_P006_no_history": sanity_limit_qty(w, "R059", "P006"),
+            "R023_P001": sanity_limit_qty(w, "R023", "P001"),
+            "R022_P017_floor": sanity_limit_qty(w, "R022", "P017"),
+            "R081_P002": sanity_limit_qty(w, "R081", "P002"),
+        }.items()
+    }
     ex["order_total_limits"] = {}
     for rid in ["R059", "R022", "R064"]:  # R022: the agent's own first suggestion exceeded the old 3 x TOV
         top3 = replenishment_candidates(w, rid)[:3]
         ex["order_total_limits"][rid] = {
-            "typical_order_value_inr": int(w.tov[rid]), "basket_value_inr": int(w.basket_value[rid]),
-            "old_limit_3x_tov_inr": CFG.sanity_multiplier * int(w.tov[rid]), "limit_inr": order_total_limit_inr(w, rid),
+            "typical_order_value_inr": int(w.tov[rid]),
+            "basket_value_inr": int(w.basket_value[rid]),
+            "old_limit_3x_tov_inr": CFG.sanity_multiplier * int(w.tov[rid]),
+            "limit_inr": order_total_limit_inr(w, rid),
             "agent_top3_suggestions_inr": int(sum(c["line_value_inr"] for c in top3)),
         }
     r059 = w.rows("R059")
@@ -681,13 +849,29 @@ def worked_examples(w: World) -> dict[str, Any]:
         "R059_P002": suggested_qty(r059.loc["P002"], w.stock[("D006", "P002")]),
         "R059_P002_retailer_says_4_on_shelf": suggested_qty(r059.loc["P002"], w.stock[("D006", "P002")], 4),
         "R064_P006": suggested_qty(w.rows("R064").loc["P006"], w.stock[("D007", "P006")]),
-        "R024_P014_exact_ceil": suggested_qty(w.rows("R024").loc["P014"], w.stock[(w.dist["R024"], "P014")]),  # float gives 7
-        "R081_P002_stock_clamp": suggested_qty(w.rows("R081").loc["P002"], w.stock[(w.dist["R081"], "P002")]),  # CS13 fixture
+        "R024_P014_exact_ceil": suggested_qty(
+            w.rows("R024").loc["P014"], w.stock[(w.dist["R024"], "P014")]
+        ),  # float gives 7
+        "R081_P002_stock_clamp": suggested_qty(
+            w.rows("R081").loc["P002"], w.stock[(w.dist["R081"], "P002")]
+        ),  # CS13 fixture
     }
     r013 = w.rows("R013")  # the float due trap: P017 has due_ratio exactly 1 (float 0.9999999999999999)
-    ex["due_flags"] = {"R013": {s: {"is_due": bool(x["is_due"]), "exact_due_ratio": str(Fraction(int(x["Days_Since_Last_Order"]) *
-                                    int(x["Average_Monthly_Quantity_Units"]), 30 * int(x["Last_Order_Quantity_Units"]))),
-                                    "stock": int(x["stock"])} for s, x in r013.iterrows()}}
+    ex["due_flags"] = {
+        "R013": {
+            s: {
+                "is_due": bool(x["is_due"]),
+                "exact_due_ratio": str(
+                    Fraction(
+                        int(x["Days_Since_Last_Order"]) * int(x["Average_Monthly_Quantity_Units"]),
+                        30 * int(x["Last_Order_Quantity_Units"]),
+                    )
+                ),
+                "stock": int(x["stock"]),
+            }
+            for s, x in r013.iterrows()
+        }
+    }
     return ex
 
 

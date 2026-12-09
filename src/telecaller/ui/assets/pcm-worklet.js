@@ -6,13 +6,10 @@
  * 640 bytes at 16 kHz). Each frame is posted to the main thread as {pcm: ArrayBuffer, level: RMS 0..1}.
  * What it must never do: touch the network or the DOM (worklets cannot), or allocate per sample.
  *
- * Decision: resample in an AudioWorklet over creating the AudioContext at 16 kHz, because the same context also
- * plays the agent's 24 kHz speech (a 16 kHz context would cut its upper band) and the worklet runs off the main
- * thread, so captions and animations never delay capture.
- * Decision: windowed-sinc FIR low-pass (Blackman, 63 taps, cutoff 0.45 x target rate) + linear interpolation
- * between filtered samples over naive sample dropping, because dropping samples folds 8-24 kHz noise into the
- * speech band (aliasing), which hurts speech recognition; linear interpolation handles 44.1 kHz's non-integer
- * ratio (2.75625) with negligible error once the signal is band-limited.
+ * Decision: resample in an AudioWorklet, over a 16 kHz AudioContext, because the same context plays the agent's
+ * 24 kHz speech (a 16 kHz context would cut its upper band) and the worklet runs off the main thread.
+ * Decision: a windowed-sinc FIR low-pass (Blackman, 63 taps, cutoff 0.45 x target) + linear interpolation, over
+ * dropping samples, because dropping folds 8-24 kHz noise into the speech band (aliasing) and hurts recognition.
  */
 
 /**

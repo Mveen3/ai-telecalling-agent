@@ -74,7 +74,7 @@ def _login(client: TestClient, passcode: str = PASSCODE, **headers: str) -> str:
     return r.cookies[auth.COOKIE_NAME]
 
 
-def test_auth_off_every_console_route_is_open(client: TestClient) -> None:
+def test_D26_auth_off_every_console_route_is_open(client: TestClient) -> None:
     """Without ``CONSOLE_PASSCODE`` nothing needs sign-in and ``/api/auth/me`` says so."""
     assert client.get("/api/auth/me").json() == {"authenticated": True, "auth_required": False, "role": "marico"}
     assert client.get("/api/plan").status_code == 200 and client.get("/api/live/devices").status_code == 200
@@ -84,7 +84,8 @@ def test_auth_off_every_console_route_is_open(client: TestClient) -> None:
         assert recv(console)["type"] == "hello"
 
 
-def test_auth_on_console_and_oms_routes_require_sign_in(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_D26_auth_on_console_and_oms_routes_require_sign_in(client: TestClient,
+                                                            monkeypatch: pytest.MonkeyPatch) -> None:
     """With a passcode every console and OMS route answers 401 to anonymous callers; public routes stay open."""
     _enable(monkeypatch)
     assert client.get("/api/auth/me").json() == {"authenticated": False, "auth_required": True, "role": None}
@@ -97,7 +98,7 @@ def test_auth_on_console_and_oms_routes_require_sign_in(client: TestClient, monk
         assert recv(device)["type"] == "welcome"
 
 
-def test_login_success_and_failure_then_logout(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_D26_login_success_and_failure_then_logout(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Wrong passcode: 401. Right one: HttpOnly SameSite=Lax cookie that opens the console. Logout closes it."""
     _enable(monkeypatch)
     wrong = client.post("/api/auth/login", json={"passcode": "nope"})
@@ -112,14 +113,14 @@ def test_login_success_and_failure_then_logout(client: TestClient, monkeypatch: 
     assert client.get("/api/plan").status_code == 401
 
 
-def test_cookie_is_secure_behind_https_proxy(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_D26_cookie_is_secure_behind_https_proxy(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Behind Cloud Run's TLS front end (``X-Forwarded-Proto: https``) the cookie carries the Secure flag."""
     _enable(monkeypatch)
     r = client.post("/api/auth/login", json={"passcode": PASSCODE}, headers={"X-Forwarded-Proto": "https"})
     assert "secure" in r.headers["set-cookie"].lower()
 
 
-def test_tampered_expired_and_rotated_cookies_are_rejected(client: TestClient,
+def test_D26_tampered_expired_and_rotated_cookies_are_rejected(client: TestClient,
                                                            monkeypatch: pytest.MonkeyPatch) -> None:
     """A changed signature, an expired session or a changed passcode all invalidate the cookie."""
     _enable(monkeypatch)
@@ -134,19 +135,19 @@ def test_tampered_expired_and_rotated_cookies_are_rejected(client: TestClient,
 
 
 @pytest.mark.parametrize("expiry", ["²", "٣٣", "1¹", ""])
-def test_malformed_cookie_expiry_is_rejected_without_an_exception(monkeypatch: pytest.MonkeyPatch,
+def test_D26_malformed_cookie_expiry_is_rejected_without_an_exception(monkeypatch: pytest.MonkeyPatch,
                                                                    expiry: str) -> None:
     """A cookie whose expiry is not ASCII digits is simply invalid (401), never an unhandled exception (HTTP 500).
 
     ``str.isdigit()`` is True for characters such as "²" that ``int()`` rejects; a raw client can send such bytes
-    (obs-text) in its Cookie header, which before the fix crashed ``verify_session`` with ``ValueError`` on every
-    console route and the console socket.
+    (obs-text) in its Cookie header, and an unguarded ``int()`` would raise ``ValueError`` on every console route
+    and the console socket.
     """
     _enable(monkeypatch)
     assert auth.verify_session(f"{auth.ROLE}.{expiry}.{'0' * 64}") is None
 
 
-def test_login_rate_limited_per_client_ip(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_D26_login_rate_limited_per_client_ip(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """After 10 failures from one IP even the right passcode gets 429 (with Retry-After); other IPs still work."""
     _enable(monkeypatch)
     for _ in range(auth.MAX_FAILED_LOGINS):
@@ -156,8 +157,8 @@ def test_login_rate_limited_per_client_ip(client: TestClient, monkeypatch: pytes
     assert _login(client, **{"X-Forwarded-For": "203.0.113.7"})
 
 
-def test_rate_limiter_window_expires() -> None:
-    """Failures older than the window no longer count (injected clock); a success clears an IP's count."""
+def test_D26_rate_limiter_window_expires() -> None:
+    """Failures older than the window stop counting (injected clock); a success clears an IP's count."""
     now = [1000.0]
     limiter = auth.LoginRateLimiter(max_failures=2, window_s=60, clock=lambda: now[0])
     limiter.record_failure("1.1.1.1")
@@ -170,7 +171,7 @@ def test_rate_limiter_window_expires() -> None:
     assert limiter.retry_after("1.1.1.1") == 0
 
 
-def test_console_socket_needs_cookie_and_same_origin(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_D26_console_socket_needs_cookie_and_same_origin(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """With sign-in on, ``/ws/console`` closes 4401 without a cookie or from another site's page; else hello."""
     _enable(monkeypatch)
     cookie = _login(client)

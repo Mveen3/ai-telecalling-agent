@@ -1,0 +1,166 @@
+{
+  "date": "2026-12-09T17:50:16",
+  "lines": [
+    "हाँ जी, बोलिए।",
+    "Livon serum 100 ml ke 12 piece bhej dijiye.",
+    "Parachute ke pandrah aur Saffola Gold ke paanch.",
+    "नहीं, अभी stock पूरा है, अगले हफ्ते call करना।",
+    "रुको, Saffola Gold एक लीटर के पाँच भी जोड़ दो।",
+    "Please send twenty Set Wet gel and ten Nihar oil."
+  ],
+  "models": {
+    "gemini-3.5-flash": {
+      "thinking_level": "minimal",
+      "rows": [
+        {
+          "line": "हाँ जी, बोलिए।",
+          "heard": "हां जी। बोलिए।",
+          "latency_s": 2.014,
+          "entities": 1,
+          "entities_found": 1
+        },
+        {
+          "line": "Livon serum 100 ml ke 12 piece bhej dijiye.",
+          "heard": "Livon सीरम 100 ml के 12 पीस भेज दीजिए।",
+          "latency_s": 1.957,
+          "entities": 3,
+          "entities_found": 3
+        },
+        {
+          "line": "Parachute ke pandrah aur Saffola Gold ke paanch.",
+          "heard": "पैराशूट के 15 और सफोला गोल्ड के 5",
+          "latency_s": 1.97,
+          "entities": 4,
+          "entities_found": 4
+        },
+        {
+          "line": "नहीं, अभी stock पूरा है, अगले हफ्ते call करना।",
+          "heard": "नहीं, अभी स्टॉक पूरा है अगले हफ़्ते कॉल करना।",
+          "latency_s": 1.876,
+          "entities": 2,
+          "entities_found": 2
+        },
+        {
+          "line": "रुको, Saffola Gold एक लीटर के पाँच भी जोड़ दो।",
+          "heard": "रुको, सफोला गोल्ड 1 L के 5 भी जोड़ दो।",
+          "latency_s": 2.21,
+          "entities": 3,
+          "entities_found": 3
+        },
+        {
+          "line": "Please send twenty Set Wet gel and ten Nihar oil.",
+          "heard": "Send 20 Set Wet gel and 10 Nihar oil.",
+          "latency_s": 1.684,
+          "entities": 4,
+          "entities_found": 4
+        }
+      ],
+      "latency_p50_s": 1.964,
+      "latency_max_s": 2.21,
+      "entities_found": 17,
+      "entities_total": 17
+    },
+    "gemini-3.6-flash": {
+      "thinking_level": "minimal",
+      "rows": [
+        {
+          "line": "हाँ जी, बोलिए।",
+          "heard": "हां जी, बोलिए।",
+          "latency_s": 1.378,
+          "entities": 1,
+          "entities_found": 1
+        },
+        {
+          "line": "Livon serum 100 ml ke 12 piece bhej dijiye.",
+          "heard": "Livon सीरम 100 ml के 12 पीस भेज दीजिए।",
+          "latency_s": 1.609,
+          "entities": 3,
+          "entities_found": 3
+        },
+        {
+          "line": "Parachute ke pandrah aur Saffola Gold ke paanch.",
+          "heard": "पैराशूट के 15 और सफोला गोल्ड के 5",
+          "latency_s": 1.499,
+          "entities": 4,
+          "entities_found": 4
+        },
+        {
+          "line": "नहीं, अभी stock पूरा है, अगले हफ्ते call करना।",
+          "heard": "नहीं। अभी स्टॉक पूरा है। अगले हफ्ते कॉल करना।",
+          "latency_s": 1.607,
+          "entities": 2,
+          "entities_found": 2
+        },
+        {
+          "line": "रुको, Saffola Gold एक लीटर के पाँच भी जोड़ दो।",
+          "heard": "रुको। सफोला गोल्ड 1 L के 5 भी जोड़ दो।",
+          "latency_s": 1.9,
+          "entities": 3,
+          "entities_found": 3
+        },
+        {
+          "line": "Please send twenty Set Wet gel and ten Nihar oil.",
+          "heard": "00:00 Set Wet gel and 10 Nihar oil",
+          "latency_s": 1.626,
+          "entities": 4,
+          "entities_found": 3
+        }
+      ],
+      "latency_p50_s": 1.608,
+      "latency_max_s": 1.9,
+      "entities_found": 16,
+      "entities_total": 17
+    },
+    "gemini-3.1-flash-lite": {
+      "thinking_level": null,
+      "rows": [
+        {
+          "line": "हाँ जी, बोलिए।",
+          "heard": "हां जी बोलिए",
+          "latency_s": 1.577,
+          "entities": 1,
+          "entities_found": 1
+        },
+        {
+          "line": "Livon serum 100 ml ke 12 piece bhej dijiye.",
+          "heard": "Livon serum 100 ml ke 12 piece bhej dijiye.",
+          "latency_s": 2.413,
+          "entities": 3,
+          "entities_found": 3
+        },
+        {
+          "line": "Parachute ke pandrah aur Saffola Gold ke paanch.",
+          "heard": "Parachute ke 15 aur Saffola Gold ke 5",
+          "latency_s": 2.2,
+          "entities": 4,
+          "entities_found": 4
+        },
+        {
+          "line": "नहीं, अभी stock पूरा है, अगले हफ्ते call करना।",
+          "heard": "नहीं अभी स्टॉक पूरा है अगले हफ्ते कॉल करना",
+          "latency_s": 2.07,
+          "entities": 2,
+          "entities_found": 2
+        },
+        {
+          "line": "रुको, Saffola Gold एक लीटर के पाँच भी जोड़ दो।",
+          "heard": "Ruko, Saffola Gold 1 litre ke 5 bhi jod do.",
+          "latency_s": 1.906,
+          "entities": 3,
+          "entities_found": 3
+        },
+        {
+          "line": "Please send twenty Set Wet gel and ten Nihar oil.",
+          "heard": "Please send 20 Set Wet gel and 10 Nihar oil.",
+          "latency_s": 2.274,
+          "entities": 4,
+          "entities_found": 4
+        }
+      ],
+      "latency_p50_s": 2.135,
+      "latency_max_s": 2.413,
+      "entities_found": 17,
+      "entities_total": 17
+    }
+  }
+}

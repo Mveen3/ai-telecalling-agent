@@ -417,14 +417,20 @@ def test_D24_transient_metadata_failure_does_not_disable_vertex_for_good() -> No
     """One failed metadata request must not disable Vertex for good when ADC cannot stand in (the Cloud Run image).
 
     The Cloud Run image has no google-auth, so the metadata server is the only token source there; after a failure
-    it is asked again once a short cool-down has passed. Before the fix the first failure set "metadata unusable"
-    for good, so every later Gemini turn failed at once and the chain silently ran on the fallback for the rest of
-    the demo.
+    it is asked again once a short cool-down has passed. Otherwise one cold-start timeout would fail every later
+    Gemini turn at once, and the chain would silently run on the fallback for the rest of the call.
     """
     state = {"fail": True}
 
     def metadata(req: httpx.Request) -> httpx.Response:
-        """Time out once (cold start), then answer normally."""
+        """Time out once (cold start), then answer normally.
+
+        Args:
+            req: The token request.
+
+        Returns:
+            A token response (after the first, failing request).
+        """
         if state["fail"]:
             state["fail"] = False
             raise httpx.ConnectTimeout("metadata server slow at cold start", request=req)
@@ -670,7 +676,11 @@ def test_D24_build_chain_makes_no_network_call() -> None:
     calls: list[str] = []
 
     def token() -> str:
-        """Record any token request."""
+        """Record any token request.
+
+        Returns:
+            A fake token.
+        """
         calls.append("token")
         return "fake-token"
 
@@ -709,7 +719,7 @@ def test_D24_chain_plan_matches_build_chain() -> None:
 
 
 # ------------------------------------------------------------------------------------------------- error helpers
-def test_error_info_reads_retry_delay_and_free_tier_quota() -> None:
+def test_D24_error_info_reads_retry_delay_and_free_tier_quota() -> None:
     """A free-tier 429 names its quota; RetryInfo gives the delay; a per-day quota id is recognised."""
     resp = google_error(429, "RESOURCE_EXHAUSTED", retry="41.5s",
                         metric="generativelanguage.googleapis.com/generate_content_free_tier_requests",
@@ -720,7 +730,7 @@ def test_error_info_reads_retry_delay_and_free_tier_quota() -> None:
     assert info.describe().startswith("HTTP 429 RESOURCE_EXHAUSTED: ")
 
 
-def test_error_info_redacts_key_values(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_D24_error_info_redacts_key_values(monkeypatch: pytest.MonkeyPatch) -> None:
     """If an error body ever echoed a key, the parsed reason would not contain it."""
     monkeypatch.setenv("GEMINI_API_KEY", FAKE_KEY)
     resp = httpx.Response(400, text=f"bad key {FAKE_KEY}", request=httpx.Request("POST", "https://x.test"))
@@ -740,7 +750,11 @@ def _raiser(*responses: httpx.Response) -> Callable[[], str]:
     queue = list(responses)
 
     def fn() -> str:
-        """Raise the next queued error or succeed."""
+        """Raise the next queued error or succeed.
+
+        Returns:
+            ``"ok"`` once the queue is empty.
+        """
         if queue:
             r = queue.pop(0)
             raise httpx.HTTPStatusError(str(r.status_code), request=r.request, response=r)
@@ -749,14 +763,14 @@ def _raiser(*responses: httpx.Response) -> Callable[[], str]:
     return fn
 
 
-def test_call_with_retries_honours_retry_info() -> None:
+def test_D24_call_with_retries_honours_retry_info() -> None:
     """A per-minute 429 with RetryInfo 2 s: wait exactly that long, then succeed."""
     slept: list[float] = []
     fn = _raiser(google_error(429, "RESOURCE_EXHAUSTED", retry="2s", quota_id="RequestsPerMinutePerProject"))
     assert call_with_retries(fn, sleep=slept.append) == "ok" and slept == [2.0]
 
 
-def test_call_with_retries_stops_on_long_delay_or_daily_quota() -> None:
+def test_D24_call_with_retries_stops_on_long_delay_or_daily_quota() -> None:
     """A delay above the limit, or an exhausted daily quota, stops at once without sleeping."""
     slept: list[float] = []
     with pytest.raises(RateLimitedError, match="wait 120 s"):
@@ -768,7 +782,7 @@ def test_call_with_retries_stops_on_long_delay_or_daily_quota() -> None:
     assert slept == []
 
 
-def test_call_with_retries_backs_off_then_gives_up() -> None:
+def test_D24_call_with_retries_backs_off_then_gives_up() -> None:
     """503 without RetryInfo: exponential back-off (2 s, 4 s) and the last error after three attempts."""
     slept: list[float] = []
     errs = [google_error(503, "UNAVAILABLE") for _ in range(3)]
@@ -777,7 +791,7 @@ def test_call_with_retries_backs_off_then_gives_up() -> None:
     assert slept == [2.0, 4.0]
 
 
-def test_call_with_retries_does_not_retry_client_errors() -> None:
+def test_D24_call_with_retries_does_not_retry_client_errors() -> None:
     """A 400 (bad request) is not transient: raised at once."""
     slept: list[float] = []
     with pytest.raises(httpx.HTTPStatusError):

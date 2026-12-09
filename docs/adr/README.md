@@ -1,12 +1,12 @@
 # Architecture decision records
 
-Each record states the context, the decision, the evidence, the alternatives rejected, the consequences and when to revisit it. The decision IDs (D01-D26) match the decision table in `docs/ARCHITECTURE.md` section 2.15 (hosted demo: section 2.16).
+Each record states the context, the decision, the evidence, the alternatives rejected, the consequences and when to revisit it. The decision IDs (D01-D28) match the decision table in `docs/ARCHITECTURE.md` section 2.15 (hosted demo: section 2.16).
 
 | Number | Title | Status | Decision ID |
 |---|---|---|---|
 | [0001](0001-cascaded-voice-pipeline.md) | Cascaded voice pipeline (STT → dialogue engine → TTS) | Accepted | D01 |
 | [0002](0002-pipecat-orchestration-engine-outside-framework.md) | Pipecat for orchestration; the dialogue engine stays outside the framework | Accepted | D02 |
-| [0003](0003-stt-sarvam-saaras-v4.md) | Speech-to-text: Sarvam saaras:v4 realtime | Accepted; amended 2026-12-09 (brand keyterms off by default) | D03 |
+| [0003](0003-stt-sarvam-saaras-v4.md) | Speech-to-text: Sarvam saaras:v4 realtime | Accepted; amended 2026-12-09 (brand keyterms off by default; Gemini backup in 0021) | D03 |
 | [0004](0004-llm-sarvam-105b-with-fallback-chain.md) | LLM: sarvam-105b-conversations, with a fallback chain | Superseded by 0018 (Sarvam is now the hedged fallback) | D04, D05 |
 | [0005](0005-tts-sarvam-bulbul-v3.md) | Text-to-speech: Sarvam Bulbul v3, voice priya | Superseded by 0019 | D06 |
 | [0006](0006-assamese-voice.md) | Assamese voice through a second vendor | Revised by 0019 (Gemini TTS until Sarvam enables as-IN) | D07 |
@@ -24,3 +24,5 @@ Each record states the context, the decision, the evidence, the alternatives rej
 | [0018](0018-llm-gemini-primary-hedged-sarvam.md) | LLM: Gemini Flash as the main LLM, with Sarvam as a hedged fallback | Accepted | D24 |
 | [0019](0019-tts-bulbul-v4-flash-personas.md) | Text-to-speech: Bulbul v4 Flash personas, gender-aware lines, Gemini TTS for Assamese | Accepted | D25 |
 | [0020](0020-hosted-demo-cloud-run-websocket-ring.md) | Hosted demo: Cloud Run, a browser "ring" and voice over WebSocket | Accepted | D26 |
+| [0021](0021-speech-failover.md) | Speech failover: Gemini takes over when Sarvam speech fails during a call | Accepted | D27 |
+| [0022](0022-silence-drops-and-precall-checks.md) | Silence, dropped calls and pre-call checks | Accepted | D28 |

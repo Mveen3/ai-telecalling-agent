@@ -21,7 +21,7 @@ from telecaller.domain import planner, recommender
 GOLDEN = json.loads((Path(__file__).resolve().parents[1] / "fixtures" / "golden_business_logic.json").read_text())
 
 
-def test_planner_matches_golden_fixture(repo: SQLiteRepository, settings: Settings) -> None:
+def test_DLC_planner_matches_golden_fixture(repo: SQLiteRepository, settings: Settings) -> None:
     """Top-5 plan, scores, components, eligible counts and DNC suppression per window. REQ: FR-01, E02."""
     for window, expected in GOLDEN["planner"].items():
         got = planner.plan_window(repo, window, settings.business)
@@ -35,7 +35,7 @@ def test_planner_matches_golden_fixture(repo: SQLiteRepository, settings: Settin
 
 
 @pytest.mark.parametrize("rid", ["R059", "R064", "R023", "R043"])
-def test_replenishment_matches_golden_fixture(repo: SQLiteRepository, settings: Settings, rid: str) -> None:
+def test_DLC_replenishment_matches_golden_fixture(repo: SQLiteRepository, settings: Settings, rid: str) -> None:
     """Repeat list order, suggestions and values. REQ: FR-05, CS01."""
     got = recommender.replenishment_candidates(repo, rid, settings.business)[:5]
     keys = ("sku", "due_ratio", "suggested", "cap", "raw", "line_value_inr", "stock")
@@ -44,7 +44,7 @@ def test_replenishment_matches_golden_fixture(repo: SQLiteRepository, settings: 
 
 
 @pytest.mark.parametrize("rid", ["R059", "R064", "R023", "R043"])
-def test_cross_sell_tier_order_matches_golden_fixture(repo: SQLiteRepository, settings: Settings, rid: str) -> None:
+def test_DLC_cross_sell_tier_order_matches_golden_fixture(repo: SQLiteRepository, settings: Settings, rid: str) -> None:
     """Cross-sell candidates given today's order: tier first, then value (D12c). REQ: FR-08, CS14."""
     g = GOLDEN["retailers"][rid]["cross_sell_given_todays_order"]
     cats = {"Coconut oil"} if g["todays_brands"] else set()
@@ -53,13 +53,13 @@ def test_cross_sell_tier_order_matches_golden_fixture(repo: SQLiteRepository, se
     assert [{k: c[k] for k in keys} for c in got] == [{k: c[k] for k in keys} for c in g["candidates"]]
 
 
-def test_cross_sell_tier_order_R064_P006(repo: SQLiteRepository, settings: Settings) -> None:
+def test_CS14_cross_sell_tier_order_R064_P006(repo: SQLiteRepository, settings: Settings) -> None:
     """CS14: with a Parachute order, R064's offer is its history-backed, due Saffola Gold 1 L x 13."""
     top = recommender.cross_sell_candidates(repo, "R064", settings.business, {"Parachute"}, {"Coconut oil"})[0]
     assert (top["sku"], top["reason"], top["qty"], top["value_inr"]) == ("P006", "HISTORY_DUE_OTHER_CATEGORY", 13, 2184)
 
 
-def test_cross_sell_never_repitches_an_offered_sku(repo: SQLiteRepository, settings: Settings) -> None:
+def test_FR08_cross_sell_never_repitches_an_offered_sku(repo: SQLiteRepository, settings: Settings) -> None:
     """An SKU already offered (e.g. the S2 alternative) is excluded. REQ: CS09, CS14."""
     got = recommender.cross_sell_candidates(repo, "R059", settings.business, {"Parachute"}, {"Coconut oil"},
                                             exclude={"P003", "P013"})
@@ -67,7 +67,7 @@ def test_cross_sell_never_repitches_an_offered_sku(repo: SQLiteRepository, setti
 
 
 @pytest.mark.parametrize("key", list(GOLDEN["oos_alternatives"]))
-def test_oos_alternatives_substitute_groups(repo: SQLiteRepository, key: str) -> None:
+def test_CS03_oos_alternatives_substitute_groups(repo: SQLiteRepository, key: str) -> None:
     """Alternatives stay in the substitute group, in the documented order (D12e). REQ: S2, CS03, I8."""
     rid, sku = key.split("_")[:2]
     got = recommender.oos_alternatives(repo, rid, sku)
@@ -89,7 +89,7 @@ def test_I5_limits_match_golden_fixture(repo: SQLiteRepository, settings: Settin
 
 
 @pytest.mark.parametrize("key", list(GOLDEN["suggested_qty_detail"]))
-def test_suggested_qty_exact_arithmetic(repo: SQLiteRepository, settings: Settings, key: str) -> None:
+def test_D20_suggested_qty_exact_arithmetic(repo: SQLiteRepository, settings: Settings, key: str) -> None:
     """Every documented suggestion, incl. R024/P014 = 6 (float would give 7) and R081's stock clamp. REQ: D20."""
     parts = key.split("_")
     rid, sku = parts[0], parts[1]
@@ -99,7 +99,7 @@ def test_suggested_qty_exact_arithmetic(repo: SQLiteRepository, settings: Settin
     assert got == GOLDEN["suggested_qty_detail"][key]
 
 
-def test_R013_P017_due_exactly_one(repo: SQLiteRepository, settings: Settings) -> None:
+def test_D20_due_ratio_exactly_one_is_due_R013_P017(repo: SQLiteRepository, settings: Settings) -> None:
     """The float due trap: P017's due ratio is exactly 1, so it is due (golden due_flags)."""
     due = {st.sku_id for st in F.sku_states(repo, "R013") if st.is_due(settings.business)}
     assert due == {s for s, v in GOLDEN["due_flags"]["R013"].items() if v["is_due"]}

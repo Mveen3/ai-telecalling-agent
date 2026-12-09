@@ -12,11 +12,9 @@ What this module owns:
 What it must never do: log or echo the passcode, the secret or a cookie value; keep user accounts (the demo has one
 shared role, ``marico``); or guard the retailer phone pages, which show synthetic data only.
 
-Decision: a stateless HMAC-signed cookie over server-side sessions, because the demo runs one Cloud Run instance with
-no session store, the cookie needs no extra dependency, and rotating the passcode or the secret invalidates every
-session at once (both are inside the signature). Rejected: HTTP Basic auth (the browser's native prompt cannot be
-styled or signed out of, and some browsers re-prompt on WebSocket upgrades) and an identity provider such as Google
-IAP or OAuth (real accounts and set-up time for a shared demo login).
+Rotating the passcode or the secret signs everyone out at once (both are inside the cookie's signature).
+Decision: a stateless HMAC-signed cookie, over server-side sessions, HTTP Basic auth or Google IAP, because one Cloud
+Run instance has no session store, Basic auth cannot sign out, and IAP needs real accounts for a shared demo login.
 REQ: DL-A (the hosted working prototype); the console shows call records, so it is access-controlled even though
 every record is synthetic.
 """
@@ -50,9 +48,8 @@ MAX_FAILED_LOGINS = 10
 #: Length of the failed-attempt window in seconds (10 minutes).
 FAILED_LOGIN_WINDOW_S = 600
 
-# Decision: a random per-process key when SESSION_SECRET is unset, over a fixed fallback key, because a key that is
-# written in the code would let anyone forge a session. The cost: a restart signs everybody out, so the deployment
-# should set SESSION_SECRET (Secret Manager) to keep sessions across restarts.
+# Decision: a random per-process key when SESSION_SECRET is unset, over a fixed fallback, because a key written in
+# code would let anyone forge a session; deployments set SESSION_SECRET (Secret Manager) so sessions survive restarts.
 _PROCESS_KEY = secrets.token_bytes(32)
 
 
@@ -199,11 +196,10 @@ def is_secure_request(conn: HTTPConnection) -> bool:
 def client_ip(conn: HTTPConnection) -> str:
     """The client address used to key the login rate limit.
 
-    Decision: the right-most ``X-Forwarded-For`` entry over the left-most, because the right-most hop is the one
-    appended by the proxy in front of us (Cloud Run's front end) and cannot be forged by the client, while the
-    left-most is whatever the client chose to send, which would let an attacker dodge the limit with a fresh value
-    per attempt. Revisit if a load balancer is added in front of Cloud Run: it appends its own address, so the
-    second-from-right entry would be the client.
+    Decision: the right-most ``X-Forwarded-For`` entry, over the left-most, because Cloud Run's front end appends the
+    right-most hop (unforgeable), while the client picks the left-most and could dodge the limit with fresh values.
+
+    Revisit if a load balancer is added in front of Cloud Run: the client is then the second entry from the right.
 
     Args:
         conn: The HTTP request or WebSocket.
@@ -343,9 +339,8 @@ async def require_marico(request: Request) -> str:
 def same_origin(conn: HTTPConnection) -> bool:
     """Whether a browser's ``Origin`` header names this host (no header = not a browser page = allowed).
 
-    Decision: check the Origin on the console socket in addition to the SameSite cookie, because browsers enforce
-    the same-origin policy for fetches but not for WebSocket handshakes; the check is a cheap second guard against
-    another site opening the console feed with the user's cookie.
+    Decision: check the Origin on the console socket as well as the SameSite cookie, because browsers do not apply
+    the same-origin policy to WebSocket handshakes, so another site could otherwise open the feed with the cookie.
 
     Args:
         conn: The WebSocket (or request).

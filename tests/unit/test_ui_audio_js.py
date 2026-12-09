@@ -42,18 +42,18 @@ def run_harness(scenario: str) -> dict[str, Any]:
     return json.loads(done.stdout.strip().splitlines()[-1])
 
 
-def test_mic_released_when_retailer_hangs_up_during_permission_prompt() -> None:
+def test_D26_mic_released_when_retailer_hangs_up_during_permission_prompt() -> None:
     """``stop()`` while ``getUserMedia`` is pending: the late stream is stopped and ``start()`` rejects (AbortError).
 
-    Before the fix the start resolved, the track stayed live and the stream was kept, so the phone kept recording
-    after its call had ended, and ``retailer.js`` went on to open the voice socket for a call it showed as ended.
+    Otherwise the phone would keep recording after its call ended, and ``retailer.js`` would open the voice socket
+    for a call it shows as ended.
     """
     report = run_harness("stop-during-start")
     assert report == {"start": "rejected (AbortError)", "trackStopped": True, "streamHeld": False,
                       "liveAfterStart": False}
 
 
-def test_mic_normal_start_then_stop_releases_the_microphone() -> None:
+def test_D26_mic_normal_start_then_stop_releases_the_microphone() -> None:
     """The normal path is unchanged: ``start()`` resolves with a live track, ``stop()`` then releases it."""
     report = run_harness("normal")
     assert report == {"start": "resolved", "trackStopped": True, "streamHeld": True, "liveAfterStart": True}

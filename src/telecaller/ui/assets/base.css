@@ -9,8 +9,9 @@
  *
  * Decision: plain CSS custom properties switched by [data-theme] on <html> over a CSS framework or a build step,
  * because the pages must run with no tooling, offline, and theme switching then costs one attribute change.
- * Decision: system font stack only (no web fonts) so Indic scripts render with the device's own Noto/Indic fonts
- * and nothing is fetched from a CDN.
+ * Decision: the system font stack only, over web fonts, so Indic scripts use the device's own fonts and nothing
+ * is fetched from a CDN.
+ *
  * Contrast: every text/background pair below was measured (WCAG 2) at >= 4.5:1 in both themes.
  */
 

@@ -70,7 +70,12 @@ class Order(BaseModel):
 
 
 class CallbackTask(BaseModel):
-    """A callback booked in code from the retailer's words (CS02, S6, E38)."""
+    """A callback: booked in code from the retailer's words (CS02, S6, E38) or as an automatic retry (E31, E44).
+
+    Automatic retries (reason ``call_dropped`` or ``no_response``) carry ``resume_call_id``: the next call to the
+    retailer offers to continue that call's unconfirmed order, and marks the task ``DONE`` once it reaches the
+    retailer (identity verified).
+    """
 
     retailer_id: str
     call_id: str
@@ -79,6 +84,9 @@ class CallbackTask(BaseModel):
     requested_text: str
     owner: Literal["agent", "human"] = "agent"
     adjusted_into_hours: bool = False
+    status: Literal["OPEN", "DONE", "CANCELLED"] = "OPEN"
+    resume_call_id: str | None = None
+    closed_by_call_id: str | None = None
 
 
 class ComplaintTicket(BaseModel):
@@ -226,3 +234,8 @@ class CallLog(BaseModel):
     turns: list[dict] = Field(default_factory=list)
     summary: str = ""
     cost_inr: float = 0.0
+    # Pre-call rules overridden for this call, e.g. "precall_override:recent_call" (E03); empty for a normal call.
+    audit_flags: list[str] = Field(default_factory=list)
+    # Review flags raised during the call, e.g. "speech_failover:stt" (E45) or "tts_fallback:as-IN->bn-IN" (E36);
+    # kept here as well as on the order, because a call without an order must still reach the review queue.
+    review_flags: list[str] = Field(default_factory=list)

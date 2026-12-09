@@ -1,26 +1,14 @@
-# Build context for the container image: only what the app needs. Secrets and private folders never leave the laptop.
-.env
-.env.*
-!.env.example
-kaggle.json
-.hidden/
-Ref_docs/
-CLAUDE.md
-z.txt
-.git/
-.venv/
-.claude/
-.vscode/
-.idea/
-__pycache__/
-*.py[cod]
-.pytest_cache/
-.ruff_cache/
-outputs/
-*.db
-*.db-wal
-*.db-shm
-tests/
-eval/
-docs/
-scripts/
+# Docker build context: an allowlist of the files the image needs. Everything else (.env and other local files,
+# tests, docs, runtime outputs) stays out of the context, so no secret can be copied into an image.
+*
+!Dockerfile
+!requirements.txt
+!pyproject.toml
+!config/
+!data/
+!src/
+
+# Interpreter caches and editable-install metadata inside the allowed folders.
+**/__pycache__
+**/*.py[cod]
+**/*.egg-info

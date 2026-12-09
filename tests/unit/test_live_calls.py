@@ -31,7 +31,7 @@ from tests.conftest import WORKBOOK
 #: Longest wait for one WebSocket message before a test fails (instead of hanging forever).
 RECV_TIMEOUT_S = 5.0
 #: Keyword arguments the voice pipeline entry point receives (shared live-demo contract).
-RUNNER_KWARGS = {"engine", "settings", "retailer_id", "call_id", "voice", "on_event", "max_seconds"}
+RUNNER_KWARGS = {"engine", "settings", "retailer_id", "call_id", "voice", "on_event", "max_seconds", "audit_flags"}
 
 
 # ------------------------------------------------------------------------------------------ helpers
@@ -161,8 +161,9 @@ def make_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 def recv(ws: WebSocketTestSession, timeout: float = RECV_TIMEOUT_S) -> dict[str, Any]:
     """The next JSON message from a test WebSocket; fails after ``timeout`` instead of blocking forever.
 
-    Decision: read the session's receive stream through its portal with ``anyio.fail_after`` over
-    ``ws.receive_json()``, because the TestClient's receive has no timeout and a missing event would hang the suite.
+    Decision: read the receive stream through the session's portal with ``anyio.fail_after``, over
+    ``ws.receive_json()``, because that has no timeout and a missing event would hang the suite.
+
     It relies on Starlette's (pinned) TestClient internals ``portal`` and ``_send_rx``.
 
     Args:
@@ -221,13 +222,14 @@ def join(client: TestClient, retailer_id: str = "R059") -> Any:
     return client.websocket_connect(f"/ws/device?retailer_id={retailer_id}&label=test")
 
 
-def place_call(client: TestClient, device_id: str, voice: str | None = None) -> Any:
-    """Press "Call" in the console.
+def place_call(client: TestClient, device_id: str, voice: str | None = None, *, override: bool = False) -> Any:
+    """Press "Call" in the console ("Call anyway" when ``override`` is set).
 
     Args:
         client: The test client.
         device_id: The phone to ring.
         voice: Optional voice preset.
+        override: Confirm the call despite pre-call warnings (E03).
 
     Returns:
         The HTTP response.
@@ -235,6 +237,8 @@ def place_call(client: TestClient, device_id: str, voice: str | None = None) -> 
     body: dict[str, Any] = {"device_id": device_id}
     if voice is not None:
         body["voice"] = voice
+    if override:
+        body["override"] = True
     return client.post("/api/live/call", json=body)
 
 
@@ -273,7 +277,7 @@ def test_FR01_device_join_welcome_and_console_presence(client: TestClient) -> No
     assert client.get("/api/live/devices").json() == []
 
 
-def test_unknown_retailer_device_closes_4404(client: TestClient) -> None:
+def test_D26_unknown_retailer_device_closes_4404(client: TestClient) -> None:
     """Joining as a retailer that is not in the dataset is refused with close code 4404."""
     with join(client, "R999") as device, pytest.raises(WebSocketDisconnect) as exc:
         recv(device)
@@ -302,7 +306,7 @@ def test_FR01_call_rings_phone_and_decline_reaches_console(client: TestClient) -
         assert client.get("/api/live/devices").json()[0]["status"] == "idle"
 
 
-def test_ring_timeout_publishes_no_answer_and_expires_token(client: TestClient) -> None:
+def test_D26_ring_timeout_publishes_no_answer_and_expires_token(client: TestClient) -> None:
     """Nobody answers: the phone gets ``ring_cancelled`` (timeout), the console ``call.no_answer``; token is dead."""
     client.app.state.live.calls.ring_timeout_s = 0.2
     with client.websocket_connect("/ws/console") as console, join(client) as device:
@@ -329,7 +333,7 @@ def test_E02_do_not_call_retailer_is_never_rung(client: TestClient) -> None:
     assert client.app.state.live.calls.active() == []
 
 
-def test_busy_capacity_unknown_device_and_voice_are_refused(client: TestClient) -> None:
+def test_D26_busy_capacity_unknown_device_and_voice_are_refused(client: TestClient) -> None:
     """One call per phone and per retailer (409 busy), the concurrent-call cap (409), 404 device, 422 voice."""
     hub = client.app.state.live
     with join(client) as a, join(client) as b, join(client, "R064") as c:
@@ -345,7 +349,12 @@ def test_busy_capacity_unknown_device_and_voice_are_refused(client: TestClient) 
         assert capped.status_code == 409 and capped.json() == {"detail": {"reason": "too_many_calls"}}
         assert place_call(client, "dev-unknown").status_code == 404
         assert client.post(f"/api/live/hangup/{first.json()['call_id']}").json() == {"ok": True}
-        assert place_call(client, dev_c).status_code == 200
+        # R064's calling window does not include the demo clock (E03): a warning first, then "Call anyway".
+        warned = place_call(client, dev_c)
+        assert warned.status_code == 409 and warned.json()["detail"]["reason"] == "precall_warning"
+        assert [w["code"] for w in warned.json()["detail"]["warnings"]] == ["outside_window"]
+        placed = place_call(client, dev_c, override=True)
+        assert placed.status_code == 200 and placed.json()["audit_flags"] == ["precall_override:outside_window"]
 
 
 # ------------------------------------------------------------------------------------------ voice hand-off
@@ -394,7 +403,7 @@ def test_FC01_voice_socket_token_checked_then_runner_gets_contract_kwargs(client
         assert reused.value.code == 4401
 
 
-def test_ring_token_of_one_phone_cannot_answer_another_phones_call(client: TestClient) -> None:
+def test_D26_ring_token_of_one_phone_cannot_answer_another_phones_call(client: TestClient) -> None:
     """A ring token opens only its own call: phone A's token on phone B's ringing call closes 4401.
 
     The token is an HMAC of the call ID and ring expiry, so a token seen on one phone cannot answer a call rung on
@@ -404,7 +413,7 @@ def test_ring_token_of_one_phone_cannot_answer_another_phones_call(client: TestC
     with join(client) as phone_a, join(client, "R064") as phone_b:
         dev_a, dev_b = recv(phone_a)["device_id"], recv(phone_b)["device_id"]
         place_call(client, dev_a)
-        call_b = place_call(client, dev_b).json()["call_id"]
+        call_b = place_call(client, dev_b, override=True).json()["call_id"]  # R064: outside its window (E03)
         token_a = next_event(phone_a, "ring")["token"]
         token_b = next_event(phone_b, "ring")["token"]
         with client.websocket_connect(f"/ws/voice/{call_b}?token={token_a}") as voice, \
@@ -417,7 +426,7 @@ def test_ring_token_of_one_phone_cannot_answer_another_phones_call(client: TestC
             assert recv(voice)["reason"] == "retailer_hung_up"
 
 
-def test_console_hangup_cancels_running_call(client: TestClient) -> None:
+def test_D26_console_hangup_cancels_running_call(client: TestClient) -> None:
     """Hang-up from the console cancels the pipeline, which ends gracefully (``end`` frame, ``call.ended``)."""
     hub = client.app.state.live
     with client.websocket_connect("/ws/console") as console, join(client) as device:
@@ -438,7 +447,7 @@ def test_console_hangup_cancels_running_call(client: TestClient) -> None:
 
 
 @pytest.mark.parametrize("second_action", ["hangup", "reset"])
-def test_repeated_hangup_does_not_interrupt_the_graceful_ending(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+def test_D26_repeated_hangup_does_not_interrupt_the_graceful_ending(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
                                                                 second_action: str) -> None:
     """A repeated hang-up or a demo reset during a call's graceful ending must not cancel the voice task again.
 
@@ -472,7 +481,7 @@ def test_repeated_hangup_does_not_interrupt_the_graceful_ending(tmp_path: Path, 
         repo.close()
 
 
-def test_hangup_while_ringing_cancels_the_ring(client: TestClient) -> None:
+def test_D26_hangup_while_ringing_cancels_the_ring(client: TestClient) -> None:
     """Hang-up before the phone answers: ``ring_cancelled`` (cancelled) and ``call.ended``; unknown call is 404."""
     with client.websocket_connect("/ws/console") as console, join(client) as device:
         recv(console)
@@ -486,7 +495,7 @@ def test_hangup_while_ringing_cancels_the_ring(client: TestClient) -> None:
 
 
 # ------------------------------------------------------------------------------------------ public data
-def test_public_config_and_retailers_shapes(client: TestClient) -> None:
+def test_D26_public_config_and_retailers_shapes(client: TestClient) -> None:
     """The public endpoints return the contract's shapes; all 100 retailers, with the 3 do-not-call ones flagged."""
     settings = client.app.state.live.settings
     cfg = client.get("/api/public/config").json()
@@ -528,7 +537,7 @@ def test_FC11_text_call_returns_and_publishes_snapshots(client: TestClient) -> N
     assert client.post("/api/text-call/R001").status_code == 403
 
 
-def test_text_call_turn_announces_new_records(client: TestClient) -> None:
+def test_D26_text_call_turn_announces_new_records(client: TestClient) -> None:
     """A text turn that creates records (here an escalation) is followed by ``records.changed`` naming the kind."""
     with client.websocket_connect("/ws/console") as console:
         recv(console)
@@ -541,7 +550,7 @@ def test_text_call_turn_announces_new_records(client: TestClient) -> None:
 
 
 # ------------------------------------------------------------------------------------------ reset and pages
-def test_reset_hangs_up_live_calls_and_clears_registry(client: TestClient) -> None:
+def test_D26_reset_hangs_up_live_calls_and_clears_registry(client: TestClient) -> None:
     """``/api/reset`` cancels a ringing call, forgets recent calls and tells consoles to refetch every record."""
     with client.websocket_connect("/ws/console") as console, join(client) as device:
         recv(console)
@@ -554,7 +563,7 @@ def test_reset_hangs_up_live_calls_and_clears_registry(client: TestClient) -> No
         assert client.get("/api/live/devices").json()[0]["status"] == "idle"
 
 
-def test_pages_served_with_placeholder_when_missing(client: TestClient, tmp_path: Path,
+def test_D26_pages_served_with_placeholder_when_missing(client: TestClient, tmp_path: Path,
                                                     monkeypatch: pytest.MonkeyPatch) -> None:
     """Pages come from the UI folder (no-cache); a missing page is a 503 placeholder; security headers are set."""
     from telecaller.web import main
@@ -572,7 +581,7 @@ def test_pages_served_with_placeholder_when_missing(client: TestClient, tmp_path
     assert client.get("/favicon.ico", follow_redirects=False).headers["location"] == "/assets/favicon.svg"
 
 
-def test_assets_are_served_from_the_ui_folder(client: TestClient) -> None:
+def test_D26_assets_are_served_from_the_ui_folder(client: TestClient) -> None:
     """Static files under ``ui/assets`` are served at ``/assets`` (any file present proves the mount)."""
     from telecaller.web import main
 

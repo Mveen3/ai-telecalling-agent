@@ -15,7 +15,7 @@ import pytest
 from pipecat.transcriptions.language import Language
 
 from telecaller.speech.gemini_tts import (
-    GeminiTTSHTTPError,
+    GeminiHTTPError,
     GeminiTTSService,
     build_tts_request,
     decode_tts_audio,
@@ -58,7 +58,7 @@ def test_E36_language_codes_for_gemini() -> None:
     assert gemini_language_code("hi_in") == "hi-IN" and gemini_language_code("as") == "as-IN"
 
 
-def test_request_asks_for_audio_only_with_voice_and_language() -> None:
+def test_D25_request_asks_for_audio_only_with_voice_and_language() -> None:
     """The body asks for AUDIO, the preset's prebuilt voice and the call language, and carries the exact text."""
     body = build_tts_request("নমস্কাৰ", language="as-IN", voice="Kore")
     assert body["contents"][0]["parts"][0]["text"] == "নমস্কাৰ"
@@ -68,7 +68,7 @@ def test_request_asks_for_audio_only_with_voice_and_language() -> None:
     assert cfg["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"] == "Kore"
 
 
-def test_split_for_tts_merges_short_sentences() -> None:
+def test_D25_split_for_tts_merges_short_sentences() -> None:
     """Sentence chunks keep order, short fragments merge, blank text gives no chunks."""
     text = "নমস্কাৰ। মই Marico ৰ পৰা AI সহায়ক কৈছোঁ। আপুনি দুই মিনিট কথা পাতিব পাৰিবনে?"
     chunks = split_for_tts(text, min_chars=20)
@@ -78,7 +78,7 @@ def test_split_for_tts_merges_short_sentences() -> None:
     assert split_for_tts("Short. Tiny.", min_chars=40) == ["Short. Tiny."]
 
 
-def test_extract_inline_audio_and_errors() -> None:
+def test_D25_extract_inline_audio_and_errors() -> None:
     """Audio is read from the first part with inlineData; blocked or audio-less answers raise a clear error."""
     audio = b"\x01\x02\x03\x04"
     resp = {"candidates": [{"content": {"parts": [{"text": "x"}, {"inlineData": {
@@ -90,7 +90,7 @@ def test_extract_inline_audio_and_errors() -> None:
         extract_inline_audio({"candidates": [{"content": {"parts": [{"text": "x"}]}, "finishReason": "OTHER"}]})
 
 
-def test_parse_wav_walks_chunks_and_handles_streaming_sizes() -> None:
+def test_D25_parse_wav_walks_chunks_and_handles_streaming_sizes() -> None:
     """Extra chunks before ``data`` are skipped and a 0 data size means "to the end" (streaming encoders)."""
     pcm = b"\x00\x01" * 100
     assert parse_wav(_wav(pcm, extra_chunk=True)) == (pcm, 24000, 1, 16)
@@ -100,7 +100,7 @@ def test_parse_wav_walks_chunks_and_handles_streaming_sizes() -> None:
         parse_wav(b"not a wav file at all")
 
 
-def test_decode_wav_pcm_and_stereo_downmix() -> None:
+def test_D25_decode_wav_pcm_and_stereo_downmix() -> None:
     """WAV and raw L16 both decode to mono PCM16 with the right rate; stereo is averaged; bad formats raise."""
     mono = struct.pack("<4h", 100, -100, 200, -200)
     assert decode_tts_audio("audio/wav", _wav(mono)) == (mono, 24000)
@@ -114,13 +114,13 @@ def test_decode_wav_pcm_and_stereo_downmix() -> None:
         decode_tts_audio("audio/wav", _wav(b"\x00" * 6, bits=24))
 
 
-def test_service_requires_api_key() -> None:
+def test_D25_service_requires_api_key() -> None:
     """A missing key fails when the pipeline is built, never in the middle of a call."""
     with pytest.raises(ValueError, match="GEMINI_API_KEY"):
         GeminiTTSService(api_key="", model="gemini-tts")
 
 
-def test_synthesise_sends_key_in_header_and_decodes_audio() -> None:
+def test_D25_synthesise_sends_key_in_header_and_decodes_audio() -> None:
     """One request per chunk: key only in the header, model in the URL, audio decoded; HTTP errors keep status."""
     pcm = struct.pack("<3h", 1, 2, 3)
     seen: list[httpx.Request] = []
@@ -148,7 +148,7 @@ def test_synthesise_sends_key_in_header_and_decodes_audio() -> None:
                                         headers={"x-goog-api-key": "test-key"})
         assert await svc._synthesise("নমস্কাৰ") == (pcm, 24000)
         svc._settings.model = "other-model"
-        with pytest.raises(GeminiTTSHTTPError) as err:
+        with pytest.raises(GeminiHTTPError) as err:
             await svc._synthesise("নমস্কাৰ")
         assert err.value.status == 429 and "quota" in err.value.message
         await svc._close_client()

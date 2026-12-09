@@ -507,6 +507,7 @@ export const OUTCOMES = {
   DNC: { label: "Do not call", tone: "dnc", icon: "shield", phone: "We will not call you again" },
   WRONG_PARTY: { label: "Wrong number", tone: "ended", icon: "user", phone: "Sorry for the trouble" },
   DROPPED: { label: "Call dropped", tone: "ended", icon: "hangup", phone: "The call dropped" },
+  NO_RESPONSE: { label: "No response", tone: "ended", icon: "phone", phone: "We will try again later" },
 };
 
 /**
@@ -789,6 +790,7 @@ export function toast(opts) {
   }
   const kind = opts.kind || "info";
   const defaultIcon = { ok: "checkcircle", warn: "escalation", bad: "x", info: "info" }[kind];
+  // Animate the toast out, then remove it (safe to call twice).
   const close = () => {
     if (!el.isConnected) return;
     el.classList.add("leaving");
@@ -822,6 +824,7 @@ export function themeToggle() {
   const root = document.documentElement;
   const btn = h("button.theme-toggle", { type: "button" }, h("span.knob", null));
   const knob = btn.firstElementChild;
+  // Mirror the current theme in the button's label and knob.
   const sync = () => {
     const dark = root.getAttribute("data-theme") === "dark";
     btn.setAttribute("aria-label", dark ? "Switch to light theme" : "Switch to dark theme");
@@ -892,6 +895,7 @@ export function countUp(el, to, format = fmtNum, duration = 650) {
   setTimeout(() => {
     if (el.dataset.value === String(target)) el.textContent = format(target);
   }, duration + 80);
+  // One animation frame of the count-up (cubic ease-out from the start value to the target).
   const step = (now) => {
     // Clamp: a frame timestamp can precede performance.now() taken at scheduling time (negative progress would
     // overshoot the cubic easing far below the start value).

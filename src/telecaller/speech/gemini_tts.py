@@ -1,7 +1,7 @@
 """Gemini text-to-speech as a Pipecat ``TTSService``: the voice for languages Sarvam Bulbul cannot speak yet.
 
 Why it exists: every call language must be spoken, and Sarvam's ``as-IN`` (Assamese) is beta-gated (HTTP 400
-"Please request beta access to as-IN" for every Bulbul persona, measured 2026-12-09), while Gemini TTS speaks
+"Please request beta access to as-IN" for every Bulbul persona), while Gemini TTS speaks
 Assamese (``speechConfig.languageCode = "as-IN"``; 3.4-4.6 s per 10-second line from this laptop). The voice
 pipeline routes only the languages in ``settings.tts.gemini_tts_languages`` here; every other language stays on
 Sarvam Bulbul v4 Flash (streaming, lower latency).
@@ -96,9 +96,9 @@ def build_tts_request(text: str, *, language: str, voice: str) -> dict[str, Any]
 def split_for_tts(text: str, *, min_chars: int = 40) -> list[str]:
     """Split a line into sentence chunks for sequential synthesis, merging chunks shorter than ``min_chars``.
 
-    Decision: synthesise sentence by sentence over one whole-line request, because Gemini TTS answers only once
-    the whole input is synthesised (3.4-4.6 s for a 10-second line); the first short sentence starts playing
-    sooner while the next one is synthesised (synthesis runs faster than real time, so playback does not stall).
+    Decision: sentence by sentence over one whole-line request, because Gemini TTS answers only when the whole input
+    is synthesised (3.4-4.6 s per 10-second line), so the first sentence plays sooner while the next one is made.
+
     Short fragments are merged so each request still carries natural prosody.
 
     Args:
@@ -155,9 +155,10 @@ def extract_inline_audio(response: dict[str, Any]) -> tuple[str, bytes]:
 def parse_wav(data: bytes) -> tuple[bytes, int, int, int]:
     """Strip a WAV container: walk the RIFF chunks and return the PCM samples and their format.
 
-    Decision: a chunk walk over "drop the first 44 bytes", because encoders may add ``LIST``/``fact`` chunks
-    before ``data`` (a fixed offset would play the header as a click) and streaming encoders write a data size
-    of 0 or 0xFFFFFFFF (taken here as "to the end of the payload").
+    Decision: a chunk walk over "drop the first 44 bytes", because encoders may add ``LIST``/``fact`` chunks before
+    ``data`` (a fixed offset plays the header as a click).
+
+    Streaming encoders write a data size of 0 or 0xFFFFFFFF; both are read as "to the end of the payload".
 
     Args:
         data: A complete RIFF/WAVE payload.
@@ -214,7 +215,7 @@ def _mono16(pcm: bytes, channels: int) -> bytes:
 def decode_tts_audio(mime_type: str, data: bytes, *, default_rate: int = DEFAULT_SAMPLE_RATE) -> tuple[bytes, int]:
     """Turn Gemini's ``inlineData`` into mono 16-bit little-endian PCM plus its sample rate.
 
-    Handles both shapes Gemini TTS has returned: a complete WAV (``audio/wav``, measured 2026-12-09) and raw PCM
+    Handles both shapes Gemini TTS has returned: a complete WAV (``audio/wav``, seen in live calls) and raw PCM
     (``audio/L16;codec=pcm;rate=24000``). Raw "L16" from Gemini is little-endian in practice (Google's samples write
     it straight into a WAV file), so it is not byte-swapped.
 
@@ -374,14 +375,14 @@ class GeminiTTSService(TTSService):
             ``(pcm, sample_rate)``.
 
         Raises:
-            GeminiTTSHTTPError: Non-200 answer (status kept for error classification).
+            GeminiHTTPError: Non-200 answer (status kept for error classification).
             ValueError: A 200 answer without usable audio.
         """
         url = f"{self._base_url}/models/{self._settings.model}:generateContent"
         body = build_tts_request(text, language=str(self._settings.language), voice=str(self._settings.voice))
         response = await self._ensure_client().post(url, json=body)
         if response.status_code != 200:
-            raise GeminiTTSHTTPError(response.status_code, _error_message(response))
+            raise GeminiHTTPError(response.status_code, api_error_message(response))
         mime, audio = extract_inline_audio(response.json())
         return decode_tts_audio(mime, audio, default_rate=DEFAULT_SAMPLE_RATE)
 
@@ -402,7 +403,7 @@ class GeminiTTSService(TTSService):
                 pcm, rate = await self._synthesise(chunk)
                 if pcm:
                     yield TTSAudioRawFrame(audio=pcm, sample_rate=rate, num_channels=1, context_id=context_id)
-        except GeminiTTSHTTPError as exc:
+        except GeminiHTTPError as exc:
             logger.warning(f"{self}: Gemini TTS HTTP {exc.status}: {exc.message}")
             yield ErrorFrame(error=f"Gemini TTS HTTP {exc.status}: {exc.message}",
                              category=classify_http_status_code(exc.status))
@@ -413,7 +414,7 @@ class GeminiTTSService(TTSService):
             await self.stop_ttfb_metrics()
 
 
-class GeminiTTSHTTPError(RuntimeError):
+class GeminiHTTPError(RuntimeError):
     """A non-200 answer from the Gemini API, with its status code and the API's own message (no secrets)."""
 
     def __init__(self, status: int, message: str) -> None:
@@ -427,7 +428,7 @@ class GeminiTTSHTTPError(RuntimeError):
         self.status, self.message = status, message
 
 
-def _error_message(response: httpx.Response) -> str:
+def api_error_message(response: httpx.Response) -> str:
     """Extract the API's error message from a failed response, truncated for logs.
 
     Args:

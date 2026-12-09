@@ -6,9 +6,8 @@ a clarification (I4, no conversion data exists), and a homophone such as सा�
 becomes a targeted question instead of a guess (E09). Pack sizes ("500 ml", "1 litre") are recognised and
 kept apart from quantities, so "Parachute 500 ml ke 15" yields 15, not 500.
 
-Decision: a hand-written, table-driven parser over an ML number extractor. The vocabulary is small and closed
-(numbers 1-100, a dozen unit words), every rule is testable in isolation, and behaviour is deterministic in
-all 10 languages; an ML extractor would need Indic training data we do not have.
+Decision: a table-driven parser over an ML number extractor, because the vocabulary is small and closed (numbers
+1-100, a dozen unit words), so every rule is testable and deterministic in all 10 languages without training data.
 REQ: FC-03, CS07, CS11, S5, E06-E09, E13, I1, I4, I10.
 """
 

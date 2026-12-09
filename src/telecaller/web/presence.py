@@ -16,14 +16,10 @@ Rules it must keep:
 * every state change is published on the bus, so every open console shows the same truth;
 * no business logic: the dialogue engine runs the conversation; this module only routes, times and records.
 
-Decision: in-memory registries over a database or Redis, because the hosted demo runs exactly one Cloud Run instance
-and presence is inherently ephemeral (it lives as long as a phone's WebSocket). Running several instances needs
-Redis / Memorystore for presence, call state and pub/sub; session affinity alone is not enough, because the console
-and the phone can land on different instances.
-Decision: the registry methods are synchronous and run on the event loop, over ``async`` methods guarded by locks,
-because a method with no ``await`` inside cannot interleave with another one, so check-then-set transitions
-(idle -> ringing) need no lock, and clean-up still works inside the ``finally`` of a task that is being cancelled
-(where any ``await`` would be cancelled again).
+Decision: in-memory registries over a database or Redis, because the hosted demo runs one Cloud Run instance and
+presence lives only as long as a phone's WebSocket (several instances would need Redis / Memorystore).
+Decision: synchronous registry methods on the event loop, over ``async`` methods with locks, because code with no
+``await`` cannot interleave (check-then-set needs no lock) and still runs inside a cancelled task's ``finally``.
 REQ: FR-01 (initiate an outbound conversation), FC-01 (two-way voice), DL-A, E02, CS16.
 """
 
@@ -42,6 +38,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from telecaller.dialogue.templates import LANGUAGE_CODES
+from telecaller.domain.planner import override_flags, precall_check
 from telecaller.web.auth import sign
 from telecaller.web.events import RECORD_KINDS, SNAPSHOT_EVENTS, EventBus, RecordWatcher
 
@@ -101,9 +98,8 @@ def clean_label(label: str | None) -> str | None:
 def ring_token(call_id: str, expires_at: float) -> str:
     """The token that lets the ringing phone open the voice socket for one call.
 
-    Decision: an HMAC of the call ID and the ring expiry over a random token, because it is bound to exactly one
-    call and one ring (a token leaked from another call cannot open this one) and reuses the cookie-signing key with
-    a separate "ring|" domain prefix. Single use is enforced by the registry.
+    Decision: an HMAC of the call ID and the ring expiry, over a random token, because it is bound to one call and
+    one ring and reuses the cookie key under a separate "ring|" prefix; the registry enforces single use.
 
     Args:
         call_id: The call.
@@ -118,15 +114,16 @@ def ring_token(call_id: str, expires_at: float) -> str:
 class LiveCallError(Exception):
     """A refused live-call action; the routes map it to an HTTP status with ``{"reason": ...}``."""
 
-    def __init__(self, status_code: int, reason: str) -> None:
+    def __init__(self, status_code: int, reason: str, **extra: Any) -> None:
         """Create the error.
 
         Args:
             status_code: HTTP status (403, 404, 409, 422 or 503).
-            reason: Machine-readable reason, e.g. ``"do_not_call"``, ``"busy"``, ``"too_many_calls"``.
+            reason: Machine-readable reason, e.g. ``"do_not_call"``, ``"busy"``, ``"precall_warning"``.
+            **extra: More detail for the console, e.g. ``warnings`` for ``precall_warning``.
         """
         super().__init__(reason)
-        self.status_code, self.reason = status_code, reason
+        self.status_code, self.reason, self.extra = status_code, reason, extra
 
 
 @dataclass
@@ -283,7 +280,7 @@ class DeviceRegistry:
             message: JSON-serialisable message.
 
         Returns:
-            False when the device is no longer joined.
+            False when the device has left.
         """
         device = self._devices.get(device_id)
         if device is None:
@@ -320,6 +317,8 @@ class LiveCall:
     expires_at: float  # Unix time when the ring (and its token) expires
     started_at: str  # when the console placed the call
     status: str = "ringing"  # ringing | in_call | ended | declined | no_answer
+    # Pre-call warnings the operator overrode ("precall_override:recent_call"), stored on the call log (E03).
+    audit_flags: list[str] = field(default_factory=list)
     token_used: bool = False
     answered_at: str | None = None
     ended_at: str | None = None
@@ -350,7 +349,7 @@ class LiveCall:
                 "retailer_name": self.retailer_name, "status": self.status, "voice": self.voice,
                 "agent_name": self.agent_name, "started_at": self.started_at, "answered_at": self.answered_at,
                 "ended_at": self.ended_at, "reason": self.reason, "summary": self.summary,
-                "last_event": self.last_event}
+                "last_event": self.last_event, "audit_flags": list(self.audit_flags)}
 
 
 class CallRegistry:
@@ -370,6 +369,7 @@ class CallRegistry:
             recent_limit: How many finished calls to keep.
         """
         self.bus, self.devices, self.repo, self.tts = bus, devices, repo, settings.tts
+        self.settings = settings
         self.ring_timeout_s: float = settings.web.ring_timeout_s
         self.max_concurrent_calls: int = settings.web.max_concurrent_calls
         self.max_call_seconds: int = settings.web.max_call_seconds
@@ -405,19 +405,22 @@ class CallRegistry:
         return {"active": [c.view() for c in self._active.values()], "recent": [c.view() for c in self._recent]}
 
     # ------------------------------------------------------------------ ringing
-    def ring(self, device_id: str, voice: str | None = None) -> LiveCall:
+    def ring(self, device_id: str, voice: str | None = None, *, override: bool = False) -> LiveCall:
         """Ring a joined phone: checks, ring token, ring message, timeout and ``call.ringing``.
 
         Args:
             device_id: The phone to ring.
             voice: Voice preset (``tts.voices``); None means the configured default.
+            override: Ring despite pre-call warnings (outside the preferred window, a call within two days); each
+                overridden warning is recorded on the call log as an audit flag (E03).
 
         Returns:
             The ringing call.
 
         Raises:
-            LiveCallError: 404 unknown device; 403 do-not-call; 422 unknown voice; 409 busy (the phone or its
-                retailer is already ringing or in a call) or too many calls in progress.
+            LiveCallError: 404 unknown device; 403 do-not-call or outside calling hours; 422 unknown voice; 409 busy
+                (the phone or its retailer is already ringing or in a call), too many calls in progress, or
+                ``precall_warning`` (with ``warnings``) when the operator has not chosen to override.
         """
         device = self.devices.get(device_id)
         if device is None:
@@ -434,12 +437,17 @@ class CallRegistry:
             raise LiveCallError(409, "busy")
         if len(self._active) >= self.max_concurrent_calls:
             raise LiveCallError(409, "too_many_calls")
+        check = precall_check(self.repo(), self.settings, device.retailer_id, self.settings.demo_clock)
+        if not check["allowed"]:
+            raise LiveCallError(403, check["blocked"][0]["code"], blocked=check["blocked"])
+        if check["warnings"] and not override:
+            raise LiveCallError(409, "precall_warning", warnings=check["warnings"])
         call_id = f"call-{uuid.uuid4().hex[:10]}"
         expires_at = time.time() + self.ring_timeout_s
         call = LiveCall(call_id=call_id, device_id=device_id, retailer_id=device.retailer_id,
                         retailer_name=device.retailer_name, voice=voice_id,
                         agent_name=self.tts.preset(voice_id).agent_name, token=ring_token(call_id, expires_at),
-                        expires_at=expires_at, started_at=now_iso())
+                        expires_at=expires_at, started_at=now_iso(), audit_flags=override_flags(check))
         # Decision: a loop timer (call_later) over a sleeping task for the ring timeout, because cancelling a timer
         # is synchronous (no await needed in answer/decline) and costs nothing while the phone rings.
         call.timer = asyncio.get_running_loop().call_later(self.ring_timeout_s, self._ring_timeout, call_id)
@@ -560,10 +568,8 @@ class CallRegistry:
             self.bus.publish(event)
             self._close(call, "ended", "console_hung_up")
         elif call.cancel_reason is None and call.task is not None and not call.task.done():
-            # Decision: cancel the voice task once, over cancelling it on every hang-up request, because a second
-            # cancellation lands inside the pipeline's graceful ending (engine lock, call log, end message, worker
-            # stop) and aborts it, which leaves the Pipecat pipeline and its speech streams running. A double click,
-            # a second console or a demo reset right after a hang-up must therefore be a no-op.
+            # Decision: cancel the voice task once, over on every hang-up request, because a second cancellation
+            # aborts the pipeline's graceful ending; a double click, second console or reset is therefore a no-op.
             call.cancel_reason = "console_hung_up"
             call.task.cancel()
         log.info("console hung up call %s", call_id)
@@ -690,9 +696,8 @@ class CallRegistry:
 class LiveHub:
     """Everything the live routes share: settings, bus, registries, watcher, data accessors and the voice runner.
 
-    Decision: accessors (``repo()``, ``engine()``) over captured objects, because ``telecaller.api.console_api`` owns
-    the repository and the engine (text calls, ``/api/reset`` and the tests swap them), so live voice calls always
-    use the very same objects as console text calls.
+    Decision: accessors (``repo()``, ``engine()``) over captured objects, because ``console_api`` owns both and
+    ``/api/reset`` and tests swap them, so live voice calls always use the same objects as text calls.
     """
 
     settings: Settings
@@ -756,9 +761,8 @@ class LiveHub:
     def on_runner_done(self, call: LiveCall, task: asyncio.Task[Any]) -> None:
         """Done-callback of the voice task: end the call with the right reason however the pipeline stopped.
 
-        Decision: a done-callback over clean-up in the socket handler's ``finally``, because it runs once the
-        pipeline has really finished (after its own graceful ending on cancellation), even when the handler itself
-        was cancelled first, so the console never sees a premature or duplicate ending.
+        Decision: a done-callback, over clean-up in the socket handler's ``finally``, because it runs once the
+        pipeline has truly finished, even if the handler was cancelled first, so the console never sees two endings.
 
         Args:
             call: The call.

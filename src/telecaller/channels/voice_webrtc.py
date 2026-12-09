@@ -1,4 +1,4 @@
-"""Laptop voice call over WebRTC (milestone M5): the same DialogueEngine and DialogueProcessor as the hosted call.
+"""Laptop voice call over WebRTC: the same DialogueEngine and DialogueProcessor as the hosted call.
 
 Run::
 
@@ -6,14 +6,16 @@ Run::
 
 Pipeline (decisions D01, D02, D03, D06, D08)::
 
-    WebRTC in -> VADProcessor (local Silero: latency timing only) -> Sarvam saaras:v4 realtime STT (server VAD,
-    auto language, codemix, brand keyterms) -> DialogueProcessor -> Bulbul v4 Flash persona of the chosen voice
-    preset (Gemini TTS for Assamese when GEMINI_API_KEY is set) -> WebRTC out
+    WebRTC in -> VADProcessor (local Silero: latency timing, and the cut points of the backup STT) -> Sarvam
+    saaras:v4 realtime STT (server VAD, auto language, codemix; Gemini segmented STT behind it as the backup)
+    -> DialogueProcessor -> Bulbul v4 Flash persona of the chosen voice preset (Gemini TTS for Assamese and as the
+    backup when GEMINI_API_KEY is set) -> WebRTC out
 
-Decision: keep this local WebRTC runner next to the hosted WebSocket call (``voice_ws``), because WebRTC brings the
-browser's echo cancellation and jitter buffering for rehearsals on a laptop, while the hosted demo needs WebSocket
-audio (Cloud Run has no inbound UDP). Both use :class:`~telecaller.channels.dialogue_processor.DialogueProcessor`,
-so turn-taking, echo guard, language-dependent voices and logging behave the same. REQ: FR-02, FR-03, FC-04, S1, M5.
+Both channels use :class:`~telecaller.channels.dialogue_processor.DialogueProcessor`, so turn-taking, echo guard,
+language-dependent voices and logging behave the same.
+Decision: keep this WebRTC runner next to the hosted WebSocket call (``voice_ws``), because WebRTC brings the
+browser's echo cancellation and jitter buffer for laptop rehearsals, while Cloud Run (no inbound UDP) needs WebSocket.
+REQ: FR-02, FR-03, FC-04, S1.
 """
 
 from __future__ import annotations
@@ -34,7 +36,7 @@ from pipecat.runner.utils import create_transport
 from pipecat.transports.base_transport import TransportParams
 from pipecat.workers.runner import WorkerRunner
 
-from telecaller.channels.dialogue_processor import DialogueProcessor, build_stt, build_tts
+from telecaller.channels.dialogue_processor import DialogueProcessor, build_stt_stage, build_tts
 from telecaller.config import key_status, load_settings
 from telecaller.data.repository import SQLiteRepository
 from telecaller.dialogue.engine import DialogueEngine
@@ -47,7 +49,8 @@ async def bot(runner_args: RunnerArguments) -> None:
     """Pipecat runner entry point: build the pipeline for one browser connection and run it to the end.
 
     Environment: ``RETAILER_ID`` (default R059), ``VOICE`` (a preset id from ``tts.voices``; default
-    ``tts.default_voice``), ``SARVAM_API_KEY`` (required), ``GEMINI_API_KEY`` (optional: Assamese voice).
+    ``tts.default_voice``), ``SARVAM_API_KEY`` (required), ``GEMINI_API_KEY`` (optional: Assamese voice and the
+    backup speech providers).
 
     Args:
         runner_args: Supplied by ``pipecat.runner.run.main``.
@@ -64,9 +67,12 @@ async def bot(runner_args: RunnerArguments) -> None:
     engine = DialogueEngine(repo, s, build_chain(s.llm))
     out_dir = s.paths.resolve(s.paths.outputs) / "voice"
     out_dir.mkdir(parents=True, exist_ok=True)
-    tts = build_tts(s, voice, sarvam_key=sarvam_key, gemini_key=os.environ.get("GEMINI_API_KEY") or None)
+    gemini_key = os.environ.get("GEMINI_API_KEY") or None
+    tts = build_tts(s, voice, sarvam_key=sarvam_key, gemini_key=gemini_key)
+    stt = build_stt_stage(s, sarvam_key, silence_ms=s.endpointing.silence_ms_webrtc, gemini_key=gemini_key)
     dialogue = DialogueProcessor(engine, s, retailer_id=os.environ.get("RETAILER_ID", "R059"),
                                  channel="voice_webrtc", voice=voice, tts=tts, turns_log=out_dir / "turns.jsonl")
+    dialogue.watch_stt(stt)
 
     transport = await create_transport(runner_args, transport_params)
     latency = UserBotLatencyObserver()
@@ -84,8 +90,7 @@ async def bot(runner_args: RunnerArguments) -> None:
                                  "latency_s": round(seconds, 3), "at": time.time()}) + "\n")
         logger.info(f"turn latency {seconds:.2f} s")
 
-    pipeline = Pipeline([transport.input(), VADProcessor(vad_analyzer=SileroVADAnalyzer()),
-                         build_stt(s, sarvam_key, silence_ms=s.endpointing.silence_ms_webrtc), dialogue,
+    pipeline = Pipeline([transport.input(), VADProcessor(vad_analyzer=SileroVADAnalyzer()), stt.processor, dialogue,
                          tts.processor, transport.output()])
     # The Pipecat prebuilt browser client speaks RTVI, so RTVI stays at its default (on) for this channel.
     worker = PipelineWorker(pipeline, params=PipelineParams(enable_metrics=True, enable_usage_metrics=True,

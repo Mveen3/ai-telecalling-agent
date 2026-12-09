@@ -6,9 +6,8 @@
  * events feed, the order JSON card and the text composer.
  * What it must never do: hard-code colours (tokens from base.css only) or style the console shell (console.css).
  *
- * Decision: the panel fills its container's height and scrolls the transcript and the side column separately,
- * over a long scrolling page, because during a live call the newest caption and the cart total must both stay on
- * screen without the reviewer scrolling.
+ * Decision: the panel fills its container and scrolls transcript and side column separately, over a long page,
+ * so during a live call the newest caption and the cart total both stay on screen without scrolling.
  */
 
 .callpanel {

@@ -5,10 +5,9 @@ Supports Hindi and English phrases: "kal subah", "kal shaam 6 baje", "shaam ko",
 baad", "parson 11 baje", "ek ghante baad", weekday names; "saadhe/sawa/paune" before an hour.
 A time outside 09:00-21:00 is moved into permitted hours and flagged, so the agent says so explicitly.
 
-Decision: deterministic rules over a date-parsing library, because Hindi day words ("kal" = tomorrow for a
-callback, "parson" = day after) and parts of day ("shaam" = evening) are not covered by generic parsers and
-must be tested phrase by phrase.
-REQ: FC-10, CS02, S6, E38, C-2.
+Decision: deterministic rules over a date-parsing library, because generic parsers miss Hindi day words ("kal",
+"parson") and parts of day ("shaam" = evening), which must be tested phrase by phrase.
+REQ: FC-10, CS02, S6, E31, E38, E44, C-2.
 """
 
 from __future__ import annotations
@@ -144,3 +143,36 @@ def _into_hours(when: datetime, now: datetime, hours: tuple[time, time]) -> Call
         nxt = datetime.combine(when.date() + timedelta(days=1), time(10, 0))
         return CallbackTime(nxt, True, "outside calling hours; moved to the next morning")
     return CallbackTime(when)
+
+
+def next_retry_time(now: datetime, gap_min: int, window: tuple[time, time],
+                    calling_hours: tuple[time, time] = (time(9), time(21))) -> CallbackTime:
+    """When to retry a call that dropped or got no answer: ``gap_min`` later, inside the retailer's window (E31, E44).
+
+    Rules (C-2): retries fall inside the retailer's preferred calling window; a retry that would land before the
+    window opens waits for it, and one that would land after it closes moves to the next day's window start; the
+    result is then kept inside the permitted calling hours.
+
+    Decision: the next slot in the retailer's own window over a fixed "+30 minutes", because a retry outside the
+    window reaches a shop that told us when it can talk, and the planner's retry rule (two retries at least 30 minutes
+    apart, inside the window) already describes this behaviour.
+
+    Args:
+        now: Demo-clock now.
+        gap_min: Minimum minutes between attempts (``business.retry_gap_min``).
+        window: The retailer's preferred window (start, end).
+        calling_hours: Permitted hours.
+
+    Returns:
+        The retry time; ``adjusted`` is True when it had to leave the window's remaining time today.
+    """
+    start, end = window
+    when = now + timedelta(minutes=gap_min)
+    adjusted = False
+    if when.time() < start and when.date() == now.date():
+        when = datetime.combine(now.date(), start)
+    elif when.time() >= end or when.date() > now.date():
+        when, adjusted = datetime.combine(now.date() + timedelta(days=1), start), True
+    fitted = _into_hours(when, now, calling_hours)
+    return CallbackTime(fitted.when, adjusted or fitted.adjusted, fitted.note or ("moved to the next calling window"
+                                                                                    if adjusted else ""))

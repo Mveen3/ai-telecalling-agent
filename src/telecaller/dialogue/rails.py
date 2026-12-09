@@ -1,6 +1,6 @@
 """Output rails for free LLM text (decision D10). Template replies never need them; LLM replies always do.
 
-Each rail answers one failure seen in the 2026-12-08 spike or required by policy:
+Each rail answers one failure seen in the LLM tool-calling spike or required by policy:
 * grounding: every number must come from this call's facts (cart, offered SKUs' prices, the retailer's words);
 * SKU mention: no brand the code has not surfaced (counters LLM popularity bias);
 * action claim: no "noted / added / confirmed / booked" unless a tool really changed state (spike case E51);

@@ -1,8 +1,7 @@
 """Load the challenge workbook into validated models and a data-quality report.
 
-Decision: read every sheet with ``dtype=str`` and let the Pydantic models convert and validate, instead of
-trusting pandas' type inference. pandas 3 uses a new string dtype, and inference can turn an ID column into
-numbers or a quantity into a float; explicit conversion keeps the integer business rules exact (D20).
+Decision: read every sheet with ``dtype=str`` and let the Pydantic models convert, over pandas' type inference,
+because inference can turn an ID into a number or a quantity into a float; exact integers keep the D20 rules exact.
 
 The workbook is opened read-only and never written (the source file is evidence, not state).
 """

@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""Evaluation harness (milestone M7): scenario pass^k, engine latency, sample transcripts, EVAL_REPORT.md.
+"""Evaluation harness: scenario pass^k, engine latency, sample transcripts, EVAL_REPORT.md.
 
 What it does:
 1. runs the scenario test suite (S1-S6, CS01-CS19, the 97-retailer opening test) k times and reports pass^k
    per scenario (a scenario passes^k only if all k runs pass);
 2. replays curated demo conversations through the real engine and writes each transcript (Markdown) and the
-   confirmed order JSON to ``outputs/samples/`` (committed, so reviewers can judge the agent without keys);
+   confirmed order JSON to ``outputs/samples/`` (committed, so the agent can be judged without keys);
 3. times every engine turn (rules path) and reads any voice latency logged by the browser call
    (``outputs/voice/latency.jsonl``);
 4. writes ``docs/EVAL_REPORT.md`` from these measurements only (no hand-typed numbers).
 
-Decision: pass^k over a single pass, because a voice agent must be reliable on every call, not on average;
-k=3 for the deterministic rules path (it must be identical each run) and the same suite can run with the LLM.
+Decision: pass^k over a single pass, because a voice agent must be reliable on every call, not on average
+(k=3 for the deterministic rules path, which must be identical on every run).
+
 Usage: ``python eval/run_eval.py [--k 3]``.
 """
 

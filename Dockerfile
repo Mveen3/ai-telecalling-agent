@@ -1,12 +1,11 @@
 # Container for the hosted demo on Google Cloud Run: one process serves the landing page, the Marico console, the
 # retailer phone app, the live-call WebSockets (voice audio over WebSocket), the console API and the mock OMS.
 #
-# Decisions:
-# * python:3.14-slim, the same minor version the project is pinned and tested on (3.14.4), so wheels resolve the same.
-# * No secrets in the image: keys arrive at runtime from Secret Manager (scripts/deploy_gcp.sh); .dockerignore and
-#   .gcloudignore keep .env and private folders out of the build context.
-# * The SQLite store lives in /tmp (Cloud Run's writable in-memory filesystem) and is re-seeded from the committed
-#   synthetic workbook on start; a production deployment swaps the repository for Cloud SQL (docs/DEPLOYMENT.md).
+# Decision: python:3.14-slim, the minor version the project is pinned and tested on (3.14.4), so wheels match.
+# Decision: no secrets in the image: keys arrive at runtime from Secret Manager (scripts/deploy_gcp.sh), and the
+#   build context is an allowlist (.dockerignore; deploys upload a staged copy), so .env never enters it.
+# Decision: SQLite in /tmp (Cloud Run's writable in-memory filesystem), re-seeded from the synthetic workbook at start,
+#   over Cloud SQL for the demo; a production deployment swaps the repository for Cloud SQL (docs/DEPLOYMENT.md).
 FROM python:3.14-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \

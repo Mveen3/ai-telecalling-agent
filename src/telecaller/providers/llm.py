@@ -26,8 +26,8 @@ What it must never do
 * Hold business logic: prompts, tools and rails live in ``telecaller.dialogue``.
 
 Decisions (details next to the code):
-* D24 (ADR 0018, the user's decision of 2026-12-09): Gemini is the primary for every LLM use; Sarvam is the hedged
-  fallback; STT and TTS stay on Sarvam.
+* D24 (ADR 0018): Gemini is the primary for every LLM use; Sarvam is the hedged fallback; STT and TTS stay on
+  Sarvam.
 * Thin httpx clients instead of the vendors' SDKs: explicit timeouts, no hidden retries, one persistent keep-alive
   connection per client, the same JSON body on both Gemini backends, and token counts for the cost log.
 """
@@ -60,9 +60,8 @@ T = TypeVar("T")
 #: that appear in error messages and logs carry no secret.
 AI_STUDIO_BASE = "https://generativelanguage.googleapis.com/v1beta"
 
-#: Vertex AI REST version. Decision: the stable ``v1`` surface over ``v1beta1`` (the google-genai SDK's default),
-#: because the request uses only long-standing fields (contents, tools, generationConfig with thinkingConfig and
-#: responseSchema). Revisit if Vertex answers HTTP 400 "unknown field" for a field here.
+#: Vertex AI REST version. Decision: the stable ``v1`` over ``v1beta1`` (the SDK's default), because the request
+#: uses only long-standing fields. Revisit if Vertex answers HTTP 400 "unknown field".
 VERTEX_API_VERSION = "v1"
 
 #: Vertex multi-region locations. They are served from ``aiplatform.{loc}.rep.googleapis.com`` and not from the
@@ -77,17 +76,11 @@ METADATA_TOKEN_URL = "http://metadata.google.internal/computeMetadata/v1/instanc
 #: Seconds before the metadata server is asked again after a failure that ADC could not cover either.
 METADATA_RETRY_S = 30.0
 
-#: Extra output tokens reserved for thoughts, per thinking level, added on top of the reply budget.
-#: Why: Google's thinking guides (Gemini API and Vertex AI, read 2026-12-09) state that ``maxOutputTokens`` covers
-#: thinking tokens *and* the reply, and that a model that hits the limit while thinking returns a truncated or empty
-#: reply (thinking tokens are billed either way). We saw exactly this failure with another vendor: sarvam-105b with
-#: reasoning "low" spent 399 of a 400-token cap on reasoning and returned empty replies in most cases
-#: (eval/spikes/results/llm_sarvam-105b-low.json, 8/25 passed).
-#: The numbers are headroom, not a target: billing counts the tokens actually generated, so a higher cap costs
-#: nothing unless the model really thinks that long. ``minimal`` produced no thought tokens at all in the spike
-#: (no ``thoughtsTokenCount`` in eval/spikes/results/llm_gemini-3.6-flash.json), so it gets no allowance. Each level
-#: roughly quadruples ``low`` (1k), matching the documented "more reasoning per level" ladder; unknown levels get the
-#: ``high`` allowance because an empty reply is worse than a larger cap.
+#: Extra output tokens reserved for thoughts, per thinking level, added on top of the reply budget. Billing counts
+#: only generated tokens, so headroom is free; ``minimal`` produced no thought tokens in the Gemini spike.
+#: Decision: headroom per level, because ``maxOutputTokens`` covers thoughts *and* reply, so a tight cap returns empty
+#: replies (sarvam-105b "low" spent 399 of 400 tokens reasoning: 8/25 in eval/spikes/results/llm_sarvam-105b-low.json).
+#: Decision: unknown levels get the ``high`` allowance, because an empty reply is worse than a larger cap.
 THINKING_ALLOWANCE: dict[str, int] = {"minimal": 0, "low": 1024, "medium": 4096, "high": 8192, "xhigh": 16384}
 
 #: Finish reasons that mean the reply must not be used (blocked or malformed); the chain then falls back.
@@ -95,7 +88,7 @@ BLOCKED_FINISH_REASONS = frozenset({"SAFETY", "BLOCKLIST", "PROHIBITED_CONTENT",
                                     "IMAGE_SAFETY", "MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL"})
 
 #: HTTP statuses worth retrying in offline tools: quota/rate (429), overload (503) and transient server errors (500,
-#: 504), the codes Google's Gemini API troubleshooting guide marks as temporary.
+#: 504), the codes Google's Gemini API troubleshooting guide lists as temporary.
 RETRYABLE_STATUS = frozenset({429, 500, 503, 504})
 
 #: Margin added to the slowest leg of a hedged request to get the chain's hard deadline (seconds). It covers a cold
@@ -103,9 +96,8 @@ RETRYABLE_STATUS = frozenset({429, 500, 503, 504})
 DEADLINE_MARGIN_S = 1.0
 
 #: Worker threads for hedged requests (module-level so every chain and every concurrent call shares them).
-#: Decision: a thread pool over asyncio here, because the engine's ``handle`` is synchronous (the voice channel runs
-#: it in a worker thread) and sync httpx requests block; 16 threads cover 3 concurrent calls x 2 legs plus losing
-#: requests that are still finishing in the background.
+#: Decision: a thread pool over asyncio, because the engine's ``handle`` is synchronous and sync httpx blocks; 16
+#: threads cover 3 concurrent calls x 2 legs plus losing requests still finishing in the background.
 _HEDGE_POOL = ThreadPoolExecutor(max_workers=16, thread_name_prefix="llm-hedge")
 
 _GEMINI_MAJOR = re.compile(r"^gemini-(\d+)")
@@ -236,7 +228,7 @@ class ProviderErrorInfo:
 
 
 class RateLimitedError(RuntimeError):
-    """An offline tool should stop calling this model for now (daily quota, or the server asks to wait too long).
+    """An offline tool should pause calls to this model (daily quota exhausted, or the server asks for a long wait).
 
     Attributes:
         info: The parsed provider error.
@@ -453,10 +445,8 @@ def thinking_allowance(level: str | None) -> int:
 def sampling_params_supported(model: str) -> bool:
     """Whether a Gemini model still honours ``temperature`` (Gemini 2.x and older do; Gemini 3 and later do not).
 
-    Decision: omit ``temperature`` for Gemini 3+ models. Google's Gemini 3.6 guide (read 2026-12-09) says
-    "temperature, top_p, and top_k are deprecated and ignored ... Remove these parameters from all requests", and the
-    tool-calling spike measured every Gemini model without a temperature, so production sends what was measured.
-    Sarvam still receives the configured temperature.
+    Decision: omit ``temperature`` for Gemini 3+, because Google's Gemini 3 guide says sampling parameters are
+    ignored and should be removed, and the spike measured every Gemini model without one (Sarvam keeps its own).
 
     Args:
         model: Gemini model id.
@@ -471,10 +461,10 @@ def sampling_params_supported(model: str) -> bool:
 def canonical_schema(node: Any) -> Any:
     """Return a copy of an OpenAPI-style schema with ``type`` values in upper case (``object`` -> ``OBJECT``).
 
-    Decision: send the proto enum spelling that the official google-genai SDK sends to both backends, instead of the
-    lower-case spelling, because the Gemini API accepts both (measured, and the SDK's own traffic) while the Vertex
-    path cannot be tested before deployment; the canonical form is the lower-risk choice for Vertex. Property *names*
-    are never changed (a property called ``type`` stays ``type``).
+    Decision: the upper-case proto spelling that the google-genai SDK sends, over lower case, because the Gemini API
+    accepts both and the Vertex path cannot be tested before deployment.
+
+    Property *names* are never changed (a property called ``type`` stays ``type``).
 
     Args:
         node: A schema (dict), a list, or a scalar.
@@ -503,7 +493,7 @@ def gemini_contents(messages: list[dict[str, str]]) -> list[dict[str, Any]]:
     Roles ``assistant``/``model`` become ``model``, everything else ``user``. Empty messages are dropped (Gemini
     rejects empty text parts) and consecutive messages of one role are merged into one content with several parts,
     so the request always alternates roles. A history may start with a model turn (the agent's opening line); the
-    Gemini API accepts that (spike case CS01 passed with such a history on 2026-12-08).
+    Gemini API accepts that (spike case CS01 passed with such a history).
 
     Args:
         messages: ``[{"role": ..., "content": ...}]``.
@@ -571,9 +561,8 @@ def gemini_endpoint(model: str, *, backend: str, project: str | None = None, loc
 def resolve_gemini_backend(s: LLMSettings) -> Literal["ai_studio", "vertex"]:
     """Resolve ``gemini_backend``: ``auto`` means Vertex AI when a Google Cloud project is configured, else AI Studio.
 
-    Decision: ``auto`` keys off the project (``GOOGLE_CLOUD_PROJECT``) rather than off "running on Google Cloud",
-    because the project is required to build a Vertex URL anyway and the same container then behaves the same way on
-    a laptop (no project: API key) and on Cloud Run (project set by the deploy script: service account).
+    Decision: key off ``GOOGLE_CLOUD_PROJECT``, over detecting Google Cloud, because a Vertex URL needs the project
+    anyway and one container then works on a laptop (API key) and on Cloud Run (service account).
 
     Args:
         s: LLM settings.
@@ -646,9 +635,10 @@ class GoogleAccessTokenProvider:
     google-auth; else a clear ``RuntimeError`` (the chain then falls back to Sarvam) and the metadata server is asked
     again after ``METADATA_RETRY_S``. Tokens are cached until 60 s before expiry.
 
-    Decision: ask the metadata server directly before google-auth, because on Cloud Run it is one local HTTP call
-    with no extra dependency (google-auth and requests are optional), and google-auth would end up asking the same
-    server anyway. The token is never logged; ``source`` records only where it came from.
+    Decision: the metadata server before google-auth, because on Cloud Run it is one local HTTP call with no extra
+    dependency and google-auth would ask the same server anyway.
+
+    The token is never logged; ``source`` records only where it came from.
     """
 
     def __init__(self, *, transport: httpx.BaseTransport | None = None,
@@ -720,10 +710,8 @@ class GoogleAccessTokenProvider:
         except Exception as exc:  # noqa: BLE001 - google-auth raises several unrelated types; all mean "no token"
             errors.append(f"application default credentials: {type(exc).__name__}: {_short(str(exc), 160)}")
         if metadata_failed:
-            # Decision: retry the metadata server after a short cool-down, over skipping it for good, because the
-            # Cloud Run image has no google-auth (ADC can never stand in there), so one slow metadata answer at a cold
-            # start would otherwise turn Vertex off for the life of the instance; the cool-down keeps a laptop with
-            # neither source from paying the metadata timeout on every turn.
+            # Decision: retry the metadata server after a cool-down, over giving up on it, because the Cloud Run image
+            # has no google-auth fallback; the cool-down spares a laptop the metadata timeout on every turn.
             self._metadata_retry_at = self._clock() + METADATA_RETRY_S
         raise RuntimeError("no Google Cloud access token for Vertex AI (" + "; ".join(errors) + "). On Cloud Run "
                            "check the service account; locally run `gcloud auth application-default login` or set "
@@ -881,7 +869,7 @@ class GeminiLLM:
             config["temperature"] = self.temperature
         if level:
             # Decision: the upper-case enum name ("MINIMAL"), as the google-genai SDK sends to both backends and as
-            # Vertex documents it; the Gemini API also accepts it (verified live on 2026-12-09, see the tests' notes).
+            # Vertex documents it; the Gemini API also accepts it (verified live; see the tests' notes).
             config["thinkingConfig"] = {"thinkingLevel": level.upper()}
         if json_mode:
             config["responseMimeType"] = "application/json"
@@ -1192,9 +1180,8 @@ class LLMChain:
                 t0: float) -> LLMResult | None:
         """Hedged request: primary first, fallback in parallel after the hedge delay or at once on an early failure.
 
-        Decision: hedging (Dean and Barroso, "The Tail at Scale", CACM 2013) over a plain timeout-then-fallback,
-        because a timeout must be long enough for a normal slow reply, so a stalled primary would cost the full
-        timeout plus the fallback's time; the hedge costs at most the delay plus the fallback's time.
+        Decision: hedging (Dean and Barroso, "The Tail at Scale", 2013) over timeout-then-fallback, because a stalled
+        primary then costs at most the hedge delay plus the fallback's time, not the full timeout plus it.
 
         Args:
             system: System prompt.

@@ -1,8 +1,8 @@
 {
   "schema_version": "1.0",
-  "order_id": "4cebbf7f-e91d-450a-97b8-e3091c72688a",
-  "idempotency_key": "call-1c8e727e24:1",
-  "call_id": "call-1c8e727e24",
+  "order_id": "5dc5d4ca-7247-4020-b579-0cad4b148fab",
+  "idempotency_key": "call-30b8781db3:1",
+  "call_id": "call-30b8781db3",
   "retailer_id": "R050",
   "retailer_name": "Gupta Traders",
   "distributor_id": "D005",

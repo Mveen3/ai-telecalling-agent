@@ -1,16 +1,19 @@
-"""Mock OMS and console API: schema validation, idempotency, review-queue actions (milestone M6).
+"""Mock OMS and console API: schema validation, idempotency, escalation-queue actions.
 
-REQ: FR-11, FC-09, DL-A, I6, E26, E60, E62.
+REQ: FR-11, FC-09, DL-A, I6, E26, E60, E62; the pre-call check for calls started by hand (E03).
 """
 
 from __future__ import annotations
 
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
+from telecaller.config import Settings
 from telecaller.data.repository import SQLiteRepository
+from telecaller.domain.planner import override_flags, precall_check
 from tests.conftest import WORKBOOK
 
 
@@ -33,7 +36,14 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
 
 
 def _confirmed_order(client: TestClient) -> dict:
-    """Run a short text call through the API and return the confirmed order."""
+    """Run a short text call through the API and return the confirmed order.
+
+    Args:
+        client: Test client of the standalone console app.
+
+    Returns:
+        The confirmed order record (the call's last API response carries it).
+    """
     c = client.post("/api/text-call/R059").json()
     for line in ["haan ji", "haan", "Livon serum 50 ml ke 10", "bas", "nahi", "haan"]:
         r = client.post(f"/api/text-call/R059/{c['call_id']}", json={"text": line}).json()
@@ -80,8 +90,63 @@ def test_E02_console_plan_shows_dnc_suppressed_and_dnc_not_dialled(client: TestC
     assert client.post("/api/text-call/R001").status_code == 403
 
 
-def test_kpis_after_one_order(client: TestClient) -> None:
+def test_D15_kpis_after_one_order(client: TestClient) -> None:
     """KPIs count the call, the order and its value."""
     _confirmed_order(client)
     k = client.get("/api/kpis").json()
     assert k["calls"] == 1 and k["orders"] == 1 and k["avg_order_value_inr"] == 840.0
+
+
+# ------------------------------------------------------------------------------------------ pre-call check (E03)
+def test_E03_precall_check_blocks_dnc_and_closed_hours_and_warns_outside_the_window(repo: SQLiteRepository,
+                                                                                     settings: Settings) -> None:
+    """Do-not-call and closed hours block; outside the preferred window only warns, and the override is audited.
+
+    At the demo clock (17:30) R059's window (17:00-19:00) is open, R064's (10:00-12:00) is not.
+    REQ: E03, C-2, E02.
+    """
+    clock = settings.demo_clock
+    assert precall_check(repo, settings, "R059", clock) == {
+        "retailer_id": "R059", "allowed": True, "blocked": [], "warnings": [], "callback_due": False}
+    r064 = precall_check(repo, settings, "R064", clock)
+    assert r064["allowed"] and [w["code"] for w in r064["warnings"]] == ["outside_window"]
+    assert override_flags(r064) == ["precall_override:outside_window"]
+    dnc = precall_check(repo, settings, "R001", clock)
+    assert not dnc["allowed"] and dnc["blocked"][0]["code"] == "do_not_call"
+    late = precall_check(repo, settings, "R059", clock.replace(hour=21, minute=30))
+    assert not late["allowed"] and late["blocked"][0]["code"] == "outside_calling_hours"
+
+
+def test_E03_recent_completed_call_warns_but_a_dropped_call_or_a_due_callback_does_not(
+        repo: SQLiteRepository, settings: Settings) -> None:
+    """A completed call within two days warns; a dropped or unanswered call does not count; a due callback waives.
+
+    REQ: E03, E44, C-2.
+    """
+    clock = settings.demo_clock
+    yesterday = (clock - timedelta(days=1)).isoformat()
+    repo.add_record("CallLog", {"retailer_id": "R059", "outcome": "DROPPED", "ended_at": yesterday},
+                    retailer_id="R059")
+    assert precall_check(repo, settings, "R059", clock)["warnings"] == []
+    repo.add_record("CallLog", {"retailer_id": "R059", "outcome": "ORDER_PLACED", "ended_at": yesterday},
+                    retailer_id="R059")
+    check = precall_check(repo, settings, "R059", clock)
+    assert [w["code"] for w in check["warnings"]] == ["recent_call"]
+    repo.add_record("CallbackTask", {"retailer_id": "R059", "status": "OPEN",
+                                     "due_at": (clock - timedelta(minutes=30)).isoformat()}, retailer_id="R059")
+    waived = precall_check(repo, settings, "R059", clock)
+    assert waived["callback_due"] and waived["warnings"] == []
+
+
+def test_E03_console_text_call_warns_first_then_starts_with_an_audit_flag(client: TestClient) -> None:
+    """The console's text call to a retailer outside its window gets 409; "Call anyway" starts it, flagged.
+
+    REQ: E03.
+    """
+    warned = client.post("/api/text-call/R064")
+    assert warned.status_code == 409
+    assert warned.json()["detail"]["reason"] == "precall_warning"
+    assert [w["code"] for w in warned.json()["detail"]["warnings"]] == ["outside_window"]
+    started = client.post("/api/text-call/R064", json={"override": True})
+    assert started.status_code == 200
+    assert started.json()["audit_flags"] == ["precall_override:outside_window"]

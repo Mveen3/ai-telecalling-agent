@@ -42,7 +42,7 @@ Design decisions:
 3. **`.env` in the repository root** (copy `.env.example`):
    - `SARVAM_API_KEY`: required (speech-to-text, text-to-speech, LLM fallback).
    - `CONSOLE_PASSCODE`: required. This is the passcode you type at `/console`; choose a long one.
-   - `GEMINI_API_KEY`: optional. Used for Assamese text-to-speech, because Sarvam's `as-IN` voice is still in beta.
+   - `GEMINI_API_KEY`: optional, recommended. Used for Assamese text-to-speech (Sarvam's `as-IN` voice is still in beta) and as the backup speech-to-text and voice when Sarvam fails during a call (`docs/adr/0021-speech-failover.md`). Without it, a Sarvam outage ends the call politely with a retry booked. The LLM on Cloud Run uses Vertex AI and does not need this key.
    - `SESSION_SECRET`: optional. If empty, a random one is generated into Secret Manager.
 
 ## 3. Deploy
@@ -121,4 +121,6 @@ gcloud run services delete marico-gt-voice-agent --region asia-south1   # remove
 | The phone never rings | The phone screen locked, or the page was closed. Reopen `/retailer` and join again. |
 | "Microphone blocked" on the phone | Allow the microphone for the site in the browser settings. The page must be opened over `https://`. |
 | The agent hears itself | Use earphones on the phone, and lower the speaker volume. |
-| Assamese retailer: the agent speaks but the audio is in Hindi | `GEMINI_API_KEY` is not set, so Assamese text-to-speech is unavailable. Add the key to `.env` and redeploy. |
+| Assamese retailer: the Assamese lines are read by the Bengali voice, and the call is flagged `tts_fallback:as-IN->bn-IN` | `GEMINI_API_KEY` is not set, so Gemini text-to-speech is unavailable. Add the key to `.env` and redeploy. |
+| The console shows "Backup speech recognition took over" or "Backup voice took over" | Sarvam failed during the call (outage, quota, or a rejected key) and Gemini continued it; the call is flagged `speech_failover:stt` or `speech_failover:tts`. Check the Sarvam balance and the service logs. |
+| A local `make image` fails at `apt-get update` ("no longer has a Release file") | The local Docker bridge network cannot reach the Debian mirror. Build with `make image DOCKER_BUILD_FLAGS=--network=host`. Deploys are unaffected because Cloud Build builds the image remotely. |

@@ -6,14 +6,14 @@ What it does
 For each candidate persona and each of the 11 call languages, the script synthesises the agent's real opening
 line (the same template the call uses), saves a WAV file under ``outputs/voice/auditions/`` and records the HTTP
 status, latency and audio length in ``outputs/voice/auditions/report.json``. A human (ideally a native speaker)
-then listens and marks each language as pass/fail; the per-language voice map in ``config/settings.yaml`` is
+then listens and rates each language pass/fail; the per-language voice map in ``config/settings.yaml`` is
 changed only after that listen test.
 
 Why it exists
 -------------
 * Bulbul v4 Flash personas are recorded per language and style (``<name>_<lang>_<style>``). Sarvam documents that
   any persona accepts any of the 11 language codes, but "personas are not equally strong in all languages", so
-  cross-language use must be auditioned before production (Sarvam best-practices page, read 2026-12-09).
+  cross-language use must be auditioned before production (Sarvam's best-practices page).
 * Decision: audition with the production opening line rather than a generic sentence, because brand words,
   numbers and the AI disclosure are what the retailer actually hears first.
 
@@ -49,7 +49,7 @@ TTS_URL = "https://api.sarvam.ai/text-to-speech"
 
 LANGS = ["hi-IN", "en-IN", "ta-IN", "te-IN", "kn-IN", "ml-IN", "mr-IN", "gu-IN", "bn-IN", "od-IN", "as-IN"]
 
-# The two personas the user picked in the Sarvam playground (2026-12-09), resolved to API ids from the
+# The two production personas (chosen in the Sarvam playground), resolved to API ids from the
 # playground's own voice catalogue: "A high-energy, light and bright female voice" (customer support) and
 # "A persuasive, breathy and lively male voice" (sales).
 USER_PICKS = ["sanchita_en_market", "aditya_hi_conversational"]

@@ -38,7 +38,14 @@ class LanguageDetector(Protocol):
     """Returns (language code, confidence) for a final transcript."""
 
     def detect(self, text: str) -> tuple[str, float]:
-        """Detect the language of a transcript."""
+        """Detect the language of a transcript.
+
+        Args:
+            text: A final transcript.
+
+        Returns:
+            The language code (e.g. ``"hi-IN"``) and a confidence between 0 and 1.
+        """
 
 
 def content_words(text: str) -> list[str]:

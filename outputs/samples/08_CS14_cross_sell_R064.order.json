@@ -1,8 +1,8 @@
 {
   "schema_version": "1.0",
-  "order_id": "c2231615-9f69-411f-b3f1-6f26e9cc6a49",
-  "idempotency_key": "call-c8aeb87da3:2",
-  "call_id": "call-c8aeb87da3",
+  "order_id": "848e2b94-aa0b-4c55-9e18-146ef81e5168",
+  "idempotency_key": "call-fd1fbab6ad:2",
+  "call_id": "call-fd1fbab6ad",
   "retailer_id": "R064",
   "retailer_name": "Mahalaxmi Agency",
   "distributor_id": "D007",

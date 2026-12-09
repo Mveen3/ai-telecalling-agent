@@ -1,9 +1,9 @@
 """System prompt and tool declarations for the LLM path (open-ended turns only).
 
 No business logic lives here (prices, stock and quantities come from code); the prompt only tells the model
-how to sound and which tool expresses which intent. Decision: one short prompt rebuilt each turn from the
-call state, instead of a long static prompt, so the model sees the current phase, cart and language and the
-token count stays small (lower latency and cost).
+how to sound and which tool expresses which intent.
+Decision: one short prompt rebuilt each turn from the call state, over a long static prompt, so the model sees the
+current phase, cart and language, and fewer tokens mean lower latency and cost.
 """
 
 from __future__ import annotations

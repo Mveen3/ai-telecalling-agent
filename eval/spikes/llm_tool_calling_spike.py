@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Phase 1 spike: LLM tool-calling reliability and latency on Hindi / Hinglish / Tamil / English call turns.
+"""Spike: LLM tool-calling reliability and latency on Hindi / Hinglish / Tamil / English call turns.
 
 Purpose
 -------
@@ -44,9 +44,10 @@ import json
 import re
 import statistics
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import httpx
 from dotenv import dotenv_values
@@ -414,8 +415,8 @@ MODEL_CONFIGS: dict[str, tuple[Callable, str, dict[str, Any]]] = {
     "sarvam-105b-low": (call_sarvam, "SARVAM_API_KEY", {"reasoning_effort": "low"}),
     "gemini-3.1-flash-lite": (call_gemini, "GEMINI_API_KEY", {}),
     "gemini-3.6-flash": (call_gemini, "GEMINI_API_KEY", {"thinkingConfig": {"thinkingLevel": "minimal"}}),
-    # Paid-tier (Tier 1) re-run, 2026-12-09. Decision: label each configuration separately (model + thinking
-    # level) so the free-tier results above stay on file as evidence and are never overwritten.
+    # Paid-tier (Tier 1) re-run. Decision: label each configuration separately (model + thinking level), so the
+    # free-tier results above stay on file as evidence and are never overwritten.
     "paid-gemini-3.8-flash-minimal": (call_gemini, "GEMINI_API_KEY", {"thinkingConfig": {"thinkingLevel": "minimal"}}),
     "paid-gemini-3.8-flash-low": (call_gemini, "GEMINI_API_KEY", {"thinkingConfig": {"thinkingLevel": "low"}}),
     # gemini-3.7-flash and gemini-3.8-flash reject thinkingLevel "minimal" (HTTP 400); "low" is their floor.

@@ -11,9 +11,8 @@
  * - Ringtone: a WebAudio double ring with vibration; WakeLock: keeps the screen on while waiting for a call.
  * What it must never do: touch the DOM or the network (retailer.js wires sockets and screens).
  *
- * Decision: raw PCM over WebSocket with WebAudio scheduling over MediaRecorder/Opus or WebRTC, because Cloud Run
- * accepts no inbound UDP (no WebRTC media) and the speech services take PCM directly, so no codec runs on either
- * side and the first agent syllable can play as soon as its first chunk arrives.
+ * Decision: raw PCM over WebSocket with WebAudio scheduling, over MediaRecorder/Opus or WebRTC, because Cloud Run
+ * takes no inbound UDP and the speech services take PCM directly, so no codec runs and audio plays from chunk one.
  */
 
 /** URL of the capture worklet (served next to this module). */
@@ -120,6 +119,7 @@ export class MicCapture {
     const ctx = this.engine.ctx || this.engine.unlock();
     if (!ctx) throw new Error("This browser cannot play or record audio.");
     const generation = ++this.generation;
+    // The error thrown when the call ended while the microphone was still starting.
     const aborted = () => new DOMException("The call ended before the microphone started.", "AbortError");
     // Decision: let the browser's echo canceller, noise suppressor and auto gain run (a phone speaker plays the
     // agent while the mic is open), over raw capture plus our own DSP.
@@ -127,9 +127,8 @@ export class MicCapture {
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
     });
     if (generation !== this.generation) {
-      // Decision: release a stream that arrives after stop() (the retailer hung up while the permission prompt was
-      // open) and fail the start, over keeping it, because stop() already ran and the browser would show the
-      // microphone as recording until the page closes.
+      // Decision: release a stream that arrives after stop() (hung up during the permission prompt), over keeping it,
+      // because stop() already ran and the browser would show the microphone as recording until the page closes.
       for (const t of stream.getTracks()) t.stop();
       throw aborted();
     }
@@ -263,7 +262,7 @@ export class PcmPlayer {
       try {
         src.stop();
       } catch {
-        // not started yet or already stopped
+        // The source had not started or had already stopped: nothing to stop.
       }
     }
     this.sources.clear();
@@ -337,6 +336,7 @@ export class Ringtone {
   /** Start ringing (every 3 s) until stop(). */
   start() {
     if (this.timer) return;
+    // One double ring plus a vibration pulse; repeated by the interval below.
     const ring = () => {
       const ctx = this.engine.ctx;
       if (ctx && ctx.state === "running") {

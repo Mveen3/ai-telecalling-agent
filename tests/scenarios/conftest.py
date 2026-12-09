@@ -30,7 +30,16 @@ def call(repo: SQLiteRepository, settings: Settings) -> Runner:
         ``call(retailer_id, lines, clock=None) -> (session, replies)``; replies[0] is the opening.
     """
     def run(retailer_id: str, lines: list[str], clock: datetime | None = None) -> tuple[Session, list[Reply]]:
-        """Play the lines in order until the call ends."""
+        """Play the lines in order until the call ends.
+
+        Args:
+            retailer_id: The retailer to call.
+            lines: The retailer's turns, in order (lines after the agent ends the call are not played).
+            clock: A fixed demo time for the call, or None for the configured demo clock.
+
+        Returns:
+            The session and every agent reply (replies[0] is the opening).
+        """
         engine = DialogueEngine(repo, settings, llm=None, clock=(lambda: clock) if clock else None)
         sess, first = engine.start(retailer_id)
         replies = [first]

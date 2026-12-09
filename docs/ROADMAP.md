@@ -4,7 +4,7 @@
 
 | Phase | Scope | Exit criteria |
 |---|---|---|
-| **Prototype** (this repository) | Hosted demo on Cloud Run (the Marico console rings a retailer's phone browser; voice over WebSocket), a local WebRTC call and a text simulator, all on one engine; 11 languages scripted (full flows in Hindi, English, Tamil); SQLite; mock OMS; Marico console | 381 offline tests pass; 35 of 35 scenario tests (S1-S6, CS01-CS19 and others) pass^3; hosted flow end to end with real providers, 13/13 checks (local server); the Cloud Run deployment and the demo video are pending |
+| **Prototype** (this repository) | Hosted demo on Cloud Run (the Marico console rings a retailer's phone browser; voice over WebSocket), a local WebRTC call and a text simulator, all on one engine; 11 languages scripted (full flows in Hindi, English, Tamil); SQLite; mock OMS; Marico console | 480 offline tests pass; 106 of 106 scenario tests (S1-S6, CS01-CS19 and others) pass^3; hosted flow end to end with real providers, 15/15 checks including a barge-in (local server); the Cloud Run deployment and the demo video are pending |
 | **Pilot** (8-12 weeks) | 2 distributors, about 1,500 outlets, 2-3 languages, real phone calls through an Indian provider's media stream after business KYC (Section 2, "Real phone lines"), DMS/OMS integration for those distributors, human escalation desk of 2-3 people | Go criteria in `docs/IMPACT.md` section 7 |
 | **Scale-up** (6-9 months) | State by state; all 10 dataset languages after native-speaker QA; self-hosted models where cheaper; 24x7 monitoring | Unit cost and quality hold at 50,000 outlets a day |
 | **Production** | 5 lakh outlets a day across Marico's GT network | Section 3 capacity, Section 7 operations |
@@ -80,7 +80,7 @@ Per 26-day month: about 1.19 crore calls and 3.56 crore AI talk minutes. Sensiti
 - **Escalation desk:** if 3% of connected calls escalate (assumption), 5 lakh outlets a day produce about 13,700 escalations a day; at 10 minutes each that is about 285 reviewers on 8-hour shifts. High urgency within 2 working hours, normal by the next calling window, low within 2 days (configurable).
 - **Live transfer:** during staffed hours, a SIP transfer to the desk with the escalation packet on screen before pick-up; out of hours, a booked callback.
 - **Quality assurance:** a random 2-5% sample of calls reviewed weekly; reviewer resolutions feed new SKU aliases, edge-case tests and threshold changes (closing the loop).
-- **Incident runbook:** provider outage → fallback chain, then text-only scripted replies and callbacks; abnormal opt-out or complaint rate → pause the affected window or number pool.
+- **Incident runbook:** provider outage → the fallback chains already in the prototype (LLM: hedged Sarvam; speech: Gemini takes over Sarvam STT or TTS mid-call, with a review flag), then scripted replies and automatic retries; abnormal opt-out or complaint rate → pause the affected window or number pool.
 
 ## 8. Risks and mitigations
 

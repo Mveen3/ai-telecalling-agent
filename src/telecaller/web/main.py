@@ -37,6 +37,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from telecaller import __version__
 from telecaller.api import console_api
 from telecaller.config import Settings
 from telecaller.data.repository import SQLiteRepository
@@ -68,7 +69,7 @@ SECURITY_HEADERS = {
     # Only our own pages may ask for the microphone (the retailer phone page needs it); nothing needs the camera.
     "Permissions-Policy": "microphone=(self), camera=()",
 }
-#: Shown while a page file does not exist yet (HTTP 503, so monitors and browsers retry instead of caching it).
+#: Shown when a page file is missing (HTTP 503, so monitors and browsers retry instead of caching it).
 PLACEHOLDER_HTML = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Marico telecalling demo</title></head>
@@ -81,9 +82,8 @@ PLACEHOLDER_HTML = """<!doctype html>
 class SecurityHeadersMiddleware:
     """Pure ASGI middleware that adds ``SECURITY_HEADERS`` to every HTTP response.
 
-    Decision: a pure ASGI middleware over ``@app.middleware("http")`` (Starlette's ``BaseHTTPMiddleware``), because the
-    latter wraps every response body in an extra task and stream, while this one only edits the response-start
-    message, and it passes WebSocket traffic (live audio) through untouched.
+    Decision: a pure ASGI middleware over ``@app.middleware("http")`` (``BaseHTTPMiddleware``), because that wraps
+    every response body in an extra task and stream; this one edits only the response start and skips WebSockets.
     """
 
     def __init__(self, app: ASGIApp) -> None:
@@ -127,9 +127,8 @@ def configure_logging() -> None:
     uvicorn configures only its own loggers, so without this the ``telecaller.*`` INFO lines would be dropped and
     Cloud Run's log viewer would show only warnings.
 
-    Decision: attach one stderr handler to the ``telecaller`` logger, and only when neither it nor the root logger
-    has a handler, over ``logging.basicConfig``, because a server ``--log-config`` or the test runner may already own
-    the logging set-up and must not be overridden or duplicated.
+    Decision: one stderr handler on the ``telecaller`` logger, only when it and the root logger have none, over
+    ``logging.basicConfig``, so a server ``--log-config`` or the test runner keeps its own logging set-up.
     """
     logger = logging.getLogger("telecaller")
     if logger.handlers or logging.getLogger().handlers:
@@ -189,7 +188,7 @@ def current_engine() -> DialogueEngine:
 
 
 def page_response(name: str, ui_dir: Path | None = None) -> Response:
-    """One HTML page from the UI folder, or a small 503 placeholder while the file does not exist yet.
+    """One HTML page from the UI folder, or a small 503 placeholder when the file is missing.
 
     Args:
         name: File name inside the UI folder, e.g. ``"console.html"``.
@@ -300,7 +299,7 @@ def create_app(*, voice_runner: VoiceRunner | None = None, use_llm: bool | None 
     configure_logging()
     settings = console_api.SETTINGS
     console_api.ENGINE = build_engine(console_api.REPO, settings, use_llm=use_llm)
-    app = FastAPI(title="Marico GT telecalling: hosted demo", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="Marico GT telecalling: hosted demo", version=__version__, lifespan=lifespan)
     # Decision: accessors over the objects themselves, because console_api owns them and tests (and the reset)
     # swap or re-seed them; voice calls must always see what text calls see.
     app.state.live = build_hub(settings, current_repo, current_engine, voice_runner)

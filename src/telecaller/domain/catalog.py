@@ -14,7 +14,7 @@ because in our spike models expanded product names and assumed pack sizes. Rules
   2 x 5 L (E14).
 
 Decision: rules plus a small lexicon over a learned entity linker, because the catalogue has 20 SKUs and
-every ambiguity must be explainable and tested; the lexicon grows from reviewer resolutions.
+every ambiguity must be explainable and tested; the lexicon grows from resolved escalations.
 REQ: FC-03, CS12, E14, E16, E18, I3.
 """
 

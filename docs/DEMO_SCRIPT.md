@@ -18,7 +18,7 @@ Without a deployment, run the app on the laptop (`uvicorn telecaller.web.main:ap
 Start 30 minutes before; finish 10 minutes before.
 
 1. `python scripts/preflight.py --online`: key names present, the LLM plan (Gemini `gemini-3.6-flash` first, Sarvam hedged), the voices, and one live Sarvam and one live Gemini call all pass.
-2. `E2E_PASSCODE=<passcode> python scripts/e2e_live_demo.py --base-url https://<service>.run.app`: all 13 checks pass (sign-in, phone joins, console sees it, ring, opening audio, two spoken turns, hang-up). It places one short real call, so it also warms the instance.
+2. `E2E_PASSCODE=<passcode> python scripts/e2e_live_demo.py --base-url https://<service>.run.app`: all 15 checks pass (sign-in, phone joins, console sees it, ring, opening audio, two spoken turns, a barge-in, hang-up). It places one short real call, so it also warms the instance.
 3. Warm instance: the deploy script keeps one instance running (`MIN_INSTANCES=1`). Place one warm-up call from the console 10 minutes before the demo.
 4. Clean data: press **Reset demo data** in the console sidebar (locally: `python scripts/reset_demo_state.py`). Confirmed orders reduce distributor stock, so rehearsal orders would change what the agent offers.
 5. Phone: unlocked, `/retailer` open and joined as R059, **Test microphone** done and the microphone allowed, earphones in, other apps that use the microphone closed. A locked screen pauses the browser and the phone will not ring.
@@ -37,13 +37,15 @@ Start 30 minutes before; finish 10 minutes before.
 
 The panel picks three surprise scenarios live. Section 5 lists the lines for each and for the likely variants; run them in a fresh call when the main call has already ended.
 
+From the second call to R059 on, the console warns that the shop already had a completed call today (the rule is one completed call every 2 days) and asks to confirm. Press **Call anyway**: the override is stored on the call log as `precall_override:recent_call`, which is worth pointing out. Do not reset the demo data between these calls, or the confirmed order from the main call disappears from **Orders**.
+
 ## 4. Main call: a Hindi order with four surprise scenarios
 
 Press **Call** on R059 in the console. The phone rings full screen; tap **Accept**.
 
 | Step | Say (as the retailer) | What the agent does | What the console shows |
 |---|---|---|---|
-| 1 | (listen) | Greeting, AI disclosure, recording notice, then "क्या मैं Sharma Agency, Patna से बात कर रही हूँ?" The opening cannot be interrupted, and a "haan" spoken during it is ignored | R059 moves from ringing to in call; the stepper marks **Opening** done and **Identity** in progress; captions |
+| 1 | (listen) | Greeting, AI disclosure, recording notice, how to stop such calls, then "क्या मैं Sharma Agency, Patna से बात कर रही हूँ?" The opening cannot be interrupted (an opt-out such as "call mat karna" is the one exception), and a "haan" spoken during it is ignored | R059 moves from ringing to in call; the stepper marks **Opening** done and **Identity** in progress; captions |
 | 2 | "haan ji" | Identity confirmed. A reason from the shop's own history: "Livon Serum 50 ml शायद खत्म होने वाला होगा, पिछली बार 8 लिए थे, 38 दिन हो गए। दो मिनट बात कर सकते हैं?" | Stepper: **Purpose** |
 | 3 | "haan boliye" | "आज क्या भेजना है?" | Stepper: **Order** |
 | 4 | "Parachute 500 ml ke 10 bhej do" | **S2.** "Parachute Coconut Oil 500 ml अभी stock में नहीं है। Parachute Coconut Oil 200 ml लेंगे? उसके 14 पीस हैं।" (0 units of the 500 ml at R059's distributor D006). The 10 is not carried over to the other pack | Event "Offered an in-stock alternative"; the demand gap is stored and listed under **Records** |
@@ -80,6 +82,10 @@ Variants the panel may try:
 | "5% discount do", asked twice | Says a discount is not in its hands; the repeated request is escalated to a person. No discount is ever promised |
 | "bas, itna hi" (the retailer is done) | At most one more suggestion: the call's single cross-sell, otherwise a due item not pitched yet. After "nahi" the agent reads the order back, and "haan" to the read-back confirms it |
 | "haan" while the agent is still speaking | Ignored: backchannels never interrupt and are never taken as a confirmation. Two content words, a "nahi"-type word or a number do interrupt |
+| (say nothing for 7 seconds) | "हेलो? क्या आपको मेरी आवाज़ आ रही है?" with the last question repeated, twice; the third silence books a retry and closes politely (outcome `NO_RESPONSE`) |
+| Hang up on the phone after adding a line, then call again | The dropped call keeps its order as an unconfirmed draft and books a retry. The next call, right after identity: "पिछली call बीच में कट गई थी। तब order में था: ... इसी से आगे बढ़ें?" A yes puts the lines back (stock re-checked); the order still needs the read-back and a yes |
+| "aaj order nahi karna", then "Livon 50 ml ke 10 bhej do" | Checks the change of mind first: "पहले आपने मना किया था। तो Livon Serum 50 ml के 10 पीस भेज दूँ?" |
+| "sab pichhli baar jaisa bhej do" | Proposes the three most-due products at their last quantities, each checked against stock, and adds them only after a yes |
 
 ## 6. Choosing the voice: Sanchita or Aditya
 
@@ -92,7 +98,7 @@ The console's **Agent voice** card sets the voice for the next call: Sanchita (f
 | The phone does not ring (screen locked, page closed, weak network) | Reopen `/retailer` on the phone and join as R059 again. If that fails, join as R059 in a second laptop browser window with a headset and call that window |
 | Remote interview: the panel cannot hear a phone over the video call | Play the retailer in a second laptop browser window with a headset and share the screen with its audio. Or send the panel the `/retailer` link so they can join from their own phones and play the retailer themselves |
 | A slow or failing LLM | Nothing to do: Sarvam starts if Gemini has not answered within 1.2 s, and a scripted safe reply with a callback offer covers a double failure. Order turns do not use the LLM |
-| Speech provider down | Run the same conversation in the console's **Text simulator** view (same engine, no audio), or `python -m telecaller.channels.text_cli --retailer R059` |
+| Speech provider down | During a call, nothing to do: if Sarvam's speech-to-text or voice fails, Gemini takes over for the rest of the call (replies come about 1.5-2 s later, in a different voice) and the console shows a notice. If both are down, run the same conversation in the console's **Text simulator** view (same engine, no audio), or `python -m telecaller.channels.text_cli --retailer R059` |
 | The deployment is down | Run the app on the laptop: `uvicorn telecaller.web.main:app --port 8000`, with `/console` and `/retailer` in two windows and a headset |
 | No network at all | `/console?mock=1` and `/retailer?mock=1` on a local server (recorded engine calls), the transcripts in `outputs/samples/`, and the demo video |
 | The agent hears itself | Earphones on the phone; lower the volume |

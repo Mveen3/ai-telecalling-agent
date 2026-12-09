@@ -6,7 +6,7 @@ and an untyped quantity would silently break the integer due test). Every model 
 history cannot be mutated by accident during a call.
 
 Column names in the workbook are mapped with aliases; Python code uses snake_case names.
-Requirement tags: FC-01 (retailer data), FC-07 (inventory), DL-A.
+Requirement tags: FC-02 (retailer identification), FC-07 (inventory), DL-A.
 """
 
 from __future__ import annotations

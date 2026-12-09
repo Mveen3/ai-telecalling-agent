@@ -7,9 +7,9 @@
  *   2. the visitor's saved choice in localStorage ("mgt-theme"),
  *   3. the operating system preference (prefers-color-scheme).
  *
- * Decision: a tiny synchronous classic script over an ES module, because modules are deferred and would run
- * after the first paint (visible flash of the wrong theme); an external file over an inline <script> so a
- * strict Content-Security-Policy without 'unsafe-inline' can be added later without touching the pages.
+ * Decision: a tiny synchronous classic script over an ES module, because modules are deferred and would run after
+ * the first paint (a flash of the wrong theme).
+ * Decision: an external file over an inline <script>, so a strict Content-Security-Policy needs no 'unsafe-inline'.
  * Decision: the ?theme= override is not persisted, so a forced screenshot never changes a visitor's choice.
  */
 (function bootTheme() {

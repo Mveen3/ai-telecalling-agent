@@ -13,9 +13,8 @@ What this module must never do: run conversation logic (the voice pipeline and t
 console's request for anything compliance-related (the registry re-checks do-not-call), or log ring tokens,
 passcodes or cookies.
 
-Decision: custom close codes after accepting the socket (4401 bad ring token or no sign-in, 4404 unknown retailer)
-over rejecting the handshake, because a browser only sees a custom close code once the handshake has completed;
-a rejected handshake surfaces as an anonymous 1006 the pages could not explain to the user.
+Decision: custom close codes after accepting the socket (4401 bad ring token or no sign-in, 4404 unknown retailer),
+over rejecting the handshake, because a browser sees a custom code only after a completed handshake (else 1006).
 REQ: FR-01 (initiate an outbound conversation), FC-01 (two-way voice), FR-11/FC-11 (live order record), DL-A,
 E02/CS16 (do-not-call never dialled).
 """
@@ -70,9 +69,8 @@ def _hub(conn: HTTPConnection) -> LiveHub:
 def load_voice_runner() -> VoiceRunner:
     """Import the voice pipeline's entry point on first use.
 
-    Decision: a lazy import over a module-level one, because the voice pipeline pulls in Pipecat and the speech
-    providers; the console, sign-in and tests start without them, and a broken pipeline import ends one call with
-    reason "error" instead of stopping the whole service.
+    Decision: a lazy import, over a module-level one, because the voice pipeline pulls in Pipecat; the console and
+    tests start without it, and a broken pipeline import fails one call ("error") instead of the whole service.
 
     Returns:
         ``telecaller.channels.voice_ws.run_voice_call``.
@@ -199,10 +197,12 @@ async def healthz() -> dict[str, bool]:
 
 # ------------------------------------------------------------------------------------------ live controls
 class CallRequest(BaseModel):
-    """The console's "Call" button: which phone to ring and with which agent voice."""
+    """The console's "Call" button: which phone to ring, with which agent voice, and whether to override warnings."""
 
     device_id: str = Field(min_length=1, max_length=64)
     voice: str | None = Field(default=None, max_length=32)
+    # True after the operator saw the pre-call warnings and chose "Call anyway" (E03; recorded as audit flags).
+    override: bool = False
 
 
 @router.get("/api/live/devices", dependencies=[Depends(auth.require_marico)])
@@ -240,18 +240,20 @@ async def live_call(request: Request, body: CallRequest) -> dict[str, Any]:
         body: Device and voice.
 
     Returns:
-        ``{"call_id", "status": "ringing", "voice", "expires_in"}``.
+        ``{"call_id", "status": "ringing", "voice", "expires_in", "audit_flags"}``.
 
     Raises:
-        HTTPException: 403 do-not-call, 404 unknown device, 409 busy / too many calls, 422 unknown voice, each with
-            ``{"detail": {"reason": ...}}``.
+        HTTPException: 403 do-not-call or outside calling hours, 404 unknown device, 409 busy / too many calls /
+            ``precall_warning`` (with ``warnings``: the console asks the operator, then retries with ``override``),
+            422 unknown voice; each with ``{"detail": {"reason": ...}}``.
     """
     h = _hub(request)
     try:
-        call = h.calls.ring(body.device_id, body.voice)
+        call = h.calls.ring(body.device_id, body.voice, override=body.override)
     except LiveCallError as exc:
-        raise HTTPException(exc.status_code, detail={"reason": exc.reason}) from exc
-    return {"call_id": call.call_id, "status": call.status, "voice": call.voice, "expires_in": h.calls.ring_timeout_s}
+        raise HTTPException(exc.status_code, detail={"reason": exc.reason, **exc.extra}) from exc
+    return {"call_id": call.call_id, "status": call.status, "voice": call.voice, "expires_in": h.calls.ring_timeout_s,
+            "audit_flags": call.audit_flags}
 
 
 @router.post("/api/live/hangup/{call_id}", dependencies=[Depends(auth.require_marico)])
@@ -335,9 +337,8 @@ def _consume_result(task: asyncio.Task[Any]) -> None:
 async def _pump(reader: Awaitable[None], writer: Awaitable[None]) -> None:
     """Run a socket's reader and writer together until either ends (disconnect or failed send).
 
-    Decision: two tasks and ``FIRST_COMPLETED`` over a single loop that polls receive with a timeout, because the
-    reader must notice a disconnect immediately while the writer blocks on its queue, and a failed send must also
-    end the connection.
+    Decision: two tasks and ``FIRST_COMPLETED``, over one loop polling receive with a timeout, because the reader
+    must notice a disconnect at once while the writer blocks on its queue, and a failed send must end it too.
 
     Args:
         reader: Coroutine reading the socket.
@@ -441,7 +442,8 @@ async def voice_socket(websocket: WebSocket, call_id: str, token: str = "") -> N
         return
     task = asyncio.create_task(
         runner(websocket, engine=h.engine(), settings=h.settings, retailer_id=call.retailer_id, call_id=call.call_id,
-               voice=call.voice, on_event=h.voice_event_sink(call), max_seconds=h.calls.max_call_seconds),
+               voice=call.voice, on_event=h.voice_event_sink(call), max_seconds=h.calls.max_call_seconds,
+               audit_flags=list(call.audit_flags)),
         name=f"voice-{call.call_id}")
     h.calls.attach_task(call.call_id, task)
     task.add_done_callback(partial(h.on_runner_done, call))

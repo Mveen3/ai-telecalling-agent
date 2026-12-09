@@ -10,10 +10,8 @@ What this module owns:
 What it must never do: block a publisher (a slow or stalled console must never slow a live call), or hold business
 state (events are notifications; the database and the registries stay the source of truth).
 
-Decision: one bounded ``asyncio.Queue`` per subscriber with drop-oldest on overflow, over an unbounded queue (a
-stalled browser tab would grow memory without limit) and over blocking the publisher (it would add latency to a live
-call). Dropping the oldest keeps the newest state, and every call event carries a full snapshot, so a console that
-missed events is correct again after the next one.
+Decision: one bounded ``asyncio.Queue`` per subscriber with drop-oldest, over an unbounded queue (memory) or blocking
+the publisher (call latency); every call event carries a full snapshot, so a console that missed events self-heals.
 Decision: in-process over Redis pub/sub, because the hosted demo runs exactly one Cloud Run instance. Running more
 instances needs a shared broker (Redis / Memorystore pub/sub) behind the same publish/subscribe interface.
 REQ: FC-11 (each call's structured record visible as it is built), DL-A.
@@ -219,15 +217,23 @@ class RecordStore(Protocol):
 
     def records(self, kind: str | None = None, *, retailer_id: str | None = None,
                 call_id: str | None = None) -> list[dict[str, Any]]:
-        """Return runtime records filtered by kind, retailer or call."""
+        """Return runtime records filtered by kind, retailer or call.
+
+        Args:
+            kind: Record type, or None for every type.
+            retailer_id: Only records of this retailer.
+            call_id: Only records of this call.
+
+        Returns:
+            The matching records as dictionaries.
+        """
 
 
 class RecordWatcher:
     """Tells which record kinds a call created since the previous check (drives ``records.changed``).
 
-    Decision: diff the database per call over asking the engine which records it wrote, because the engine stays
-    framework-free and the same watcher then serves text calls and voice calls without any coupling to engine
-    internals. The query is one indexed-size read of a single call's records (a handful of rows).
+    Decision: diff the database per call, over asking the engine which records it wrote, because the engine stays
+    framework-free and one watcher serves text and voice calls; each check reads one call's few records.
     """
 
     def __init__(self, max_calls: int = 500) -> None:

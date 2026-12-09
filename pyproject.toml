@@ -8,10 +8,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "telecaller"
-version = "0.1.0"
+dynamic = ["version"]
 description = "AI voice telecalling agent for Marico General Trade retailers (prototype)"
 readme = "README.md"
 requires-python = ">=3.11"
+
+[tool.setuptools.dynamic]
+# One version source: telecaller.__version__ (also stamped on every order record as agent_version).
+version = { attr = "telecaller.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -19,6 +23,8 @@ where = ["src"]
 [tool.pytest.ini_options]
 pythonpath = ["src", "."]
 testpaths = ["tests"]
+# Decision: the default run is offline and keyless. Live-provider checks are scripts (scripts/preflight.py --online,
+# scripts/e2e_live_demo.py), and any future test that needs a provider must carry the `online` marker.
 markers = ["online: needs network access and API keys (skipped by default; run with -m online)"]
 addopts = "-q -m 'not online'"
 
@@ -32,6 +38,11 @@ src = ["src", "tests", "scripts", "eval"]
 # the linter, not by memory. Google convention matches the Args/Returns style used throughout.
 select = ["E", "F", "W", "I", "B", "UP", "D"]
 ignore = ["D105", "D107"]
+
+[tool.ruff.lint.per-file-ignores]
+# Decision: no line-length rule for the two frozen spike scripts, over re-wrapping them, because their long lines are
+# prompt text and test-case literals; re-wrapping would change what eval/spikes/results/ measured.
+"eval/spikes/*.py" = ["E501"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"

@@ -1,4 +1,0 @@
-# Optional local models (not needed for the demo, which uses APIs).
-# Install only on a CUDA machine and check torch.cuda.is_available() afterwards.
-# Indic Parler-TTS pre-renders the fixed Assamese lines (gated model: needs HF_TOKEN; see .env.example).
-# torch / transformers / parler-tts versions are pinned when this path is first used (ADR 0006).

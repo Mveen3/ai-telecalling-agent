@@ -175,6 +175,7 @@ function renderShopList() {
       .some((x) => String(x || "").toLowerCase().includes(q)));
     mount(dom.list, rows.length ? rows.map((r) => {
       const sel = r.retailer_id === state.selected;
+      // Select this retailer as the identity to join with.
       const pick = () => {
         state.selected = r.retailer_id;
         state.joinError = null;
@@ -438,6 +439,7 @@ function renderRinging() {
           h("span", null, "Accept")))));
   ringtone.start();
   clearInterval(ringTimer);
+  // Count the ring down once a second; stop when the ring ends or the screen changes.
   const tick = () => {
     if (!state.ring || state.screen !== "ringing") {
       clearInterval(ringTimer);
@@ -496,9 +498,8 @@ async function accept() {
       call.mic = null;
       if (state.device) state.device.send({ type: "decline", call_id: ring.call_id, reason: "declined" });
       if (call.hangupSent || call.ended) {
-        // Decision: the retailer tapped Hang up while the microphone was starting (MicCapture.start() gave up), so
-        // end quietly over showing a microphone error, and never open the voice socket: the server would otherwise
-        // run a whole call for a phone that already shows "call ended". The decline frees the ring at once.
+        // Decision: hung up while the microphone was starting: end quietly, over a microphone error, and never open
+        // the voice socket, or the server would run a whole call for a phone that shows "call ended".
         finishCall(call, "retailer_hung_up", null);
         return;
       }
@@ -733,6 +734,7 @@ function renderSpeaking() {
 function startLevelLoop() {
   cancelAnimationFrame(levelLoop);
   let lastTick = 0;
+  // One animation frame: update both meters, then schedule the next frame while the call is on screen.
   const step = (now) => {
     const call = state.call;
     if (!call || state.screen !== "incall") return;

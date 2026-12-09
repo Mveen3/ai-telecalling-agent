@@ -2,7 +2,7 @@
 
 No network: the dialogue engine runs rules-only (``llm=None``) on a fresh test database, and no speech service is
 constructed (the processor is driven with synthetic transcript and speaking frames through Pipecat's test runner).
-REQ: FR-02, FR-03, E33, E34, E36, S1, M5.
+REQ: FR-02, FR-03, E33, E34, E36, S1.
 """
 
 from __future__ import annotations
@@ -65,7 +65,7 @@ def _serializer(in_rate: int = 16000, out_rate: int = 24000) -> PcmJsonSerialize
 
 
 # ------------------------------------------------------------------------------------------ wire format
-def test_serializer_binary_in_becomes_16k_mono_audio_frame() -> None:
+def test_D26_serializer_binary_in_becomes_16k_mono_audio_frame() -> None:
     """Binary PCM16 from the phone becomes an ``InputAudioRawFrame`` at 16 kHz mono, odd trailing bytes dropped."""
     ser = _serializer()
     pcm = bytes(range(256)) * 5  # 1280 bytes = 640 samples (40 ms at 16 kHz)
@@ -75,7 +75,7 @@ def test_serializer_binary_in_becomes_16k_mono_audio_frame() -> None:
     assert asyncio.run(ser.deserialize(b"\x01")) is None  # less than one sample
 
 
-def test_serializer_audio_out_is_raw_pcm_without_header() -> None:
+def test_D26_serializer_audio_out_is_raw_pcm_without_header() -> None:
     """Agent audio at the wire rate goes out unchanged as bytes (no WAV header): the phone plays raw PCM16."""
     ser = _serializer()
     pcm = b"\x10\x00\xf0\xff" * 480  # 960 samples = 40 ms at 24 kHz
@@ -83,7 +83,7 @@ def test_serializer_audio_out_is_raw_pcm_without_header() -> None:
     assert out == pcm and isinstance(out, bytes)
 
 
-def test_serializer_interruption_and_messages_are_json_text() -> None:
+def test_D26_serializer_interruption_and_messages_are_json_text() -> None:
     """Barge-in becomes ``{"type": "interrupt"}``; transport messages go out as JSON (non-ASCII kept readable)."""
     ser = _serializer()
     assert json.loads(asyncio.run(ser.serialize(InterruptionFrame()))) == {"type": "interrupt"}
@@ -96,7 +96,7 @@ def test_serializer_interruption_and_messages_are_json_text() -> None:
     assert ser.end_sent.is_set()  # the runner waits for this before tearing the socket down
 
 
-def test_serializer_ignores_rtvi_and_untyped_messages() -> None:
+def test_D26_serializer_ignores_rtvi_and_untyped_messages() -> None:
     """RTVI protocol messages and messages without a string ``type`` never reach the phone."""
     ser = _serializer()
     rtvi = OutputTransportMessageUrgentFrame(message={"label": "rtvi-ai", "type": "bot-ready"})
@@ -105,7 +105,7 @@ def test_serializer_ignores_rtvi_and_untyped_messages() -> None:
     assert asyncio.run(ser.serialize(OutputTransportMessageUrgentFrame(message="plain string"))) is None
 
 
-def test_serializer_hangup_and_malformed_text() -> None:
+def test_D26_serializer_hangup_and_malformed_text() -> None:
     """``{"type": "hangup"}`` becomes an ``InputTransportMessageFrame``; malformed JSON is dropped, not raised."""
     ser = _serializer()
     frame = asyncio.run(ser.deserialize('{"type": "hangup"}'))
@@ -140,14 +140,14 @@ def test_E33_barge_in_gate_needs_content_or_an_interrupt_word() -> None:
     assert not should_barge_in("")
 
 
-def test_normalise_for_echo_keeps_indic_vowel_signs() -> None:
+def test_D08_normalise_for_echo_keeps_indic_vowel_signs() -> None:
     """Punctuation goes, combining vowel signs stay (otherwise different Hindi words would compare equal)."""
     assert normalise_for_echo("हाँ जी, बोलिए!") == "हाँ जी बोलिए"
     assert normalise_for_echo("Kitne PIECE?") == "kitne piece"
     assert normalise_for_echo("बोल") != normalise_for_echo("बाल")
 
 
-def test_language_code_helpers() -> None:
+def test_FR03_language_code_helpers() -> None:
     """Odia maps between Sarvam's od-IN and Pipecat's or-IN; Sarvam's LID confidence is read from the payload."""
     assert to_engine_code(Language.OR_IN) == "od-IN" and to_engine_code(Language.HI_IN) == "hi-IN"
     assert to_engine_code(None) is None
@@ -158,7 +158,7 @@ def test_language_code_helpers() -> None:
 
 
 # ------------------------------------------------------------------------------------------ TTS routing
-def test_plan_tts_uses_preset_persona_for_bulbul_languages(settings: Any) -> None:
+def test_D25_plan_tts_uses_preset_persona_for_bulbul_languages(settings: Any) -> None:
     """Hindi and Tamil use the chosen preset's Bulbul persona; an unknown preset falls back to the default."""
     plan = plan_tts(settings, "aditya", "hi-IN", gemini_available=True)
     assert (plan.service, plan.voice, plan.language, plan.review_flag) == (
@@ -178,7 +178,7 @@ def test_E36_assamese_uses_gemini_or_flags_the_fallback(settings: Any) -> None:
     assert fallback.review_flag == "tts_fallback:as-IN->bn-IN"
 
 
-def test_call_summary_without_session() -> None:
+def test_D26_call_summary_without_session() -> None:
     """A call that never started still yields a complete summary (the web backend relies on its keys)."""
     summary = call_summary(None, call_id="call-x", reason="error", duration_s=-1.0)
     assert summary == {"call_id": "call-x", "outcome": None, "order_id": None, "total_inr": None, "duration_s": 0.0,
@@ -217,7 +217,7 @@ def _processor(repo: Any, settings: Any, events: list[dict[str, Any]], **kwargs:
                              tts=TTSBundle(processor=fake, sarvam=fake), **kwargs)
 
 
-def test_M5_processor_opens_call_and_runs_one_turn(repo: Any, settings: Any, tmp_path: Any) -> None:
+def test_FC01_processor_opens_call_and_runs_one_turn(repo: Any, settings: Any, tmp_path: Any) -> None:
     """Connect -> opening spoken in the shop's language with the preset persona; one turn -> reply, events, log."""
     events: list[dict[str, Any]] = []
     proc = _processor(repo, settings, events, turns_log=tmp_path / "turns.jsonl")
@@ -274,7 +274,7 @@ def test_E34_speech_during_opening_and_backchannels_are_not_turns(repo: Any, set
     assert proc.session is not None and [t["role"] for t in proc.session.turns].count("retailer") == 0
 
 
-def test_hangup_message_ends_call_and_stores_log(repo: Any, settings: Any) -> None:
+def test_D26_hangup_message_ends_call_and_stores_log(repo: Any, settings: Any) -> None:
     """The phone's ``{"type": "hangup"}`` ends the call: outcome DROPPED, call log stored, runner signalled."""
     events: list[dict[str, Any]] = []
     proc = _processor(repo, settings, events)
@@ -291,7 +291,7 @@ def test_hangup_message_ends_call_and_stores_log(repo: Any, settings: Any) -> No
     assert proc.end_message("retailer_hung_up")["type"] == "end"
 
 
-def test_agent_closing_line_sends_end_after_audio_and_ends_pipeline(repo: Any, settings: Any) -> None:
+def test_D26_agent_closing_line_sends_end_after_audio_and_ends_pipeline(repo: Any, settings: Any) -> None:
     """A wrong-party answer makes the engine close: the goodbye is spoken, then a queued end message and EndWorker."""
     events: list[dict[str, Any]] = []
     proc = _processor(repo, settings, events)

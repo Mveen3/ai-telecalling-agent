@@ -20,12 +20,14 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from telecaller import __version__
 from telecaller.config import Settings
 from telecaller.data.repository import SQLiteRepository
 from telecaller.domain.features import order_total_limit, sanity_limit
 from telecaller.domain.outcomes import Order, OrderConfirmation, OrderLine
 
-AGENT_VERSION = "0.1.0"
+#: Version stamped on every order record (``agent_version``); defined once in ``telecaller.__version__``.
+AGENT_VERSION = __version__
 
 
 @dataclass

@@ -186,6 +186,12 @@ export class CallStore extends EventTarget {
       case "call.agent_speaking":
         call.agentSpeaking = Boolean(ev.speaking);
         break;
+      case "call.failover":
+        // A backup speech provider took over mid-call (E45); the call goes on and is flagged for review.
+        notices.push({ kind: "warn", icon: "escalation",
+          title: ev.service === "stt" ? "Backup speech recognition took over" : "Backup voice took over",
+          body: ev.detail || "Sarvam failed during the call; Gemini continues it. The call is flagged for review." });
+        break;
       case "call.started":
       case "call.turn":
       case "snapshot":
@@ -254,9 +260,9 @@ function applyCaption(call, ev) {
     call.interim[speaker] = null;
     return;
   }
-  // Decision: transcript bubbles come only from call.started/call.turn snapshots (the engine's record); captions
-  // only drive the greyed live line. A caption already present in the last bubble is dropped, so the same words
-  // never show twice whichever of the two arrives first.
+  // A caption already present in the last bubble is dropped, so the same words never show twice.
+  // Decision: bubbles come only from call.started/call.turn snapshots (the engine's record), over captions, which
+  // drive only the greyed live line.
   const last = [...call.bubbles].reverse().find((b) => b.speaker === speaker);
   if (last && normText(last.text).includes(normText(text))) {
     call.interim[speaker] = null;

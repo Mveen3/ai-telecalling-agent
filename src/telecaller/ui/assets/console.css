@@ -4,9 +4,8 @@
  * ranked bar charts from charts.js.
  * Owns layout only; colours, chips, buttons, tables and the call panel come from base.css and callview.css.
  *
- * Decision: a fixed-height app shell (sidebar + scrolling view) on wide screens and a plain scrolling page on
- * phones, because a live call needs the transcript and cart side by side on a laptop, while a phone has room for
- * one column only.
+ * Decision: a fixed-height app shell (sidebar + scrolling view) on wide screens and a plain page on phones,
+ * because a laptop shows transcript and cart side by side while a phone has room for one column only.
  */
 
 body.console-page {
@@ -1563,7 +1562,7 @@ body.console-page {
     overflow: visible;
   }
 
-  /* On one column, a focused call comes first (the reviewer should not scroll past the phone list to see it). */
+  /* On one column, a focused call comes first (nobody should have to scroll past the phone list to see it). */
   .live-grid:has(.callpanel:not(.callpanel-empty)) .live-panel,
   .text-grid:has(.callpanel:not(.callpanel-empty)) .text-panel {
     order: -1;

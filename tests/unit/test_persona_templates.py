@@ -1,7 +1,7 @@
 """Persona-aware templates: the voice preset decides the agent's name and the grammar of its first-person lines.
 
 The agent can speak as "Sanchita" (female voice) or "Aditya" (male voice). Every spoken template carries the name as
-``{agent}`` and marks each word that agrees with the SPEAKER as ``⟪feminine|masculine⟫``; words that agree with
+``{agent}`` and tags each word that agrees with the SPEAKER as ``⟪feminine|masculine⟫``; words that agree with
 another noun ("यह call ... record हो रही है") must stay unchanged in both voices. These tests render every key in
 every language for both genders, so a malformed marker, a leftover hard-coded name or an unfilled placeholder fails
 here instead of being spoken on a live call.

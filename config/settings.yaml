@@ -26,6 +26,7 @@ business:
   peer_min_adoption: 0.6
   peer_min_lift_over_base: 0.10
   retry_gap_min: 30
+  max_auto_retries: 2         # automatic retries per retailer per day (dropped call, no answer), then a person calls
   weekly_attempt_cap: 6
   min_days_between_calls: 2
   stock_hold_ttl_seconds: 900
@@ -35,6 +36,7 @@ understanding:
   max_unclear_streak: 3
   low_language_confidence: 0.8
   weak_sku_match_score: 80
+  max_silence_reprompts: 2    # "hello, can you hear me?" twice, then a retry callback and a polite close (E31)
 
 language_switch:
   min_confidence: 0.8
@@ -45,10 +47,19 @@ endpointing:
   silence_ms_ws: 450          # hosted phone call over WebSocket (a 300 ms run split a sentence at a comma)
   silence_ms_phone: 500
   completeness_wait_s: 0.7
+  no_response_s: 7.0          # silence after the agent's line before it re-prompts (E31)
+
+speech_failover:
+  # Sarvam fails mid-call -> Gemini speech-to-text (segmented, inline audio) and Gemini TTS (E45, docs/adr/0021).
+  enabled: true
+  stt_model: gemini-3.1-flash-lite # 17/17 entities in both spike runs, no artifacts (eval/spikes/results/gemini_stt_backup.json)
+  stt_thinking_level: null    # Flash-Lite runs without a thinking level
+  stt_timeout_s: 8.0
+  tts_timeout_s: 4.0          # no first audio this long after a line went to Sarvam TTS -> Gemini TTS repeats it
 
 llm:
-  # Decision (user, 2026-12-09): Gemini is the main LLM; Sarvam is the hedged fallback (docs/adr/0018).
-  # The model stays a one-line setting: the paid-tier spike re-run decides it (eval/spikes/results/).
+  # Decision: Gemini primary with a hedged Sarvam fallback (D24, docs/adr/0018), over a single provider, because
+  # the hedge caps tail latency; the model is one setting, chosen by the spike (eval/spikes/results/).
   primary: {provider: gemini, model: gemini-3.6-flash, timeout_s: 3.0, thinking_level: minimal}
   retries: 0
   hedge_after_s: 1.2          # start Sarvam in parallel if Gemini is still silent after 1.2 s
@@ -64,9 +75,9 @@ stt:
   mode: codemix
 
 tts:
-  # Decision (user, 2026-12-09): Bulbul v4 Flash personas picked in Sarvam's playground. One persona speaks every
-  # language of the call so the voice never changes when the retailer switches language (S1); per-language
-  # overrides are added only after a native-speaker listen test (scripts/tts_audition.py).
+  # Per-language overrides are added only after a native-speaker listen test (scripts/tts_audition.py).
+  # Decision: one Bulbul v4 Flash persona for every language of a call (D25), over a native persona per language,
+  # so the voice never changes when the retailer switches language (S1).
   model: "bulbul:v4-flash"
   default_voice: sanchita     # env TTS_DEFAULT_VOICE; the console can pick a voice per call
   voices:
@@ -77,7 +88,7 @@ tts:
   language_overrides: {}
   pace: 1.0
   sample_rate: 24000
-  # Sarvam's as-IN is beta-gated (HTTP 400 on 2026-12-09), so Assamese turns use Gemini TTS until access is granted.
+  # Sarvam's as-IN is beta-gated (HTTP 400), so Assamese turns use Gemini TTS until access is granted.
   gemini_tts_model: gemini-3.8-flash-lite-tts
   gemini_tts_languages: [as-IN]
 

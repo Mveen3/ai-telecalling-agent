@@ -1,9 +1,8 @@
 """Per retailer x SKU replenishment features in exact arithmetic (docs/BUSINESS_LOGIC.md sections 2, 5, 6).
 
-Decision (D20): every quantity formula uses integers or ``fractions.Fraction``. The median due ratio in this
-data is 1.0045, so many SKUs sit on the boundary; floats misclassify R013/P017 (due ratio exactly 1) and
-ceil 5 suggestions one unit too high (R024/P014: exact 6, float 7). Fractions make the rules auditable:
-``Days x Avg >= 30 x Last`` is literally what the code checks.
+``Days x Avg >= 30 x Last`` is literally what the code checks, so the rules stay auditable.
+Decision (D20): integers or ``fractions.Fraction`` for every quantity formula, over floats, because the median due
+ratio is 1.0045 and floats misclassify R013/P017 (exactly 1) and over-ceil 5 suggestions (R024/P014: 6, not 7).
 REQ: FR-05, FC-06, I5, DL-C.
 """
 

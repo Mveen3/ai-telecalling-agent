@@ -1,9 +1,8 @@
 """What to recommend: the repeat list, one cross-sell, and out-of-stock alternatives (BUSINESS_LOGIC.md 4, 7).
 
-Decision (D12): explainable rules with reason codes instead of a learned recommender. The data has no
-co-purchase signal (SKU-pair lift 0.60-1.29) and only 100 retailers, so association rules or collaborative
-filtering would fit noise; every suggestion here can be explained to the retailer in one sentence.
 The LLM never chooses products: it phrases the candidate the code ranks first (SKU-mention rail, D10).
+Decision (D12): explainable rules with reason codes, over a learned recommender, because 100 retailers with no
+co-purchase signal (SKU-pair lift 0.60-1.29) would make association rules or collaborative filtering fit noise.
 REQ: FR-05, FR-06, FR-08, FC-06, FC-07, CS03, CS14, S2, I8, I9.
 """
 
@@ -21,17 +20,14 @@ from telecaller.domain.features import SkuState, frac, segment_median_rounded, s
 TRADE_UPS: dict[str, str] = {"P002": "P001", "P001": "P003", "P017": "P018", "P013": "P012", "P009": "P010",
                              "P006": "P007"}
 
-#: Cross-sell reason codes, strongest first (D12c). Decision: rank by tier, then by value, instead of
-#: value x relevance weights, because a weighted product let R064's 9 x Saffola Gold 5 L trade-up (Rs 7,380)
-#: outrank the history-backed, due Saffola Gold 1 L that CS14 intends; the retailer's own history is the
-#: most explainable reason, so it always wins when it exists.
+#: Cross-sell reason codes, strongest first (D12c). Decision: rank by tier, then value, over value x relevance
+#: weights, because weights let R064's Rs 7,380 5 L trade-up outrank the due 1 L that CS14 intends (history wins).
 REASON_TIERS: tuple[str, ...] = ("HISTORY_DUE_OTHER_CATEGORY", "PACK_TRADE_UP", "PREFERRED_BRAND_NEVER_BOUGHT",
                                  "PEER_WHITE_SPACE", "LABEL_PREMISE_HOLDS")
 TIER: dict[str, int] = {reason: i + 1 for i, reason in enumerate(REASON_TIERS)}
 
-#: Substitute group and sub-line per SKU (D12e). Decision: explicit groups over the sheet's Category, which
-#: is too coarse (it would offer Oats for Honey, Hair Gel for a Deodorant). Singleton groups have no close
-#: alternative: the agent offers a back-in-stock callback instead.
+#: Substitute group and sub-line per SKU (D12e); singleton groups have no close alternative (back-in-stock callback).
+#: Decision: explicit groups over the sheet's Category, which is too coarse (it offers Oats for Honey, Gel for Deo).
 SUBSTITUTES: dict[str, tuple[str, str]] = {
     "P001": ("coconut_oil", "plain"), "P002": ("coconut_oil", "plain"), "P003": ("coconut_oil", "plain"),
     "P017": ("coconut_oil", "plain"), "P018": ("coconut_oil", "plain"),
@@ -224,7 +220,14 @@ def cross_sell_candidates(repo: SQLiteRepository, retailer_id: str, s: BusinessS
     cands: dict[str, dict[str, Any]] = {}
 
     def add(sku: str, reason: str, qty: int, note: str) -> None:
-        """Insert or upgrade a candidate when in stock and not excluded (keeps the strongest tier)."""
+        """Insert or upgrade a candidate when in stock and not excluded (keeps the strongest tier).
+
+        Args:
+            sku: Candidate SKU.
+            reason: Reason code from ``REASON_TIERS``.
+            qty: Suggested quantity (capped to the available stock, at least 1).
+            note: Plain-language reason for logs and the console.
+        """
         stock = repo.available_now(dist, sku, call_id)
         if stock <= 0 or sku in exclude:
             return

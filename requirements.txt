@@ -1,6 +1,5 @@
 # Runtime dependencies for the text simulator, the browser voice call, the ops console and the mock OMS.
-# Pinned exactly (resolved on Python 3.14.4, 2026-12-08). No torch here: local models live in
-# requirements-local.txt so the core install stays light.
+# Pinned exactly (resolved on Python 3.14.4). No torch: every model runs behind an API, so the install stays light.
 pipecat-ai[webrtc,sarvam,silero,runner]==1.18.0
 pandas==3.1.2
 openpyxl==3.1.5

@@ -5,7 +5,7 @@
 #   1. enables the needed Google Cloud APIs;
 #   2. creates a dedicated service account with only the roles the app needs (Vertex AI user, secret access);
 #   3. copies the keys from your local .env into Secret Manager WITHOUT printing them;
-#   4. builds the container with Cloud Build ("gcloud run deploy --source .") and deploys it;
+#   4. stages only the image's inputs (scripts/stage_build_context.sh), builds them with Cloud Build and deploys;
 #   5. prints the public URL.
 #
 # Usage:
@@ -14,7 +14,7 @@
 #   VERTEX_LOCATION (default global), MIN_INSTANCES (default 1; set 0 after the demo to stop idle charges).
 #
 # Before the first run: install the gcloud CLI, run "gcloud auth login", link billing to the project, and set
-# SARVAM_API_KEY and CONSOLE_PASSCODE in .env (GEMINI_API_KEY too if Assamese voice should work).
+# SARVAM_API_KEY and CONSOLE_PASSCODE in .env (GEMINI_API_KEY too, for the Assamese voice and the speech backup).
 #
 # Decisions:
 # * Cloud Run over GKE or a VM: a public HTTPS URL, WebSockets, no servers to manage, and min/max instances.
@@ -22,7 +22,7 @@
 #   must reach the same process. A multi-instance deployment would move that state to Memorystore (Redis).
 # * Secrets in Secret Manager, never in the image or in plain environment variables of the service.
 # * Gemini through Vertex AI with the service account (no API key in production). Pay-as-you-go Gemini Flash is
-#   served from the "global" location; asia-south1 needs Provisioned Throughput (Google's model pages, 2026-12-09).
+#   served from the "global" location; asia-south1 needs Provisioned Throughput (per Google's model pages).
 set -euo pipefail
 
 PROJECT_ID="${PROJECT_ID:?Set PROJECT_ID, e.g. PROJECT_ID=my-project ./scripts/deploy_gcp.sh}"
@@ -90,12 +90,17 @@ if has_value GEMINI_API_KEY; then
   env_value GEMINI_API_KEY | put_secret GEMINI_API_KEY
   SECRETS="$SECRETS,GEMINI_API_KEY=GEMINI_API_KEY:latest"
 else
-  echo "    GEMINI_API_KEY not set: Assamese turns will fall back as described in docs/DEPLOYMENT.md"
+  echo "    GEMINI_API_KEY not set: no Assamese voice and no speech backup (see docs/DEPLOYMENT.md)"
 fi
+
+echo "==> Staging the build context (only the image's inputs are uploaded)"
+STAGE="$(mktemp -d)"
+trap 'rm -rf "$STAGE"' EXIT
+"$ROOT/scripts/stage_build_context.sh" "$STAGE"
 
 echo "==> Building and deploying (Cloud Build; the first build takes several minutes)"
 gcloud run deploy "$SERVICE" \
-  --source "$ROOT" \
+  --source "$STAGE" \
   --region "$REGION" \
   --service-account "$SA" \
   --allow-unauthenticated \

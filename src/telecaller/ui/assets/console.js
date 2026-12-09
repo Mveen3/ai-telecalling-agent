@@ -865,6 +865,7 @@ function callButton(d, small = true) {
 function renderDevices() {
   if (!dom.devList) return;
   const devs = [...state.devices.values()].sort((a, b) => {
+    // Sort key: calls in progress first, then idle phones, do-not-call retailers last.
     const rank = (d) => (d.do_not_call ? 3 : d.status === "idle" ? 1 : 0);
     const pa = state.planByRid.get(a.retailer_id);
     const pb = state.planByRid.get(b.retailer_id);
@@ -962,17 +963,55 @@ function liveEmpty() {
 }
 
 /**
+ * Pre-call warnings (E03) from a 409 "precall_warning" answer, or null for any other error.
+ *
+ * Args:
+ *   err: ApiError.
+ * Returns:
+ *   [{code, message}] or null.
+ */
+function precallWarnings(err) {
+  const detail = err && err.detail;
+  if (err && err.status === 409 && detail && detail.reason === "precall_warning" && Array.isArray(detail.warnings)) {
+    return detail.warnings;
+  }
+  return null;
+}
+
+/**
+ * Ask the operator whether to call despite pre-call warnings (outside the shop's preferred window, called recently).
+ *
+ * Decision: warn and let a person decide, over refusing outright, because a retailer may have asked for this call;
+ * the override is stored on the call log as an audit flag (E03). Hard rules (do-not-call, 09:00-21:00) never ask.
+ *
+ * Args:
+ *   name: Retailer name.
+ *   warnings: [{code, message}] from the server.
+ * Returns:
+ *   Promise of true when the operator chose "Call anyway".
+ */
+async function confirmPrecall(name, warnings) {
+  const body = `${warnings.map((w) => w.message).join(" ")} Calling anyway is recorded on the call log for audit.`;
+  const ok = await confirmDialog({ title: `Call ${name} anyway?`, body, confirmLabel: "Call anyway", tone: "primary" });
+  return Boolean(ok);
+}
+
+/**
  * Ring a phone: POST /api/live/call and explain refusals in plain words.
  *
  * Args:
  *   d: DeviceView.
+ *   override: Confirmed despite pre-call warnings (sent after the operator chose "Call anyway").
  */
-async function placeCall(d) {
+async function placeCall(d, override = false) {
   if (state.placing.has(d.device_id)) return;
   state.placing.add(d.device_id);
   renderDevices();
+  let retry = false;
   try {
-    const res = await capi("/api/live/call", { body: { device_id: d.device_id, voice: state.voice } });
+    const body = { device_id: d.device_id, voice: state.voice };
+    if (override) body.override = true;
+    const res = await capi("/api/live/call", { body });
     state.ownCalls.add(res.call_id);
     store.ensure(res.call_id, { city: d.city, language: langInfo(d.language).code || d.language, channel: "voice_ws" });
     store.apply({ type: "call.ringing", call_id: res.call_id, device_id: d.device_id, retailer_id: d.retailer_id,
@@ -982,7 +1021,12 @@ async function placeCall(d) {
   } catch (err) {
     const { reason, message } = errorReason(err);
     const name = d.retailer_name || d.retailer_id;
-    if (err.status === 403 || reason === "do_not_call") {
+    const warnings = precallWarnings(err);
+    if (warnings && !override) {
+      retry = await confirmPrecall(name, warnings);
+    } else if (reason === "outside_calling_hours") {
+      toast({ kind: "warn", icon: "clock", title: "Outside calling hours", body: "Calls are placed only between 09:00 and 21:00. The server blocked the call." });
+    } else if (err.status === 403 || reason === "do_not_call") {
       toast({ kind: "bad", icon: "shield", title: `${name} is on the do-not-call list`, body: "The agent never calls this shop. The server blocked the call." });
     } else if (reason === "busy") {
       toast({ kind: "warn", icon: "phone", title: `${name} is already on a call`, body: "Wait for that call to end, or ring another retailer." });
@@ -997,6 +1041,7 @@ async function placeCall(d) {
     state.placing.delete(d.device_id);
     renderDevices();
   }
+  if (retry) await placeCall(d, true);
 }
 
 /**
@@ -1141,6 +1186,7 @@ function renderOrders(el) {
         h("td", null, langBadge(o.language, { small: true })),
         h("td", null, chip("", o.channel === "text_sim" ? "Text" : "Voice", { icon: o.channel === "text_sim" ? "keyboard" : "phone" })),
         h("td", null, chip(o.confirmation_status === "CONFIRMED" ? "live" : "ended", humanize(o.confirmation_status), { icon: "check" })));
+      // Show or hide the order's detail row and keep aria-expanded in step.
       const toggle = () => {
         const open = detail.classList.toggle("hidden") === false;
         row.setAttribute("aria-expanded", String(open));
@@ -1201,7 +1247,7 @@ function orderDetail(o) {
 
 // ============================================================================================ escalations
 /**
- * The reviewer's name for escalation actions (saved locally).
+ * The name of the person working the escalation queue (saved locally).
  *
  * Returns:
  *   Name.
@@ -1220,6 +1266,7 @@ function actorName() {
  */
 function renderEscalations(el) {
   return load(el, () => capi("/api/escalations"), (items) => {
+    // An escalation still needs work while it is OPEN or ASSIGNED.
     const isOpen = (e) => e.status === "OPEN" || e.status === "ASSIGNED";
     state.openEscalations = items.filter(isOpen).length;
     updateBadges();
@@ -1259,6 +1306,7 @@ function escalationCard(e, el) {
   const urgency = { high: ["dnc", "High"], normal: ["saffron", "Normal"], low: ["ended", "Low"] }[e.urgency] || ["ended", humanize(e.urgency)];
   const statusTone = { OPEN: "ringing", ASSIGNED: "accent", RESOLVED: "live", CLOSED_NO_ACTION: "ended" }[e.status] || "ended";
   const statusText = e.status === "CLOSED_NO_ACTION" ? "Closed, no action" : humanize(e.status);
+  // Assign, resolve or close this escalation (resolve and close ask for a note), then refresh the queue.
   const act = async (action) => {
     let note = null;
     if (action !== "assign") {
@@ -1360,6 +1408,7 @@ function recordSummary(r) {
  *   Promise.
  */
 function renderRecords(el) {
+  // Records of every kind, plus the call logs when the "calls" tab is selected.
   const fetcher = async () => {
     const data = await capi("/api/records");
     const calls = state.recordsKind === "calls" ? await capi("/api/calls") : null;
@@ -1388,6 +1437,7 @@ function renderRecords(el) {
         h("td", null, rec.retailer_id ? h("div.who", null, avatar(rec.retailer_id, p.name, "sm"), h("div", null, h("b", null, p.name), h("div.faint", null, rec.retailer_id))) : "–"),
         h("td.nowrap", null, fmtWhen(rec.created_at || rec.started_at || rec.at || rec.due_at)),
         h("td.rec-sum", null, recordSummary(rec)));
+      // Show or hide the record's JSON detail row and keep aria-expanded in step.
       const toggle = () => row.setAttribute("aria-expanded", String(detail.classList.toggle("hidden") === false));
       row.addEventListener("click", toggle);
       row.addEventListener("keydown", (e) => {
@@ -1437,6 +1487,7 @@ function kindTone(kind) {
  *   Promise.
  */
 function renderInsights(el) {
+  // KPIs and confirmed orders, fetched together.
   const fetcher = async () => {
     const [k, rec] = await Promise.all([capi("/api/kpis"), capi("/api/records")]);
     return { k, orders: rec.orders || [] };
@@ -1449,6 +1500,7 @@ function renderInsights(el) {
       const key = langInfo(o.language).name;
       byLang.set(key, (byLang.get(key) || 0) + Number(o.order_value_inr || 0));
     }
+    // Value formatter for the percentage charts.
     const pct = (v) => fmtPct(v);
     mount(el,
       h("div.kpi-row", null,
@@ -1490,7 +1542,7 @@ function buildText(el) {
       renderPickList();
     } });
   dom.pickList = h("ul.pick-list", { role: "listbox", "aria-label": "Retailers" });
-  dom.textStart = h("button.btn.btn-primary.btn-block", { type: "button", onclick: startTextCall }, icon("message"), "Start text call");
+  dom.textStart = h("button.btn.btn-primary.btn-block", { type: "button", onclick: () => startTextCall() }, icon("message"), "Start text call");
   dom.textVoice = h("div");
   const panelRoot = h("div.text-panel");
   mount(el, h("div.text-grid", null,
@@ -1578,14 +1630,22 @@ function selectTextRetailer(r) {
   renderPickList();
 }
 
-/** Start a text call for the selected retailer and show it in the text panel. */
-async function startTextCall() {
+/**
+ * Start a text call for the selected retailer and show it in the text panel.
+ *
+ * Args:
+ *   override: Confirmed despite pre-call warnings (sent after the operator chose "Call anyway").
+ */
+async function startTextCall(override = false) {
   const r = state.retailerById.get(state.textRid);
   if (!r) return;
   dom.textStart.disabled = true;
   mount(dom.textStart, h("span.spinner", { "aria-hidden": "true" }), "Starting…");
+  let retry = false;
   try {
-    const res = await capi(`/api/text-call/${encodeURIComponent(r.retailer_id)}`, { body: { voice: state.voice } });
+    const body = { voice: state.voice };
+    if (override === true) body.override = true;
+    const res = await capi(`/api/text-call/${encodeURIComponent(r.retailer_id)}`, { body });
     const snap = res.snapshot || {
       call_id: res.call_id, retailer_id: r.retailer_id, retailer_name: r.name, city: r.city, channel: "text_sim",
       phase: res.phase, language: res.language, turn_index: 1, user: null,
@@ -1594,7 +1654,12 @@ async function startTextCall() {
     store.apply({ ...snap, call_id: res.call_id, channel: "text_sim", type: "call.started" });
     textPanel.show(res.call_id);
   } catch (err) {
-    if (err.status === 403) {
+    const warnings = precallWarnings(err);
+    if (warnings && override !== true) {
+      retry = await confirmPrecall(r.name, warnings);
+    } else if (errorReason(err).reason === "outside_calling_hours") {
+      toast({ kind: "warn", icon: "clock", title: "Outside calling hours", body: "Calls are placed only between 09:00 and 21:00." });
+    } else if (err.status === 403) {
       toast({ kind: "bad", icon: "shield", title: `${r.name} is on the do-not-call list`, body: "The server refused the call." });
     } else if (err.status !== 401) {
       toast({ kind: "bad", title: "Could not start the text call", body: errorReason(err).message });
@@ -1603,6 +1668,7 @@ async function startTextCall() {
     mount(dom.textStart, icon("message"), "Start text call");
     renderPickList();
   }
+  if (retry) await startTextCall(true);
 }
 
 /**

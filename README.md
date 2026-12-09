@@ -9,9 +9,9 @@ A voice AI agent that phones kirana retailers in their own language, says it is 
 The Marico team rings a retailer's phone from a web console, and the retailer talks to the agent on that phone. No telephone numbers are used: the ring is a message to the retailer page open on the phone, and the audio travels over a secure WebSocket.
 
 1. **The retailer joins.** On a phone, open `/retailer`, pick a shop from the synthetic dataset (for example R059, Sharma Agency, Patna) and keep the screen on. The phone shows as online in the console.
-2. **Marico calls.** In `/console` (shared passcode), choose the agent's voice, Sanchita (female) or Aditya (male), and press **Call**. The server checks the do-not-call list and sends the phone a single-use ring token.
+2. **Marico calls.** In `/console` (shared passcode), choose the agent's voice, Sanchita (female) or Aditya (male), and press **Call**. The server checks the do-not-call list and the calling hours, and sends the phone a single-use ring token. Outside the retailer's preferred calling window, or within two days of a completed call, the console first asks to confirm ("Call anyway"), and the override is recorded on the call log.
 3. **The phone rings.** A full-screen incoming call with ringtone and vibration. The ring expires after 30 seconds; a decline or a missed ring is recorded on the console.
-4. **They talk.** The agent greets the retailer in the shop's language, says it is an AI, gives the recording notice and asks whether it is speaking to the right shop. The phone shows captions and the order. The console shows the call phase, transcript, cart, events, latency and the confirmed order JSON as the call happens. Either side can hang up.
+4. **They talk.** The agent greets the retailer in the shop's language, says it is an AI, gives the recording notice, says how to stop such calls and asks whether it is speaking to the right shop. The phone shows captions and the order. The console shows the call phase, transcript, cart, events, latency and the confirmed order JSON as the call happens. Either side can hang up.
 
 <p>
   <img src="docs/screenshots/phone-incoming-call.png" alt="Retailer phone: full-screen incoming call from Marico's AI sales assistant Sanchita, calling Sharma Agency, with Decline and Accept buttons" width="240">
@@ -41,6 +41,7 @@ flowchart LR
 - **The LLM talks, the code decides.** Prices, stock, quantities, order state and policy live in tested Python. Every number the agent speaks comes from code. Every state-changing reply is a template filled by code.
 - **Rules first, LLM last.** Do-not-call, a request for a person, complaints, refusals, yes/no at the read-back and order lines ("Parachute 500 ml ke 15") are handled by deterministic code with no LLM latency. The LLM handles only open-ended turns, behind output rails that block invented numbers and false "noted" claims. It is Gemini `gemini-3.6-flash`; if Gemini has not answered within 1.2 s, Sarvam `sarvam-105b-conversations` starts in parallel and the first valid answer wins. If both fail, the agent gives a scripted safe reply and offers a callback.
 - **Never guess.** Unclear speech gets a repeat request. "10 boxes" is clarified (no box size exists in the data). An ambiguous "Parachute small bottle" gets a choice. A new quantity with no change words is confirmed before anything changes. Two failed clarifications go to a human review queue.
+- **Calls that go wrong recover.** Silence gets two re-prompts, then a retry is booked and the call closes politely. A call that drops after identity books a retry that offers the unconfirmed order back (never auto-confirmed). If Sarvam's speech-to-text or voice fails during a call, Gemini takes over for the rest of it, and the call is flagged for review.
 - **Explainable recommendations.** Repeat items are ranked by how overdue they are; one cross-sell is offered per call, grounded in the shop's history; once the retailer says that is all ("bas"), the agent makes at most one more suggestion and takes the first "no"; out-of-stock requests get a close substitute. See [docs/BUSINESS_LOGIC.md](docs/BUSINESS_LOGIC.md).
 
 ## Quickstart
@@ -59,6 +60,8 @@ Python 3.11+ (developed on 3.14).
 
 ## Other commands
 
+`make help` lists one-word shortcuts for the commands below (`make test`, `make run`, `make e2e`, `make image`, ...).
+
 | What | Command |
 |---|---|
 | Text simulator (you play the retailer; no key) | `python -m telecaller.channels.text_cli --retailer R059` |
@@ -71,6 +74,8 @@ Python 3.11+ (developed on 3.14).
 | Local WebRTC call (one retailer, no console) | `RETAILER_ID=R059 VOICE=sanchita python -m telecaller.channels.voice_webrtc -t webrtc`, then open http://localhost:7860 |
 | Reset demo data | `python scripts/reset_demo_state.py` |
 | Data audit (83 checks) | `python scripts/audit_data.py` |
+| Rebuild the `?mock=1` preview data from the real engine | `python scripts/build_mock_data.py` |
+| Build the Cloud Run image locally (the same context a deploy uploads) | `make image` (`scripts/stage_build_context.sh build/context && docker build build/context`) |
 | Deploy to Google Cloud Run | `PROJECT_ID=<id> ./scripts/deploy_gcp.sh` |
 
 ## Deploy
@@ -81,15 +86,15 @@ The hosted demo is one Google Cloud Run service in `asia-south1` (Mumbai), limit
 
 | Measure | Result | Evidence |
 |---|---|---|
-| Automated tests | 381 pass, offline, no keys | `pytest` |
-| Scenario tests: S1-S6, CS01-CS19, key edge cases, the 97-retailer opening test | 35 of 35 pass^3 (every one of 3 runs passes) | [docs/EVAL_REPORT.md](docs/EVAL_REPORT.md) |
+| Automated tests | 480 pass, offline, no keys | `pytest` |
+| Scenario tests: S1-S6, CS01-CS19, key edge cases, the 97-retailer opening test | 106 of 106 pass^3 (every one of 3 runs passes) | [docs/EVAL_REPORT.md](docs/EVAL_REPORT.md) |
 | Every callable retailer (97) opens, discloses and verifies identity in its language | pass | `test_P0_every_callable_retailer_opens_in_its_language` |
-| Hosted ring flow end to end (local server, real Sarvam and Gemini, scripted phone and console) | 13 of 13 checks pass. Opening audio 0.72 s after answer. First reply audio 0.59 s and 0.72 s after the retailer stopped speaking, including the 450 ms end-of-turn silence. "Livon serum 100 mL के 12 piece भेज दीजिए।" put P012 x 12 in the cart | `scripts/e2e_live_demo.py` |
+| Hosted ring flow end to end (local server, real Sarvam and Gemini, scripted phone and console) | 15 of 15 checks pass (latest run). Opening audio 0.84 s after answer. First reply audio 0.92 s and 0.96 s after the retailer stopped speaking, including the 450 ms end-of-turn silence (an earlier run: 0.59 s and 0.72 s). "Livon serum 100 mL के 12 piece भेज दीजिए।" put P012 x 12 in the cart. Barge-in: the agent's audio stopped 2.28 s after the retailer started "रुको, Saffola Gold एक लीटर के पाँच भी जोड़ दो।" over it, and the request was taken (heard as "Safola Gold 1 L", resolved to P006 x 5) | `scripts/e2e_live_demo.py` |
 | Engine time per turn (rules path) | p50 0.5 ms, p95 1.2 ms | [docs/EVAL_REPORT.md](docs/EVAL_REPORT.md) |
 | LLM tool calling (25 Hinglish/Tamil cases, paid tier) | `gemini-3.6-flash` (thinking `minimal`) 22/25, p50 0.81 s, p95 0.90 s; the Sarvam fallback scored 20/25 in the same session | [docs/MODEL_SELECTION.md](docs/MODEL_SELECTION.md) section 9.1 |
 | Voices (Bulbul v4 Flash, production opening line, 10 languages) | 31 of 31 requests (both personas plus native comparison voices) returned audio; p50 1.3 s per whole ~10 s line (Bulbul v3: 5.8 s) | [docs/MODEL_SELECTION.md](docs/MODEL_SELECTION.md) section 9.2 |
 | Speech-to-text (synthetic test audio) | language identified 36/36, incl. 8 kHz audio with noise; p50 0.46 s | [docs/MODEL_SELECTION.md](docs/MODEL_SELECTION.md) section 4.2 |
-| LLM judge on the 10 sample calls | Mean **4.98 of 5**: naturalness 4.9, language fit 5.0, task success 5.0, compliance 5.0, helpfulness 5.0; no flags ([docs/JUDGE_REPORT.md](docs/JUDGE_REPORT.md)). The run before the change scored 4.78 (naturalness 4.4) with 4 flags: in 3 calls the agent still offered products after the retailer said that was all ("bas"), and 1 call repeated a sentence. Those flags led to the rule of at most one more suggestion after "bas" ([docs/BUSINESS_LOGIC.md](docs/BUSINESS_LOGIC.md) section 7). One run of 10 calls; the judge is Gemini `gemini-3.6-flash`, the same model family as the agent's LLM, so it is a quality score only: pass/fail comes from the deterministic tests | `python eval/judge.py` |
+| LLM judge on the 10 sample calls | Mean **4.94 of 5**: naturalness 4.9, language fit 4.8, task success 5.0, compliance 5.0, helpfulness 5.0; one flag (two questions in one turn, in the complaint call) ([docs/JUDGE_REPORT.md](docs/JUDGE_REPORT.md)). The two language-fit scores of 4 note that the agent writes Hindi in Devanagari while the retailer typed it in Latin script; the same lines scored 5 in the previous run (mean 4.98), so part of the difference is the judge's run-to-run variation. The run before the "bas" change scored 4.78 (naturalness 4.4) with 4 flags: in 3 calls the agent still offered products after the retailer said that was all ("bas"), and 1 call repeated a sentence. Those flags led to the rule of at most one more suggestion after "bas" ([docs/BUSINESS_LOGIC.md](docs/BUSINESS_LOGIC.md) section 7). One run of 10 calls; the judge is Gemini `gemini-3.6-flash`, the same model family as the agent's LLM, so it is a quality score only: pass/fail comes from the deterministic tests | `python eval/judge.py` |
 | Cost per 3-minute call (estimate: speech, LLM and voice; no telephony) | Rs 5.69-7.19 at Gemini prices through 2026-12-31; Rs 6.52-9.54 from 2027-01-01. Hosting is a fixed cost, not a cost per call | [docs/MODEL_SELECTION.md](docs/MODEL_SELECTION.md) section 5 |
 | Golden business-logic fixture | reproduced exactly; independently recomputed | `tests/unit/test_business_logic_golden.py` |
 
@@ -99,12 +104,12 @@ Code paths are relative to `src/telecaller/`.
 
 | Requirement (brief) | Code | Tests |
 |---|---|---|
-| Call proactively; when to call (planner) | [`domain/planner.py`](src/telecaller/domain/planner.py) | `test_planner_matches_golden_fixture` |
+| Call proactively; when to call (planner) | [`domain/planner.py`](src/telecaller/domain/planner.py) | `test_DLC_planner_matches_golden_fixture` |
 | Speak the retailer's language; switch language (S1) | [`dialogue/language.py`](src/telecaller/dialogue/language.py), [`dialogue/templates.py`](src/telecaller/dialogue/templates.py) | `test_S1_*`, `test_P0_every_callable_retailer_opens_in_its_language` |
-| Recommend from history; how much | [`domain/recommender.py`](src/telecaller/domain/recommender.py), [`domain/features.py`](src/telecaller/domain/features.py) | `test_replenishment_matches_golden_fixture`, `test_suggested_qty_exact_arithmetic` |
+| Recommend from history; how much | [`domain/recommender.py`](src/telecaller/domain/recommender.py), [`domain/features.py`](src/telecaller/domain/features.py) | `test_DLC_replenishment_matches_golden_fixture`, `test_D20_suggested_qty_exact_arithmetic` |
 | Check distributor stock; out-of-stock request (S2) | [`domain/order.py`](src/telecaller/domain/order.py), [`data/repository.py`](src/telecaller/data/repository.py) (`available_now`) | `test_S2_*`, `test_CS13_*`, `test_I2b_*` |
-| Cross-sell and upsell | [`domain/recommender.py`](src/telecaller/domain/recommender.py) (`cross_sell_candidates`) | `test_CS14_*`, `test_cross_sell_tier_order_*` |
-| Understand quantities and units ("10 boxes", S5) | [`domain/quantity.py`](src/telecaller/domain/quantity.py) | `test_M2_quantity_expressions` (55 expressions), `test_S5_*`, `test_CS07_*` |
+| Cross-sell and upsell | [`domain/recommender.py`](src/telecaller/domain/recommender.py) (`cross_sell_candidates`) | `test_CS14_*`, `test_FR08_*`, `test_DLC_cross_sell_tier_order_*` |
+| Understand quantities and units ("10 boxes", S5) | [`domain/quantity.py`](src/telecaller/domain/quantity.py) | `test_FR07_quantity_expressions` (55 expressions), `test_S5_*`, `test_CS07_*` |
 | Resolve products ("small bottle") | [`domain/catalog.py`](src/telecaller/domain/catalog.py) | `test_CS12_*`, `test_E18_*` |
 | Change quantities midway (S4) | [`domain/order.py`](src/telecaller/domain/order.py), [`dialogue/engine.py`](src/telecaller/dialogue/engine.py) | `test_S4_*`, `test_CS04_*`, `test_E56_*` |
 | Read back and confirm; structured order JSON | [`domain/order.py`](src/telecaller/domain/order.py), [`domain/outcomes.py`](src/telecaller/domain/outcomes.py), [`docs/order.schema.json`](docs/order.schema.json) | `test_I6_*`, `test_CS17_*`, `test_FR11_*` |
@@ -112,22 +117,25 @@ Code paths are relative to `src/telecaller/`.
 | Refusal, busy, callback (S6) | [`dialogue/engine.py`](src/telecaller/dialogue/engine.py), [`domain/callback_time.py`](src/telecaller/domain/callback_time.py) | `test_S6_*`, `test_CS02_*`, `test_E38_*` |
 | Do-not-call; human hand-off; escalation queue | [`dialogue/understanding.py`](src/telecaller/dialogue/understanding.py), [`api/console_api.py`](src/telecaller/api/console_api.py) | `test_CS16_*`, `test_CS10_*`, `test_E62_*`, `test_E02_do_not_call_retailer_is_never_rung` |
 | Integrate with an OMS | [`api/console_api.py`](src/telecaller/api/console_api.py) (`POST /oms/v1/orders`, idempotent) | `test_FR11_oms_*` |
-| Hosted outbound call: ring a phone, voice over WebSocket | [`web/`](src/telecaller/web/) (`routes.py`, `presence.py`, `auth.py`), [`channels/voice_ws.py`](src/telecaller/channels/voice_ws.py) | [`tests/unit/test_live_calls.py`](tests/unit/test_live_calls.py), [`tests/unit/test_voice_ws.py`](tests/unit/test_voice_ws.py), [`tests/unit/test_web_auth.py`](tests/unit/test_web_auth.py), [`scripts/e2e_live_demo.py`](scripts/e2e_live_demo.py) (real providers, 13/13) |
-| Live console: captions, phase, cart, order JSON | [`web/events.py`](src/telecaller/web/events.py), [`dialogue/snapshot.py`](src/telecaller/dialogue/snapshot.py), [`ui/console.html`](src/telecaller/ui/console.html) | `test_FC11_text_call_returns_and_publishes_snapshots`, `test_console_socket_needs_cookie_and_same_origin` |
-| Natural turn-taking: barge-in gate, echo guard, uninterruptible opening | [`channels/dialogue_processor.py`](src/telecaller/channels/dialogue_processor.py) | `test_E33_*`, `test_E34_speech_during_opening_and_backchannels_are_not_turns` |
-| Voice personas and gender-aware lines | [`dialogue/templates.py`](src/telecaller/dialogue/templates.py) (`⟪f\|m⟫` markers), [`channels/dialogue_processor.py`](src/telecaller/channels/dialogue_processor.py) (`plan_tts`), [`speech/gemini_tts.py`](src/telecaller/speech/gemini_tts.py) | [`tests/unit/test_persona_templates.py`](tests/unit/test_persona_templates.py), `test_plan_tts_uses_preset_persona_for_bulbul_languages`, `test_E36_*` |
+| Hosted outbound call: ring a phone, voice over WebSocket | [`web/`](src/telecaller/web/) (`routes.py`, `presence.py`, `auth.py`), [`channels/voice_ws.py`](src/telecaller/channels/voice_ws.py) | [`tests/unit/test_live_calls.py`](tests/unit/test_live_calls.py), [`tests/unit/test_voice_ws.py`](tests/unit/test_voice_ws.py), [`tests/unit/test_web_auth.py`](tests/unit/test_web_auth.py), [`scripts/e2e_live_demo.py`](scripts/e2e_live_demo.py) (real providers, 15/15) |
+| Live console: captions, phase, cart, order JSON | [`web/events.py`](src/telecaller/web/events.py), [`dialogue/snapshot.py`](src/telecaller/dialogue/snapshot.py), [`ui/console.html`](src/telecaller/ui/console.html) | `test_FC11_text_call_returns_and_publishes_snapshots`, `test_D26_console_socket_needs_cookie_and_same_origin` |
+| Natural turn-taking: barge-in gate, echo guard, uninterruptible opening (an opt-out still stops it) | [`channels/dialogue_processor.py`](src/telecaller/channels/dialogue_processor.py) | `test_E33_full_call_barge_in_stops_the_agent_and_backchannels_do_not` (whole call through the real pipeline), `test_E33_*`, `test_E34_speech_during_opening_and_backchannels_are_not_turns`, `test_C1_opt_out_during_the_opening_stops_it_and_ends_the_call` |
+| Silence, dropped calls, automatic retries and resuming an unconfirmed order | [`dialogue/engine.py`](src/telecaller/dialogue/engine.py) (`handle_silence`, `close_dropped`, `_offer_resume`), [`channels/dialogue_processor.py`](src/telecaller/channels/dialogue_processor.py) (no-response timer) | `test_E31_*`, `test_E44_*` |
+| Backup speech providers when Sarvam fails during a call | [`speech/failover.py`](src/telecaller/speech/failover.py), [`speech/gemini_stt.py`](src/telecaller/speech/gemini_stt.py), [`channels/dialogue_processor.py`](src/telecaller/channels/dialogue_processor.py) (TTS watchdog) | [`tests/unit/test_speech_failover.py`](tests/unit/test_speech_failover.py), `test_E45_*` |
+| Pre-call checks for calls started by hand (warning, audited override) | [`domain/planner.py`](src/telecaller/domain/planner.py) (`precall_check`) | `test_E03_*` |
+| Voice personas and gender-aware lines | [`dialogue/templates.py`](src/telecaller/dialogue/templates.py) (`⟪f\|m⟫` markers), [`channels/dialogue_processor.py`](src/telecaller/channels/dialogue_processor.py) (`plan_tts`), [`speech/gemini_tts.py`](src/telecaller/speech/gemini_tts.py) | [`tests/unit/test_persona_templates.py`](tests/unit/test_persona_templates.py), `test_D25_plan_tts_uses_preset_persona_for_bulbul_languages`, `test_E36_*` |
 | LLM chain with hedged fallback | [`providers/llm.py`](src/telecaller/providers/llm.py) | [`tests/unit/test_llm_chain.py`](tests/unit/test_llm_chain.py) (`test_D24_hedge_*`, `test_D24_FR12_hedge_both_fail_returns_none`) |
 
 The full register (145 requirements with priorities and planned tests) is [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md). [docs/EVALUATION_GUIDE.md](docs/EVALUATION_GUIDE.md) maps each evaluation parameter and deliverable to its evidence.
 
 ## Documents
 
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): architecture, the reasons for each choice (decisions D01-D26), latency budget, failure modes (deliverable B)
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): architecture, the reasons for each choice (decisions D01-D28), latency budget, failure modes (deliverable B)
 - [docs/BUSINESS_LOGIC.md](docs/BUSINESS_LOGIC.md): when to call, what, how much, cross-sell, escalation, with worked examples (deliverable C)
 - [docs/IMPACT.md](docs/IMPACT.md): business impact and unit economics (deliverable D)
 - [docs/ROADMAP.md](docs/ROADMAP.md): pilot to production, and 5 lakh outlets a day (deliverables B and E)
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): the hosted demo on Google Cloud Run, costs, teardown and the production path
-- [docs/adr/](docs/adr/README.md): decision records 0001-0020; the latest are [0018](docs/adr/0018-llm-gemini-primary-hedged-sarvam.md) (Gemini as the main LLM, Sarvam hedged), [0019](docs/adr/0019-tts-bulbul-v4-flash-personas.md) (Bulbul v4 Flash personas) and [0020](docs/adr/0020-hosted-demo-cloud-run-websocket-ring.md) (hosted demo on Cloud Run)
+- [docs/adr/](docs/adr/README.md): decision records 0001-0022; the latest are [0020](docs/adr/0020-hosted-demo-cloud-run-websocket-ring.md) (hosted demo on Cloud Run), [0021](docs/adr/0021-speech-failover.md) (Gemini takes over when Sarvam speech fails during a call) and [0022](docs/adr/0022-silence-drops-and-precall-checks.md) (silence, dropped calls and pre-call checks)
 - [docs/EDGE_CASES.md](docs/EDGE_CASES.md), [docs/MODEL_SELECTION.md](docs/MODEL_SELECTION.md), [docs/DATA_AUDIT.md](docs/DATA_AUDIT.md), [docs/EVAL_REPORT.md](docs/EVAL_REPORT.md), [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md), [docs/ASSUMPTIONS.md](docs/ASSUMPTIONS.md), [docs/EVALUATION_GUIDE.md](docs/EVALUATION_GUIDE.md), [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)
 
 ## Repository layout
@@ -140,13 +148,18 @@ src/telecaller/  config.py · data/ (loader, schemas, SQLite repository) · doma
                            dialogue_processor.py (shared Pipecat processor: barge-in, echo guard, voices) · text_cli.py
                  speech/gemini_tts.py (Assamese voice) · web/ (app, routes, auth, presence, events)
                  api/console_api.py (console REST API, mock OMS) · ui/ (index.html landing, console.html,
-                 retailer.html, assets/, tools/build_mock_data.py)
+                 retailer.html, assets/)
 tests/           unit/ (data, domain, API, web, voice, LLM chain, personas) · scenarios/ (S1-S6, CS01-CS19) · fixtures/
 eval/            spikes/ (model measurements) · run_eval.py · judge.py
 scripts/         preflight.py · e2e_live_demo.py · voice_ws_smoke.py · tts_audition.py · deploy_gcp.sh ·
-                 reset_demo_state.py · audit_data.py · business_logic_reference.py · export_order_schema.py
+                 stage_build_context.sh · reset_demo_state.py · audit_data.py · business_logic_reference.py ·
+                 export_order_schema.py · build_mock_data.py
 docs/            architecture, business logic, edge cases, impact, roadmap, deployment, adr/, screenshots/
-Dockerfile       the Cloud Run image (uvicorn telecaller.web.main:app)
+config/          settings.yaml (thresholds, providers, voices, endpointing, clocks)
+data/            Marico_Synthetic_Data.xlsx (the synthetic workbook, read-only)
+outputs/samples/ sample transcripts and order JSON (other runtime outputs are git-ignored)
+Dockerfile       the Cloud Run image (uvicorn telecaller.web.main:app); .dockerignore is an allowlist
+Makefile         shortcuts for the commands above (make help)
 ```
 
 ## Known limitations
@@ -157,6 +170,7 @@ Dockerfile       the Cloud Run image (uvicorn telecaller.web.main:app)
 - Assamese is spoken with Gemini TTS until Sarvam enables `as-IN` (beta access). Without a Gemini key, the Bengali voice reads the Assamese lines and the call is flagged for review.
 - No real phone lines: Indian providers give Indian numbers only after KYC of a registered business, so the ring reaches only a phone that has the retailer page open; the telephony adapter is designed but not built ([docs/ROADMAP.md](docs/ROADMAP.md) section 2).
 - Full spoken templates exist for Hindi, English and Tamil. The other eight languages have native templates for the opening, the order question, line acknowledgements, the read-back, confirmation and closing; their clarification and suggestion lines fall back to English, and open-ended turns go to the LLM.
+- The backup speech providers need `GEMINI_API_KEY`. The backup speech-to-text transcribes each utterance after it ends, so after a failover each reply comes about 1.5-2 s later, and the backup voice differs from the Bulbul persona. Without the key, a Sarvam outage ends the call politely with a retry booked.
 - The LLM judge uses the same model family as the agent's LLM, and its agreement with human labels is not yet measured.
 - The data is a small synthetic snapshot, so demand forecasting uses transparent heuristics instead of fitted models.
 

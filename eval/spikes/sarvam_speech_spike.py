@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Phase 1 spike: Sarvam STT (saaras:v4) accuracy on order phrases, and Bulbul v3 TTS latency.
+"""Spike: Sarvam STT (saaras:v4) accuracy on order phrases, and Bulbul v3 TTS latency.
 
 Purpose
 -------
@@ -13,7 +13,7 @@ Evidence for the STT and TTS choices (docs/MODEL_SELECTION.md). Two parts:
    brand present, pack number present, quantity present (as digits or number words).
 2. **TTS latency.** Agent lines in Hindi, Tamil and English through the REST endpoint
    (total synthesis time and audio length). Streaming time-to-first-audio over the
-   WebSocket is measured separately in the voice pipeline (M5).
+   WebSocket is measured separately in the voice pipeline.
 
 Honesty notes
 -------------
@@ -240,7 +240,15 @@ def main() -> None:
             print(f"{uid:<18} {v:<6} {cond:<14} {dt:.2f}s lang={res.get('language_code')} {sc} :: {res.get('transcript')}", flush=True)
 
     def rate(cond: str, field: str) -> str:
-        """Return 'hits/applicable' for one entity field under one condition."""
+        """Return 'hits/applicable' for one entity field under one condition.
+
+        Args:
+            cond: Audio condition (``16k_clean``, ``8k_clean`` or ``8k_noisy_10dB``).
+            field: Entity field of the scored rows (brand, pack or quantity).
+
+        Returns:
+            Hits over applicable rows, e.g. ``"21/21"``.
+        """
         vals = [r[field] for r in rows if r["cond"] == cond and r[field] is not None]
         return f"{sum(vals)}/{len(vals)}"
 

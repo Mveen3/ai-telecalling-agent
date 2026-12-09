@@ -1,13 +1,13 @@
 """Spoken lines per language, written in native script with English product words in Latin script.
 
-Decision: every state-changing reply (a line added, out of stock, the read-back, a callback, an escalation)
-comes from these templates filled with numbers from code, not from free LLM text. The facts in those turns
-must be exactly right, templates add zero latency, and they cannot hallucinate. The LLM phrases only the
-conversational turns (questions, objections), under output rails.
+The LLM phrases only the conversational turns (questions, objections), under output rails.
+Decision: every state-changing reply (line added, out of stock, read-back, callback, escalation) is a template filled
+by code, over free LLM text, because those facts must be exact; templates add no latency and cannot hallucinate.
 
 Coverage: the full set in Hindi, English and Tamil (the demo languages; Tamil is the largest non-Hindi group);
-the opening, AI disclosure, identity question, read-back, confirmation, repeat request and closing in all 11
-languages (P0: every callable retailer hears these in its Preferred_Language). Missing keys fall back to
+the opening (greeting, AI disclosure, recording notice, how to opt out, identity question), the opt-out
+confirmation and acknowledgement, the silence re-prompts, read-back, confirmation, repeat request and closing in
+all 11 languages (P0: every callable retailer hears these in its Preferred_Language). Missing keys fall back to
 English and are flagged, so the gap is visible, never silent. Native-speaker listen tests are a user action.
 
 Persona (the voice decides the grammar): the agent's spoken name and grammatical gender come from the active
@@ -24,7 +24,7 @@ Only speaker-agreeing words carry a marker. Words that agree with another noun s
 with "call". First-person verbs in Tamil, Telugu, Malayalam, Bengali, Odia, Assamese and English carry no gender,
 so those lines need no marker (only the classifiers above). The marker forms for Kannada, Marathi, Gujarati and
 Assamese still need the native-speaker listen test (a user action) before they are called final.
-REQ: FR-03, CS05, C-1, E35, E36.
+REQ: FR-03, CS05, C-1, C-3, E12, E31, E35, E36, E44, E58.
 """
 
 from __future__ import annotations
@@ -39,12 +39,29 @@ LANGUAGE_CODES = {"Hindi": "hi-IN", "English": "en-IN", "Tamil": "ta-IN", "Telug
 T: dict[str, dict[str, str]] = {
     "hi-IN": {
         "what_to_change": "क्या बदलना है?",
+        # Silence ladder (E31): two re-prompts, then a callback and a polite close; gender only in "करूँगी/करूँगा".
+        "silence_1": "हेलो? क्या आपको मेरी आवाज़ आ रही है?",
+        "silence_2": "हेलो, क्या आप line पर हैं?",
+        "purpose_retry": "क्या दो मिनट बात कर सकते हैं?",
+        "silence_end": "लगता है अभी बात नहीं हो पा रही। मैं थोड़ी देर बाद फिर call करूँ⟪गी|गा⟫। धन्यवाद!",
+        "intent_after_refusal": "पहले आपने मना किया था। तो क्या आज का order लिख लूँ?",
+        "intent_after_refusal_line": "पहले आपने मना किया था। तो {name} के {qty} {unit} भेज दूँ?",
+        "stock_full_check": "आपने बताया था कि {name} का stock भरा है। फिर भी {qty} {unit} भेज दूँ?",
+        "repeat_all": "पिछली बार के हिसाब से: {lines}। यही भेज दूँ?",
+        "repeat_all_oos": "{name} अभी stock में नहीं है।",
+        "repeat_all_limited": "{name} के stock में {available} ही हैं।",
+        "repeat_all_added": "ठीक है, ये {n} items लिख लिए।",
+        "repeat_all_none": "पिछली बार वाले products अभी stock में नहीं हैं। आज क्या भेजना है?",
+        "resume_offer": "पिछली call बीच में कट गई थी। तब order में था: {lines}। इसी से आगे बढ़ें?",
+        "resume_done": "ठीक है, वो order वापस जोड़ दिया।",
+        "resume_fresh": "ठीक है, नए सिरे से शुरू करते हैं।",
         "dnc_confirm": "आपको आगे से call न करें, सही समझा?",
         "continue_order": "आज का order ले लूँ?",
         "language_switched": "ठीक है, हिंदी में बात करते हैं।",
         # "बोल/बात कर ⟪रही|रहा⟫ हूँ" agree with the speaker; "record हो रही है" agrees with "call" and never changes.
         "opening": "नमस्ते! मैं Marico की ओर से {agent} बोल ⟪रही|रहा⟫ हूँ, एक AI assistant। यह call quality के लिए "
-                   "record हो रही है। क्या मैं {shop}, {city} से बात कर ⟪रही|रहा⟫ हूँ?",
+                   "record हो रही है; ऐसी calls नहीं चाहिए तो कभी भी बता दीजिए। क्या मैं {shop}, {city} से बात कर ⟪रही|रहा⟫ "
+                   "हूँ?",
         "identity_retry": "माफ़ कीजिए, क्या यह {shop} है?",
         "wrong_party": "कोई बात नहीं, परेशानी के लिए माफ़ कीजिए। धन्यवाद!",
         "purpose": "धन्यवाद! {name} शायद खत्म होने वाला होगा, पिछली बार {last} लिए थे, {days} दिन हो गए। "
@@ -107,11 +124,26 @@ T: dict[str, dict[str, str]] = {
     },
     "en-IN": {
         "what_to_change": "What should I change?",
+        "silence_1": "Hello? Can you hear me?",
+        "silence_2": "Hello, are you still on the line?",
+        "purpose_retry": "Can we talk for two minutes?",
+        "silence_end": "It seems we can't talk right now. I'll call back a little later. Thank you!",
+        "intent_after_refusal": "Earlier you said no. So shall I take today's order?",
+        "intent_after_refusal_line": "Earlier you said no. So shall I send {qty} {unit} of {name}?",
+        "stock_full_check": "You mentioned {name} is well stocked. Shall I still send {qty} {unit}?",
+        "repeat_all": "Going by your last orders: {lines}. Shall I send these?",
+        "repeat_all_oos": "{name} is out of stock right now.",
+        "repeat_all_limited": "Only {available} of {name} are in stock.",
+        "repeat_all_added": "Okay, I've added those {n} items.",
+        "repeat_all_none": "The products from your last orders are out of stock right now. What would you like today?",
+        "resume_offer": "Our last call got cut off. The order then had: {lines}. Shall we continue with it?",
+        "resume_done": "Okay, I've put that order back.",
+        "resume_fresh": "Okay, let's start afresh.",
         "dnc_confirm": "Shall we stop calling you? Did I understand correctly?",
         "continue_order": "Shall I take today's order?",
         "language_switched": "Sure, let's continue in English.",
-        "opening": "Hello! This is {agent}, an AI assistant calling from Marico. This call is recorded for quality. "
-                   "Am I speaking with {shop}, {city}?",
+        "opening": "Hello! This is {agent}, an AI assistant calling from Marico. This call is recorded for quality; "
+                   "if you'd rather not get these calls, just tell me at any time. Am I speaking with {shop}, {city}?",
         "identity_retry": "Sorry, is this {shop}?",
         "wrong_party": "No problem, sorry for the trouble. Thank you!",
         "purpose": "Thank you! Your {name} may be running low: last time you took {last}, {days} days ago. "
@@ -175,12 +207,28 @@ T: dict[str, dict[str, str]] = {
     },
     "ta-IN": {
         "what_to_change": "என்ன மாற்ற வேண்டும்?",
+        "silence_1": "ஹலோ? என் குரல் கேட்கிறதா?",
+        "silence_2": "ஹலோ, line-இல் இருக்கிறீர்களா?",
+        "purpose_retry": "இரண்டு நிமிடம் பேசலாமா?",
+        "silence_end": "இப்போது பேச முடியவில்லை போலிருக்கிறது. சிறிது நேரம் கழித்து மீண்டும் call செய்கிறேன். நன்றி!",
+        "intent_after_refusal": "முன்பு வேண்டாம் என்றீர்கள். அப்போ இன்றைய order எடுக்கட்டுமா?",
+        "intent_after_refusal_line": "முன்பு வேண்டாம் என்றீர்கள். அப்போ {name} {qty} {unit} அனுப்பட்டுமா?",
+        "stock_full_check": "{name} stock நிறைய இருக்கிறது என்றீர்கள். இருந்தாலும் {qty} {unit} அனுப்பட்டுமா?",
+        "repeat_all": "போன முறைப்படி: {lines}. இதையே அனுப்பட்டுமா?",
+        "repeat_all_oos": "{name} இப்போது stock-இல் இல்லை.",
+        "repeat_all_limited": "{name} stock-இல் {available} மட்டுமே உள்ளது.",
+        "repeat_all_added": "சரி, இந்த {n} items சேர்த்துவிட்டேன்.",
+        "repeat_all_none": "போன முறை வாங்கிய பொருட்கள் இப்போது stock-இல் இல்லை. இன்று என்ன அனுப்பட்டும்?",
+        "resume_offer": "போன call இடையில் துண்டிக்கப்பட்டது. அப்போது order-இல் இருந்தது: {lines}. அதிலிருந்தே தொடரலாமா?",
+        "resume_done": "சரி, அந்த order-ஐ மீண்டும் சேர்த்துவிட்டேன்.",
+        "resume_fresh": "சரி, புதிதாகத் தொடங்கலாம்.",
         "dnc_confirm": "இனி call செய்ய வேண்டாமா, சரியாகப் புரிந்தேனா?",
         "continue_order": "இன்றைய order எடுக்கட்டுமா?",
         "language_switched": "சரி, தமிழில் பேசலாம்.",
         # Tamil first-person verbs (-ஏன்) carry no gender, so Tamil lines need no ⟪f|m⟫ marker.
         "opening": "வணக்கம்! நான் Marico-விலிருந்து {agent} பேசுகிறேன், ஒரு AI assistant. இந்த call quality-க்காக "
-                   "record செய்யப்படுகிறது. நான் {shop}, {city}-உடன் பேசுகிறேனா?",
+                   "record செய்யப்படுகிறது; இதுபோன்ற call வேண்டாம் என்றால் எப்போது வேண்டுமானாலும் சொல்லுங்கள். நான் {shop}, "
+                   "{city}-உடன் பேசுகிறேனா?",
         "identity_retry": "மன்னிக்கவும், இது {shop} தானா?",
         "wrong_party": "பரவாயில்லை, தொந்தரவுக்கு மன்னிக்கவும். நன்றி!",
         "purpose": "நன்றி! {name} தீர்ந்திருக்கலாம்; போன முறை {last} வாங்கினீர்கள், {days} நாள் ஆகிறது. இரண்டு "
@@ -245,7 +293,7 @@ T: dict[str, dict[str, str]] = {
     },
     "te-IN": {
         "opening": "నమస్కారం! నేను Marico నుండి {agent} మాట్లాడుతున్నాను, ఒక AI assistant. ఈ call quality కోసం record "
-                   "అవుతోంది. నేను {shop}, {city} తో మాట్లాడుతున్నానా?",
+                   "అవుతోంది; ఇలాంటి calls వద్దనుకుంటే ఎప్పుడైనా చెప్పండి. నేను {shop}, {city} తో మాట్లాడుతున్నానా?",
         "identity_retry": "క్షమించండి, ఇది {shop} నా?",
         "readback_intro": "Order ఒకసారి confirm చేసుకుంటాను:",
         "readback_line": "{name}, {qty} {unit}",
@@ -255,11 +303,17 @@ T: dict[str, dict[str, str]] = {
         "closing": "ధన్యవాదాలు, మీ రోజు శుభంగా ఉండాలి!",
         "ask_order": "ఈరోజు ఏమి పంపమంటారు?",
         "line_added": "{name}, {qty} {unit}, సరే.",
+        "dnc_confirm": "ఇకపై మీకు call చేయవద్దా, సరిగ్గా అర్థం చేసుకున్నానా?",
+        "dnc_ack": "అర్థమైంది. ఇకపై మీకు call చేయము. ధన్యవాదాలు.",
+        "silence_1": "హలో? నా మాట వినిపిస్తోందా?",
+        "silence_2": "హలో, line లో ఉన్నారా?",
+        "silence_end": "ఇప్పుడు మాట్లాడటం కుదరడం లేదు అనిపిస్తోంది. కాసేపట్లో మళ్ళీ call చేస్తాను. ధన్యవాదాలు!",
     },
     "kn-IN": {
         # Kannada verbs here are gender-neutral, but the person classifier is not: ಒಬ್ಬಳು (a woman), ಒಬ್ಬ (a man).
         "opening": "ನಮಸ್ಕಾರ! ನಾನು Marico ಕಡೆಯಿಂದ {agent} ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ, ⟪ಒಬ್ಬಳು|ಒಬ್ಬ⟫ AI assistant. ಈ call quality "
-                   "ಗಾಗಿ record ಆಗುತ್ತಿದೆ. ನಾನು {shop}, {city} ಜೊತೆ ಮಾತನಾಡುತ್ತಿದ್ದೇನೆಯೇ?",
+                   "ಗಾಗಿ record ಆಗುತ್ತಿದೆ; ಇಂತಹ calls ಬೇಡವಾದರೆ ಯಾವಾಗ ಬೇಕಾದರೂ ಹೇಳಿ. ನಾನು {shop}, {city} ಜೊತೆ "
+                   "ಮಾತನಾಡುತ್ತಿದ್ದೇನೆಯೇ?",
         "identity_retry": "ಕ್ಷಮಿಸಿ, ಇದು {shop} ಅಲ್ಲವೇ?",
         "readback_intro": "Order ಅನ್ನು ಒಮ್ಮೆ confirm ಮಾಡಿಕೊಳ್ಳುತ್ತೇನೆ:",
         "readback_line": "{name}, {qty} {unit}",
@@ -269,10 +323,16 @@ T: dict[str, dict[str, str]] = {
         "closing": "ಧನ್ಯವಾದಗಳು, ನಿಮ್ಮ ದಿನ ಶುಭವಾಗಲಿ!",
         "ask_order": "ಇವತ್ತು ಏನು ಕಳುಹಿಸಲಿ?",
         "line_added": "{name}, {qty} {unit}, ಸರಿ.",
+        "dnc_confirm": "ಇನ್ನು ಮುಂದೆ call ಮಾಡಬಾರದೇ, ಸರಿಯಾಗಿ ಅರ್ಥಮಾಡಿಕೊಂಡೆನೇ?",
+        "dnc_ack": "ಅರ್ಥವಾಯಿತು. ಇನ್ನು ಮುಂದೆ ನಿಮಗೆ call ಮಾಡುವುದಿಲ್ಲ. ಧನ್ಯವಾದಗಳು.",
+        "silence_1": "ಹಲೋ? ನನ್ನ ಧ್ವನಿ ಕೇಳಿಸುತ್ತಿದೆಯೇ?",
+        "silence_2": "ಹಲೋ, line ನಲ್ಲಿ ಇದ್ದೀರಾ?",
+        "silence_end": "ಈಗ ಮಾತನಾಡಲು ಆಗುತ್ತಿಲ್ಲ ಅನಿಸುತ್ತದೆ. ಸ್ವಲ್ಪ ಸಮಯದ ನಂತರ ಮತ್ತೆ call ಮಾಡುತ್ತೇನೆ. ಧನ್ಯವಾದಗಳು!",
     },
     "ml-IN": {
         "opening": "നമസ്കാരം! ഞാൻ Marico-യിൽ നിന്ന് {agent} ആണ് സംസാരിക്കുന്നത്, ഒരു AI assistant. ഈ call quality-ക്കായി "
-                   "record ചെയ്യുന്നുണ്ട്. ഞാൻ {shop}, {city}-യുമായാണോ സംസാരിക്കുന്നത്?",
+                   "record ചെയ്യുന്നുണ്ട്; ഇത്തരം calls വേണ്ടെങ്കിൽ എപ്പോൾ വേണമെങ്കിലും പറയാം. ഞാൻ {shop}, {city}-യുമായാണോ "
+                   "സംസാരിക്കുന്നത്?",
         "identity_retry": "ക്ഷമിക്കണം, ഇത് {shop} ആണോ?",
         "readback_intro": "Order ഒന്ന് confirm ചെയ്യട്ടെ:",
         "readback_line": "{name}, {qty} {unit}",
@@ -282,11 +342,16 @@ T: dict[str, dict[str, str]] = {
         "closing": "നന്ദി, നല്ല ദിവസം ആശംസിക്കുന്നു!",
         "ask_order": "ഇന്ന് എന്താണ് അയയ്ക്കേണ്ടത്?",
         "line_added": "{name}, {qty} {unit}, ശരി.",
+        "dnc_confirm": "ഇനി call ചെയ്യരുത് എന്നാണോ, ഞാൻ ശരിയായി മനസ്സിലാക്കിയോ?",
+        "dnc_ack": "മനസ്സിലായി. ഇനി നിങ്ങളെ call ചെയ്യില്ല. നന്ദി.",
+        "silence_1": "ഹലോ? എന്റെ ശബ്ദം കേൾക്കുന്നുണ്ടോ?",
+        "silence_2": "ഹലോ, line-ൽ ഉണ്ടോ?",
+        "silence_end": "ഇപ്പോൾ സംസാരിക്കാൻ കഴിയുന്നില്ലെന്ന് തോന്നുന്നു. കുറച്ചു കഴിഞ്ഞ് വീണ്ടും call ചെയ്യാം. നന്ദി!",
     },
     "mr-IN": {
         # "बोलत आहे" is gender-neutral; the first-person present "करते/करतो" is not, so it carries a marker.
-        "opening": "नमस्कार! मी Marico कडून {agent} बोलत आहे, एक AI assistant. हा call quality साठी record होत आहे. मी "
-                   "{shop}, {city} शी बोलत आहे का?",
+        "opening": "नमस्कार! मी Marico कडून {agent} बोलत आहे, एक AI assistant. हा call quality साठी record होत आहे; "
+                   "असे calls नको असतील तर कधीही सांगा. मी {shop}, {city} शी बोलत आहे का?",
         "identity_retry": "माफ करा, हे {shop} आहे का?",
         "readback_intro": "Order एकदा confirm कर⟪ते|तो⟫:",
         "readback_line": "{name}, {qty} {unit}",
@@ -296,11 +361,16 @@ T: dict[str, dict[str, str]] = {
         "closing": "धन्यवाद, तुमचा दिवस शुभ जावो!",
         "ask_order": "आज काय पाठवू?",
         "line_added": "{name}, {qty} {unit}, ठीक आहे.",
+        "dnc_confirm": "यापुढे call करू नये, बरोबर समजलं का?",
+        "dnc_ack": "समजलं. यापुढे तुम्हाला call करणार नाही. धन्यवाद.",
+        "silence_1": "हॅलो? माझा आवाज ऐकू येतोय का?",
+        "silence_2": "हॅलो, तुम्ही line वर आहात का?",
+        "silence_end": "आत्ता बोलणं होत नाहीये असं दिसतंय. थोड्या वेळाने पुन्हा call करेन. धन्यवाद!",
     },
     "gu-IN": {
         # "record થઈ રહ્યો છે" agrees with "call" (unchanged); "વાત કરી ⟪રહી|રહ્યો⟫ છું" agrees with the speaker.
         "opening": "નમસ્તે! હું Marico તરફથી {agent} બોલું છું, એક AI assistant. આ call quality માટે record થઈ રહ્યો "
-                   "છે. શું હું {shop}, {city} સાથે વાત કરી ⟪રહી|રહ્યો⟫ છું?",
+                   "છે; આવા calls ન જોઈતા હોય તો ક્યારેય પણ કહી દેજો. શું હું {shop}, {city} સાથે વાત કરી ⟪રહી|રહ્યો⟫ છું?",
         "identity_retry": "માફ કરશો, શું આ {shop} છે?",
         "readback_intro": "Order એક વાર confirm કરી લઉં:",
         "readback_line": "{name}, {qty} {unit}",
@@ -310,10 +380,15 @@ T: dict[str, dict[str, str]] = {
         "closing": "આભાર, તમારો દિવસ શુભ રહે!",
         "ask_order": "આજે શું મોકલું?",
         "line_added": "{name}, {qty} {unit}, બરાબર.",
+        "dnc_confirm": "હવે પછી call ન કરીએ, બરાબર સમજ્યું?",
+        "dnc_ack": "સમજાઈ ગયું. હવે પછી તમને call નહીં કરીએ. આભાર.",
+        "silence_1": "હેલો? મારો અવાજ સંભળાય છે?",
+        "silence_2": "હેલો, તમે line પર છો?",
+        "silence_end": "અત્યારે વાત થઈ શકતી નથી એવું લાગે છે. થોડી વાર પછી ફરી call કરીશ. આભાર!",
     },
     "bn-IN": {
-        "opening": "নমস্কার! আমি Marico থেকে {agent} বলছি, একজন AI assistant। এই call quality-র জন্য record হচ্ছে। আমি "
-                   "কি {shop}, {city}-র সঙ্গে কথা বলছি?",
+        "opening": "নমস্কার! আমি Marico থেকে {agent} বলছি, একজন AI assistant। এই call quality-র জন্য record হচ্ছে; "
+                   "এমন call না চাইলে যেকোনো সময় বলে দেবেন। আমি কি {shop}, {city}-র সঙ্গে কথা বলছি?",
         "identity_retry": "মাফ করবেন, এটা কি {shop}?",
         "readback_intro": "Order একবার confirm করে নিই:",
         "readback_line": "{name}, {qty} {unit}",
@@ -323,10 +398,15 @@ T: dict[str, dict[str, str]] = {
         "closing": "ধন্যবাদ, আপনার দিন ভালো কাটুক!",
         "ask_order": "আজ কী পাঠাব?",
         "line_added": "{name}, {qty} {unit}, ঠিক আছে।",
+        "dnc_confirm": "আর call করব না, ঠিক বুঝেছি তো?",
+        "dnc_ack": "বুঝেছি। আর আপনাকে call করব না। ধন্যবাদ।",
+        "silence_1": "হ্যালো? আমার কথা শুনতে পাচ্ছেন?",
+        "silence_2": "হ্যালো, আপনি কি line-এ আছেন?",
+        "silence_end": "মনে হচ্ছে এখন কথা বলা যাচ্ছে না। একটু পরে আবার call করব। ধন্যবাদ!",
     },
     "od-IN": {
-        "opening": "ନମସ୍କାର! ମୁଁ Marico ତରଫରୁ {agent} କହୁଛି, ଜଣେ AI assistant। ଏହି call quality ପାଇଁ record ହେଉଛି। ମୁଁ "
-                   "କ'ଣ {shop}, {city} ସହ କଥା ହେଉଛି?",
+        "opening": "ନମସ୍କାର! ମୁଁ Marico ତରଫରୁ {agent} କହୁଛି, ଜଣେ AI assistant। ଏହି call quality ପାଇଁ record ହେଉଛି; "
+                   "ଏପରି call ନ ଚାହିଁଲେ ଯେକୌଣସି ସମୟରେ କହିଦିଅନ୍ତୁ। ମୁଁ କ'ଣ {shop}, {city} ସହ କଥା ହେଉଛି?",
         "identity_retry": "କ୍ଷମା କରିବେ, ଏହା କ'ଣ {shop}?",
         "readback_intro": "Order ଥରେ confirm କରିନେଉଛି:",
         "readback_line": "{name}, {qty} {unit}",
@@ -336,11 +416,16 @@ T: dict[str, dict[str, str]] = {
         "closing": "ଧନ୍ୟବାଦ, ଆପଣଙ୍କ ଦିନ ଶୁଭ ହେଉ!",
         "ask_order": "ଆଜି କ'ଣ ପଠାଇବି?",
         "line_added": "{name}, {qty} {unit}, ଠିକ୍ ଅଛି।",
+        "dnc_confirm": "ଆଉ call କରିବୁ ନାହିଁ, ଠିକ୍ ବୁଝିଲି ତ?",
+        "dnc_ack": "ବୁଝିଗଲି। ଆଉ ଆପଣଙ୍କୁ call କରିବୁ ନାହିଁ। ଧନ୍ୟବାଦ।",
+        "silence_1": "ହେଲୋ? ମୋ କଥା ଶୁଣିପାରୁଛନ୍ତି କି?",
+        "silence_2": "ହେଲୋ, ଆପଣ line ରେ ଅଛନ୍ତି କି?",
+        "silence_end": "ଏବେ କଥା ହୋଇପାରୁନି ବୋଧେ। ଟିକେ ପରେ ପୁଣି call କରିବି। ଧନ୍ୟବାଦ!",
     },
     "as-IN": {
         # Assamese verbs carry no gender, but the person classifier does: এজনী (a woman), এজন (a man).
         "opening": "নমস্কাৰ! মই Marico ৰ পৰা {agent} কৈছোঁ, ⟪এজনী|এজন⟫ AI assistant। এই call quality ৰ বাবে record কৰা "
-                   "হৈছে। মই {shop}, {city} ৰ সৈতে কথা পাতিছোঁ নেকি?",
+                   "হৈছে; এনেকুৱা call নালাগিলে যিকোনো সময়ত কৈ দিব। মই {shop}, {city} ৰ সৈতে কথা পাতিছোঁ নেকি?",
         "identity_retry": "ক্ষমা কৰিব, এইটো {shop} নেকি?",
         "readback_intro": "Order এবাৰ confirm কৰি লওঁ:",
         "readback_line": "{name}, {qty} {unit}",
@@ -351,6 +436,11 @@ T: dict[str, dict[str, str]] = {
         "language_offer": "আমি Hindi বা English ত কথা পাতিব পাৰোঁনে?",
         "ask_order": "আজি কি পঠিয়াম?",
         "line_added": "{name}, {qty} {unit}, ঠিক আছে।",
+        "dnc_confirm": "আৰু call নকৰিম নেকি, ঠিককৈ বুজিছোঁ নে?",
+        "dnc_ack": "বুজি পালোঁ। আৰু আপোনাক call নকৰোঁ। ধন্যবাদ।",
+        "silence_1": "হেল্লো? মোৰ মাত শুনিছে নে?",
+        "silence_2": "হেল্লো, আপুনি line ত আছে নে?",
+        "silence_end": "এতিয়া কথা পতা হোৱা নাই যেন লাগিছে। অলপ পিছত আকৌ call কৰিম। ধন্যবাদ!",
     },
 }
 

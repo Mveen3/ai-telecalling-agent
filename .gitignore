@@ -1,9 +1,3 @@
-Ref_docs/*
-CLAUDE.md
-
-# --- Private working files: never commit ---
-z.txt
-
 # --- Secrets: never commit ---
 .env
 .env.*
@@ -13,7 +7,6 @@ kaggle.json
 
 # --- Local tooling ---
 .venv/
-.claude/
 __pycache__/
 *.egg-info/
 build/

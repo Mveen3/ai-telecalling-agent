@@ -6,11 +6,11 @@
  * What it must never do: fetch data, invent values, or colour text with the series colour (labels and values use
  * the text tokens; only the bars carry --chart-1).
  *
- * Decision: HTML/CSS bars over SVG or a chart library, because the data is a handful of ranked parts (call
- * outcomes, order value by language), the pages must run with no build step and offline, and HTML rows give
- * keyboard focus, screen-reader text and the table view for free.
- * Decision: ranked horizontal bars over a donut for call outcomes, because readers compare and rank the parts and
- * there can be more than six of them; one hue (sequential default) because the bars share one measure.
+ * Decision: HTML/CSS bars over SVG or a chart library, because a handful of ranked parts needs no build step, and
+ * HTML rows give keyboard focus, screen-reader text and the table view for free.
+ * Decision: ranked horizontal bars over a donut, because readers compare and rank the parts (there can be more than
+ * six); one hue, because the bars share one measure.
+ *
  * Palette check: --chart-1 passes the lightness band, chroma floor and >= 3:1 contrast on --surface in both
  * themes (validated with the dataviz palette validator; light #00897b on #fffcf6, dark #25a896 on #131a2e).
  */
@@ -92,6 +92,7 @@ export function rankedBars(opts) {
     h("span.rb-track", null,
       h("span.rb-bar", { class: grow ? "rb-anim" : null, style: { "--v": max ? r.value / max : 0 } }),
       h("span.rb-value", null, format(r.value))));
+    // Fill the tooltip for this bar and place it at the bar's tip.
     const show = () => {
       mount(tip, h("b", null, format(r.value)), h("span", null, r.label),
         h("span.faint", null, `${fmtPct(share)} of ${opts.shareOf || "total"}`), r.detail ? h("span.faint", null, r.detail) : null);
@@ -102,6 +103,7 @@ export function rankedBars(opts) {
       tip.style.left = `${Math.max(0, b.right - host.left + 12)}px`;
       tip.style.top = `${b.top - host.top + b.height / 2}px`;
     };
+    // Hide the tooltip when the pointer or focus leaves the row.
     const hide = () => tip.classList.remove("show");
     row.addEventListener("pointerenter", show);
     row.addEventListener("pointerleave", hide);

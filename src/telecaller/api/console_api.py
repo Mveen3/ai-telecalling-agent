@@ -1,4 +1,4 @@
-"""The console and mock-OMS API as one router, plus a standalone app (milestone M6; decisions D15, D17).
+"""The console and mock-OMS API as one router, plus a standalone app (decisions D15, D17).
 
 The hosted demo serves this router inside ``telecaller.web.main`` (pages, sign-in, live phone calls)::
 
@@ -27,11 +27,10 @@ HTTP 401 otherwise); with no passcode the routes are open and behave exactly as 
 What this module must never do: hold conversation logic (the dialogue engine decides every step) or reach the
 network (the OMS is a local mock).
 
-Decision: FastAPI + a static HTML/JS page over a React build, because one process serves the API and the page,
-evaluators can open it without tooling, and the agent's correctness matters more than UI polish.
-Decision: an ``APIRouter`` that the web app includes, over the web app mounting or mutating this module's ``app``,
-because a router can be included into any number of fresh apps (one per test) without duplicate routes, and the
-standalone ``app`` keeps working for scripts.
+Decision: FastAPI + a static HTML/JS page over a React build, because one process serves the API and the page, it
+opens in any browser without tooling, and a working agent matters more than UI polish.
+Decision: an ``APIRouter`` that the web app includes, over mutating this module's ``app``, because a router can be
+included into fresh apps (one per test) without duplicate routes, and the standalone ``app`` still serves scripts.
 REQ: FR-11, FC-09, FC-11, FC-12, DL-A, E60, E62, I6.
 """
 
@@ -48,12 +47,13 @@ from typing import TYPE_CHECKING, Any
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from telecaller import __version__
 from telecaller.config import load_settings
 from telecaller.data.repository import SQLiteRepository
 from telecaller.dialogue.engine import DialogueEngine, Session
 from telecaller.dialogue.snapshot import call_snapshot
 from telecaller.domain.outcomes import Order
-from telecaller.domain.planner import plan_window
+from telecaller.domain.planner import override_flags, plan_window, precall_check
 from telecaller.web.auth import require_marico
 from telecaller.web.events import call_summary
 
@@ -227,7 +227,7 @@ def escalations() -> list[dict[str, Any]]:
 
 
 class ReviewAction(BaseModel):
-    """A reviewer's action on an escalation (E62)."""
+    """A sales-ops action on an escalation (E62): assign, resolve or close."""
 
     action: str  # assign | resolve | close
     actor: str
@@ -238,7 +238,7 @@ class ReviewAction(BaseModel):
 def act(record_id: int, body: ReviewAction, request: Request) -> dict[str, Any]:
     """Assign, resolve or close an escalation; every action is recorded with who and when (E62).
 
-    Inside the web app, every open console is told to refetch the queue (``records.changed``), so two reviewers
+    Inside the web app, every open console is told to refetch the queue (``records.changed``), so two people
     never work from a stale list.
 
     Args:
@@ -298,9 +298,11 @@ def kpis() -> dict[str, Any]:
 
 # ------------------------------------------------------------------------------------------ console text calls
 class TextCallStart(BaseModel):
-    """Optional body of "start a text call": the agent voice preset, which sets the agent's name and gender."""
+    """Optional body of "start a text call": the agent voice preset (name and gender) and the warning override."""
 
     voice: str | None = Field(default=None, max_length=32)
+    # True after the operator saw the pre-call warnings and chose "Call anyway" (E03; recorded as audit flags).
+    override: bool = False
 
 
 class Utterance(BaseModel):
@@ -316,16 +318,20 @@ def start_text_call(retailer_id: str, request: Request, body: TextCallStart | No
     Args:
         retailer_id: Retailer to call (by ID only).
         request: The request (finds the live hub).
-        body: Optional ``{"voice": "sanchita" | "aditya"}``; no body means the configured default voice.
+        body: Optional ``{"voice": "sanchita" | "aditya", "override": bool}``; no body means the default voice and
+            no override.
 
     Returns:
-        The call ID, the opening line, phase, language, voice, agent name and the ``snapshot`` (``call.started``).
+        The call ID, the opening line, phase, language, voice, agent name, ``audit_flags`` and the ``snapshot``
+        (``call.started``).
 
     Raises:
-        HTTPException: 403 for a do-not-call retailer (E02, CS16), 404 for an unknown retailer, 422 for an unknown
-            voice (``{"reason": "unknown_voice"}``).
+        HTTPException: 403 for a do-not-call retailer (E02, CS16) or outside calling hours, 404 for an unknown
+            retailer, 409 ``precall_warning`` with ``warnings`` (outside the preferred window, a call within two days:
+            E03) unless ``override`` is set, 422 for an unknown voice (``{"reason": "unknown_voice"}``).
     """
     voice = body.voice if body is not None else None
+    override = bool(body.override) if body is not None else False
     # Decision: refuse an unknown voice with 422 over the engine's silent fall-back to the default voice, because
     # the console asked for a specific agent persona and should learn that it does not exist.
     if voice is not None and voice not in SETTINGS.tts.voices:
@@ -334,8 +340,15 @@ def start_text_call(retailer_id: str, request: Request, body: TextCallStart | No
         REPO.retailer(retailer_id)
     except KeyError as exc:
         raise HTTPException(404, detail={"reason": "unknown_retailer"}) from exc
+    check = precall_check(REPO, SETTINGS, retailer_id, ENGINE.clock())
+    if REPO.is_do_not_call(retailer_id):
+        raise HTTPException(403, f"{retailer_id} is on the do-not-call list")
+    if not check["allowed"]:
+        raise HTTPException(403, detail={"reason": check["blocked"][0]["code"], "blocked": check["blocked"]})
+    if check["warnings"] and not override:
+        raise HTTPException(409, detail={"reason": "precall_warning", "warnings": check["warnings"]})
     try:
-        sess, reply = ENGINE.start(retailer_id, voice=voice)
+        sess, reply = ENGINE.start(retailer_id, voice=voice, audit_flags=override_flags(check))
     except PermissionError as exc:
         raise HTTPException(403, str(exc)) from exc
     TEXT_CALLS[sess.call_id] = TextCall(sess)
@@ -344,7 +357,8 @@ def start_text_call(retailer_id: str, request: Request, body: TextCallStart | No
     snapshot = call_snapshot(REPO, sess, reply, kind="call.started")
     _publish(request, snapshot)
     return {"call_id": sess.call_id, "agent": reply.text, "phase": reply.phase, "language": reply.language,
-            "voice": sess.voice_id, "agent_name": sess.agent_name, "snapshot": snapshot}
+            "voice": sess.voice_id, "agent_name": sess.agent_name, "audit_flags": sess.audit_flags,
+            "snapshot": snapshot}
 
 
 @router.post("/api/text-call/{retailer_id}/{call_id}")
@@ -415,5 +429,5 @@ async def reset(request: Request) -> dict[str, str]:
 
 
 #: The API on its own (no pages, no live calls), for tests and scripts.
-app = FastAPI(title="Marico GT telecalling: mock OMS and ops console API", version="0.2.0")
+app = FastAPI(title="Marico GT telecalling: mock OMS and ops console API", version=__version__)
 app.include_router(router)

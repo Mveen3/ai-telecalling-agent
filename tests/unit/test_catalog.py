@@ -1,4 +1,4 @@
-"""SKU resolver: every ambiguity set, brand near-misses and the Saffola Gold rule (milestone M2).
+"""SKU resolver: every ambiguity set, brand near-misses and the Saffola Gold rule.
 
 REQ: FC-03, CS12, E14, E18, I3, D21.
 """
@@ -84,7 +84,7 @@ def test_D21_saffola_gold_default_only_for_single_pack_buyers(repo: SQLiteReposi
     assert (r22.sku, r22.needs_readback) == ("P007", True)
 
 
-def test_context_reference_resolves_offered_alternative(repo: SQLiteRepository) -> None:
+def test_D21_context_reference_resolves_offered_alternative(repo: SQLiteRepository) -> None:
     """After the agent offers Parachute 200 ml for an out-of-stock 500 ml, "haan 200 ml wala" is P002."""
     r = resolve_sku(repo, "haan, 200 ml wala de do", retailer_id="R059", context_sku="P002")
     assert (r.status, r.sku) == ("RESOLVED", "P002")

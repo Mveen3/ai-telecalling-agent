@@ -189,7 +189,9 @@ function partials(text) {
  */
 function playScript(call, sink) {
   let t = FAST ? 50 : 300;
+  // Schedule a step of the scripted call (timers are kept so a hang-up can cancel them).
   const at = (ms, fn) => call.timers.push(setTimeout(fn, ms));
+  // Plausible per-turn timings for the preview's latency figures.
   const latency = () => ({ turn_s: Number((0.62 + Math.random() * 0.5).toFixed(2)), stt_s: 0.31, tts_first_audio_s: 0.28 });
   call.snaps.forEach((snap, i) => {
     if (i > 0 && snap.user && snap.user.text) {

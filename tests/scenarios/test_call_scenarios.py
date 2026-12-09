@@ -20,7 +20,14 @@ OPEN = ["haan ji", "haan boliye"]
 
 
 def lines(sess) -> dict[str, int]:
-    """Cart lines as {sku: qty}."""
+    """Cart lines as {sku: qty}.
+
+    Args:
+        sess: The call session.
+
+    Returns:
+        Each cart line's SKU mapped to its quantity.
+    """
     return {k: v.quantity for k, v in sess.cart.lines.items()}
 
 
@@ -126,7 +133,15 @@ def test_CS14_one_relevant_cross_sell_non_pushy(call, repo) -> None:
 
 
 def offered(repo: SQLiteRepository, sess) -> list[tuple[str, str, str]]:
-    """The suggestions the agent made in a call, as (sku, kind, reason) of each "offered" RecommendationEvent."""
+    """The suggestions the agent made in a call, as (sku, kind, reason) of each "offered" RecommendationEvent.
+
+    Args:
+        repo: The test repository.
+        sess: The call session.
+
+    Returns:
+        One (sku_id, kind, reason_code) tuple per suggestion, in the order made.
+    """
     return [(r["sku_id"], r["kind"], r["reason_code"]) for r in kinds(repo, sess).get("RecommendationEvent", [])
             if r["outcome"] == "offered"]
 
@@ -137,7 +152,7 @@ def test_CS14_at_most_one_offer_after_bas(call, repo, answer: str) -> None:
 
     R064 orders Parachute 500 ml and says "bas": the only suggestion is the history-backed Saffola Gold 1 L (P006,
     HISTORY_DUE_OTHER_CATEGORY). "nahi" goes straight to the read-back with no second pitch; "haan" adds 13 and also
-    goes to the read-back. Previously a repeat suggestion came first and a "no" to it was followed by the cross-sell.
+    goes to the read-back.
     REQ: CS14, FR-07, FR-08; D12.
     """
     sess, rs = call("R064", OPEN + ["Parachute 500 ml ke 10", "bas", answer, "haan"])
@@ -150,13 +165,13 @@ def test_CS14_at_most_one_offer_after_bas(call, repo, answer: str) -> None:
     assert [(ln["sku_id"], ln["quantity_units"]) for ln in repo.orders("R064")[0]["lines"]] == expected
 
 
-def test_purpose_sku_not_repitched(call, repo, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_CS14_purpose_sku_not_repitched(call, repo, monkeypatch: pytest.MonkeyPatch) -> None:
     """The purpose line's SKU is never re-pitched with the same sentence; a declined fallback goes to the read-back.
 
     R064's purpose line names its top due SKU, Parachute Coconut Oil 1 litre (P003). With no cross-sell candidate
     (forced here), the single suggestion after "bas" is the next due SKU of today's brands or categories, never
-    P003, and its "nahi" goes straight to the read-back. Previously the replenishment template re-pitched P003 with
-    nearly the purpose sentence ("... may be running low, last time 9, 21 days ago").
+    P003, and its "nahi" goes straight to the read-back. This guards against re-pitching P003 with nearly the
+    purpose sentence ("... may be running low, last time 9, 21 days ago").
     REQ: CS14, FR-07; D12.
     """
     monkeypatch.setattr(recommender, "cross_sell_candidates", lambda *args, **kwargs: [])
@@ -169,7 +184,7 @@ def test_purpose_sku_not_repitched(call, repo, monkeypatch: pytest.MonkeyPatch) 
     assert len({r.text for r in rs}) == len(rs)  # no agent reply is said twice
 
 
-def test_second_done_signal_goes_straight_to_read_back(call, repo) -> None:
+def test_CS14_second_done_signal_goes_straight_to_read_back(call, repo) -> None:
     """A later "bas" in the same call earns no further suggestion: the agent reads back at once.
 
     R064 hears the single cross-sell after its first "bas", orders Nihar instead, then says "bas" again: the reply

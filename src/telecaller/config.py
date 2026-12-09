@@ -51,6 +51,8 @@ class BusinessSettings(BaseModel):
     peer_min_adoption: float = 0.6
     peer_min_lift_over_base: float = 0.10
     retry_gap_min: int = 30
+    # Automatic retries (dropped call, no answer) per retailer per day before a person takes over (E31, E44).
+    max_auto_retries: int = Field(2, ge=0)
     weekly_attempt_cap: int = 6
     min_days_between_calls: int = 2
     stock_hold_ttl_seconds: int = 900
@@ -63,6 +65,8 @@ class UnderstandingSettings(BaseModel):
     max_unclear_streak: int = 3
     low_language_confidence: float = 0.8
     weak_sku_match_score: int = 80
+    # Re-prompts after silence before the agent books a retry and ends the call (E31).
+    max_silence_reprompts: int = Field(2, ge=0)
 
 
 class LanguageSwitchSettings(BaseModel):
@@ -76,19 +80,41 @@ class EndpointingSettings(BaseModel):
     """Voice turn-taking settings (decision D08)."""
 
     silence_ms_webrtc: int = 300
-    # Decision: the hosted phone call (voice over WebSocket from a mobile browser) waits 450 ms, not 300 ms, because a
-    # live run with 300 ms split "Haan ji, boliye" at the comma into two turns (2026-12-09); +0.15 s per turn buys
-    # fewer cut-off sentences from people pausing mid-order on a mobile network.
+    # Decision: the hosted phone call (WebSocket from a mobile browser) waits 450 ms, over 300 ms, because 300 ms split
+    # "Haan ji, boliye" at the comma into two turns in a live run; +0.15 s per turn buys fewer cut-off sentences.
     silence_ms_ws: int = 450
     silence_ms_phone: int = 500
     completeness_wait_s: float = 0.7
+    # Seconds of silence after the agent's line ends before it re-prompts (E31).
+    # Decision: 7 s over Pipecat's 300 s idle timeout, because a silent line must get "hello, can you hear me?"
+    # within a natural pause, and three silences (about half a minute) are enough to give up and book a retry.
+    no_response_s: float = Field(7.0, gt=0)
+
+
+class SpeechFailoverSettings(BaseModel):
+    """Backup speech providers when Sarvam fails during a call (E45, ADR 0021).
+
+    Decision: Gemini for both directions (segmented speech-to-text over ``generateContent`` with inline audio, and the
+    existing Gemini TTS), over a second speech vendor, because the Gemini key already exists for the LLM; a call keeps
+    running slower (about 1.6-2.4 s per transcript in the spike) instead of falling silent.
+    Decision: ``gemini-3.1-flash-lite`` over the faster ``gemini-3.6-flash`` (p50 ~1.6 s), because 3.6 Flash twice
+    prefixed a "00:00" timestamp and once dropped a spoken quantity, while Flash-Lite kept 17/17 order entities in
+    both runs (``eval/spikes/results/gemini_stt_backup.json``); it also has its own quota, apart from the main LLM's.
+    """
+
+    enabled: bool = True
+    stt_model: str = "gemini-3.1-flash-lite"
+    stt_thinking_level: str | None = None
+    stt_timeout_s: float = Field(8.0, gt=0)
+    # No first audio this long after a line was sent to Sarvam TTS: switch to Gemini TTS and say the line again.
+    tts_timeout_s: float = Field(4.0, gt=0)
 
 
 class ModelRef(BaseModel):
     """One LLM provider/model with its per-call timeout.
 
     ``thinking_level`` applies to Gemini 3.x models only (``minimal`` | ``low`` | ``medium`` | ``high``; None keeps
-    the model's default). Gemini 3.7/3.8 Flash reject ``minimal`` (HTTP 400, measured 2026-12-09), so the
+    the model's default). Gemini 3.7/3.8 Flash reject ``minimal`` (HTTP 400, measured), so the
     lowest level a model accepts must be configured per model.
     """
 
@@ -101,9 +127,10 @@ class ModelRef(BaseModel):
 class VertexSettings(BaseModel):
     """Where Gemini runs when the backend is Vertex AI (the Google Cloud deployment).
 
-    Decision: default location ``global``. Google's model pages list ``asia-south1`` (Mumbai) for current Gemini
-    Flash models only under Provisioned Throughput and ML processing; Standard pay-as-you-go is served from the
-    ``global`` endpoint and the ``us``/``eu`` multi-regions (read 2026-12-09). ``VERTEX_LOCATION`` overrides it.
+    Decision: default location ``global``, over ``asia-south1`` (Mumbai), because Google lists Mumbai for current
+    Gemini Flash models only under Provisioned Throughput; pay-as-you-go runs on ``global`` and ``us``/``eu``.
+
+    ``VERTEX_LOCATION`` overrides it.
     """
 
     project: str | None = None
@@ -111,7 +138,7 @@ class VertexSettings(BaseModel):
 
 
 class LLMSettings(BaseModel):
-    """LLM chain (decisions D04, D05, revised 2026-12-09 by the user's decision: Gemini is the main LLM).
+    """LLM chain (decisions D24 and D05: Gemini is the main LLM, Sarvam the hedged fallback).
 
     Order: the Gemini primary; if it has not answered after ``hedge_after_s`` seconds, the Sarvam fallback is
     started in parallel and the first valid answer wins (a hedged request); when both fail the engine speaks a
@@ -153,12 +180,12 @@ class VoicePreset(BaseModel):
 
 
 class TTSSettings(BaseModel):
-    """TTS settings (decision D06, revised 2026-12-09 by the user's decision: Bulbul v4 Flash personas).
+    """TTS settings (decision D25: Sarvam Bulbul v4 Flash personas; Gemini TTS for Assamese).
 
     ``language_overrides`` maps a voice preset to per-language persona ids; it stays empty until a native-speaker
     listen test shows the chosen persona sounds wrong in a language (auditions: ``scripts/tts_audition.py``).
     Languages in ``gemini_tts_languages`` are spoken by Gemini TTS because Sarvam's ``as-IN`` is beta-gated
-    (HTTP 400 "Please request beta access to as-IN", measured 2026-12-09).
+    (HTTP 400 "Please request beta access to as-IN").
     """
 
     model: str = "bulbul:v4-flash"
@@ -244,6 +271,7 @@ class Settings(BaseModel):
     understanding: UnderstandingSettings = UnderstandingSettings()
     language_switch: LanguageSwitchSettings = LanguageSwitchSettings()
     endpointing: EndpointingSettings = EndpointingSettings()
+    speech_failover: SpeechFailoverSettings = SpeechFailoverSettings()
     llm: LLMSettings = LLMSettings()
     stt: SpeechSettings = SpeechSettings(model="saaras:v4", mode="codemix")
     tts: TTSSettings = TTSSettings()
@@ -283,9 +311,8 @@ def load_settings(path: str | None = None) -> Settings:
 
 
 #: Environment variables that may override a YAML value: name -> path in the settings tree.
-#: Decision: a short, explicit allow-list instead of a generic "SETTINGS__a__b" scheme, so a deployment can only
-#: change what is meant to differ between a laptop and Google Cloud (storage paths, LLM backend and model, the
-#: default voice) and never a business threshold.
+#: Decision: a short, explicit allow-list over a generic "SETTINGS__a__b" scheme, so a deployment can change only what
+#: differs between a laptop and Google Cloud (paths, LLM backend and model, default voice), never a business threshold.
 ENV_OVERRIDES: dict[str, tuple[str, ...]] = {
     "TELECALLER_DB_PATH": ("paths", "database"),
     "TELECALLER_OUTPUTS": ("paths", "outputs"),

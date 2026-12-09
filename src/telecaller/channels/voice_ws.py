@@ -10,17 +10,19 @@ Wire protocol (shared with ``ui/assets/retailer.js``)::
 
 Pipeline (decisions D01-D03, D06, D08)::
 
-    FastAPIWebsocketTransport in -> VADProcessor (local Silero, latency timing only) -> Sarvam saaras:v4 realtime STT
-    -> DialogueProcessor (engine) -> TTS (Bulbul v4 Flash persona | Gemini TTS for Assamese) -> transport out
+    FastAPIWebsocketTransport in -> VADProcessor (local Silero: latency timing, and the cut points of the backup STT)
+    -> STT switcher [Sarvam saaras:v4 realtime | Gemini segmented backup] -> DialogueProcessor (engine)
+    -> TTS switcher [Bulbul v4 Flash persona | Gemini TTS for Assamese and as the backup] -> transport out
 
-Decision: raw PCM over a WebSocket instead of WebRTC for the hosted demo, because Cloud Run accepts no inbound UDP;
-16-bit PCM needs no codec in the browser (an AudioWorklet plays it) and the call is short, so bandwidth
-(~32 kB/s up, ~48 kB/s down) does not matter.
+With ``GEMINI_API_KEY`` set, a Sarvam failure mid-call moves that direction to Gemini for the rest of the call (E45).
+
+Decision: raw PCM over a WebSocket, over WebRTC, for the hosted demo, because Cloud Run accepts no inbound UDP;
+PCM16 needs no codec in the browser (an AudioWorklet plays it) and ~32/48 kB/s up/down is fine for a short call.
 
 What this module owns: the serializer between those bytes and Pipecat frames, and ``run_voice_call``, which runs
 one answered call to its end and reports it. It must never publish secrets, never decide what the agent says (the
 engine does) and never leave a call slot held: every exit path stores the call log and returns or re-raises.
-REQ: FR-02, FR-03, FC-04, DL-A, S1-S6 (spoken), M5.
+REQ: FR-02, FR-03, FC-04, DL-A, S1-S6 (spoken).
 """
 
 from __future__ import annotations
@@ -53,7 +55,7 @@ from pipecat.transports.websocket.fastapi import FastAPIWebsocketParams, FastAPI
 from pipecat.workers.runner import WorkerRunner
 from starlette.websockets import WebSocket, WebSocketState
 
-from telecaller.channels.dialogue_processor import DialogueProcessor, build_stt, build_tts, call_summary
+from telecaller.channels.dialogue_processor import DialogueProcessor, build_stt_stage, build_tts, call_summary
 from telecaller.config import Settings
 from telecaller.dialogue.engine import DialogueEngine
 
@@ -69,8 +71,7 @@ class PcmJsonSerializer(FrameSerializer):
     """Frames <-> the phone's wire format: binary PCM16 audio both ways, JSON text for control messages.
 
     Decision: a small custom serializer over Pipecat's Protobuf/RTVI serializers, because the phone page is plain
-    JavaScript with no Pipecat client library: raw PCM plays through an AudioWorklet and four JSON message types
-    cover the protocol.
+    JavaScript with no Pipecat client: raw PCM plays through an AudioWorklet and four JSON message types suffice.
     """
 
     def __init__(self, *, in_rate: int = IN_RATE, out_rate: int = 24000) -> None:
@@ -186,7 +187,7 @@ def _append_jsonl(path: Any, record: dict[str, Any]) -> None:
 
 async def run_voice_call(websocket: WebSocket, *, engine: DialogueEngine, settings: Settings, retailer_id: str,
                          call_id: str, voice: str | None, on_event: Callable[[dict[str, Any]], Awaitable[None]],
-                         max_seconds: int) -> dict[str, Any]:
+                         max_seconds: int, audit_flags: list[str] | None = None) -> dict[str, Any]:
     """Run one answered call on an accepted WebSocket until it ends, publishing its events; return its summary.
 
     Ends when the agent says its closing line (``agent_closed``), the phone hangs up or disconnects
@@ -204,6 +205,7 @@ async def run_voice_call(websocket: WebSocket, *, engine: DialogueEngine, settin
         voice: Voice preset id chosen in the console (None = default).
         on_event: Async event sink (never raises).
         max_seconds: Hard limit on the call's length.
+        audit_flags: Pre-call rules the operator overrode to place this call (E03), stored on the call log.
 
     Returns:
         ``{"call_id", "outcome", "order_id", "total_inr", "duration_s", "turns", "reason"}``.
@@ -228,15 +230,17 @@ async def run_voice_call(websocket: WebSocket, *, engine: DialogueEngine, settin
     out_dir = settings.paths.resolve(settings.paths.outputs) / "voice"
     out_dir.mkdir(parents=True, exist_ok=True)
     tts = build_tts(settings, voice_id, sarvam_key=sarvam_key, gemini_key=gemini_key or None, sample_rate=out_rate)
+    stt = build_stt_stage(settings, sarvam_key, silence_ms=settings.endpointing.silence_ms_ws,
+                          gemini_key=gemini_key or None)
     dialogue = DialogueProcessor(engine, settings, retailer_id=retailer_id, channel="voice_ws", voice=voice_id,
                                  call_id=call_id, on_event=on_event, client_messages=True, tts=tts,
-                                 turns_log=out_dir / "turns.jsonl")
+                                 turns_log=out_dir / "turns.jsonl", audit_flags=audit_flags)
+    dialogue.watch_stt(stt)
     serializer = PcmJsonSerializer(in_rate=IN_RATE, out_rate=out_rate)
     transport = FastAPIWebsocketTransport(websocket, FastAPIWebsocketParams(
         audio_in_enabled=True, audio_out_enabled=True, audio_in_sample_rate=IN_RATE, audio_out_sample_rate=out_rate,
         add_wav_header=False, serializer=serializer))
-    pipeline = Pipeline([transport.input(), VADProcessor(vad_analyzer=SileroVADAnalyzer()),
-                         build_stt(settings, sarvam_key, silence_ms=settings.endpointing.silence_ms_ws),
+    pipeline = Pipeline([transport.input(), VADProcessor(vad_analyzer=SileroVADAnalyzer()), stt.processor,
                          dialogue, tts.processor, transport.output()])
     latency = UserBotLatencyObserver()
     # Decision: RTVI off, because the phone speaks this module's four-message protocol, not RTVI; the default RTVI

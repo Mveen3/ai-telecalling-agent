@@ -1,4 +1,4 @@
-"""Quantity normaliser: 50+ colloquial expressions in 10 Indian languages and English (milestone M2).
+"""Quantity normaliser: 50+ colloquial expressions in 10 Indian languages and English.
 
 REQ: FC-03, CS07, CS11, S5, E06, E07, E08, E09, E11, E13, I1, I4, I10.
 """
@@ -84,7 +84,7 @@ CASES = [
 
 
 @pytest.mark.parametrize(("text", "value", "reason"), CASES)
-def test_M2_quantity_expressions(text: str, value: int | None, reason: str | None) -> None:
+def test_FR07_quantity_expressions(text: str, value: int | None, reason: str | None) -> None:
     """Each colloquial expression parses to the expected count or to the expected clarification."""
     q = parse_quantity(text)
     assert q.value == value, (text, q)
@@ -92,8 +92,8 @@ def test_M2_quantity_expressions(text: str, value: int | None, reason: str | Non
     assert q.needs_clarification == (reason is not None)
 
 
-def test_M2_at_least_50_quantity_expressions() -> None:
-    """Milestone M2 acceptance: the table holds 50+ colloquial expressions."""
+def test_FR07_at_least_50_quantity_expressions() -> None:
+    """Acceptance: the table holds 50+ colloquial expressions."""
     assert len(CASES) >= 50
 
 
@@ -122,7 +122,7 @@ def test_I10_set_and_add_are_distinct() -> None:
     assert parse_quantity("Parachute 500 ml ke 15 bhejna").action_hint is None
 
 
-def test_pack_sizes_are_measures_not_counts() -> None:
+def test_FR07_pack_sizes_are_measures_not_counts() -> None:
     """'500 ml' is a pack size, so '500 ml ke 15' is 15, and the 500 ml is recorded as a measure."""
     q = parse_quantity("Parachute 500 ml ke 15")
     assert q.value == 15 and q.measures[0][1] == "ml" and q.measures[0][0] == 500
