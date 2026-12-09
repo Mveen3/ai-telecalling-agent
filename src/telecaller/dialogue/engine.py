@@ -95,6 +95,11 @@ class Session:
     callback_offered: bool = False
     cross_sell_offers: int = 0
     cross_sell_accepted: int = 0
+    # The SKU the purpose line named ("{name} may be running low ..."); the replenishment fallback after the
+    # retailer's "bas" skips it, so the purpose sentence is never repeated for the same SKU.
+    purpose_sku: str | None = None
+    # True once the retailer has signalled "done" and the single closing suggestion (or the read-back) was given.
+    done_offer_made: bool = False
     complaint_logged: bool = False
     outcome: str | None = None
     ended: bool = False
@@ -624,9 +629,11 @@ class DialogueEngine:
             sess.pending = None
             self._offer_outcome(sess, sku, kind, "declined")
             ack = self._say(sess, "decline_ack")
-            if kind == "replenishment":
-                nxt = self._offer_cross_sell(sess, moves) or self._read_back(sess, moves)
-            elif kind == "cross_sell":
+            if kind in ("replenishment", "cross_sell"):
+                # Decision: a declined closing suggestion goes straight to the read-back, over chaining a second
+                # suggestion (the earlier replenishment -> cross-sell chain), because both are offered only after
+                # the retailer said "bas": a second pitch after a "no" reads as pushy (the offline judge flagged it
+                # in 3 of 10 sample calls). Accept "no" the first time.
                 nxt = self._read_back(sess, moves)
             else:
                 nxt = self._ask(sess, "more", "anything_else", {}, moves)
@@ -641,8 +648,31 @@ class DialogueEngine:
         return Reply(f"{line} {nxt.text}", sess.phase, sess.language, nxt.moves, reply.events + nxt.events, nxt.end)
 
     def _next_after_capture(self, sess: Session, moves: list[str]) -> Reply:
-        """After the retailer's own list: one repeat suggestion, then one cross-sell, then the read-back."""
-        return self._offer_replenishment(sess, moves) or self._offer_cross_sell(sess, moves) \
+        """After the retailer signals "done" ("bas", "aur kuch nahi", "enough"): at most ONE more suggestion.
+
+        The suggestion is the call's single cross-sell (D12 reason tiers) when a candidate exists, otherwise the top
+        due replenishment item from today's brands or categories that the purpose line did not already name; with
+        neither, the read-back. A "no" to the suggestion goes straight to the read-back (``_on_offer``); after an
+        acceptance the usual rules apply (``_continue_after_offer``). A later "done" in the same call (e.g. the
+        retailer added a line at the read-back) goes straight to the read-back.
+
+        Args:
+            sess: The call.
+            moves: Moves taken so far this turn.
+
+        Returns:
+            The suggestion or the read-back.
+
+        REQ: FR-07, FR-08, CS14 (one relevant, non-pushy cross-sell); D12.
+        """
+        if sess.done_offer_made:
+            return self._read_back(sess, moves)
+        sess.done_offer_made = True
+        # Decision: cross-sell first, replenishment only as the fallback, over the earlier "one repeat suggestion,
+        # then one cross-sell" chain, because the retailer has just said they are done: one suggestion is the most a
+        # sales rep should add, and the cross-sell is the ranked, history-backed one (its tier 1 is a due SKU from
+        # another category), while the top due SKU of today's categories was usually the purpose line's SKU already.
+        return self._offer_cross_sell(sess, moves) or self._offer_replenishment(sess, moves) \
             or self._read_back(sess, moves)
 
     def _today(self, sess: Session) -> tuple[set[str], set[str]]:
@@ -651,7 +681,15 @@ class DialogueEngine:
         return {p.brand for p in prods}, {p.category for p in prods}
 
     def _offer_replenishment(self, sess: Session, moves: list[str]) -> Reply | None:
-        """Suggest the top due SKU from today's brands or categories not yet in the cart or offered."""
+        """Suggest the top due SKU from today's brands or categories not yet in the cart, offered or named in purpose.
+
+        Args:
+            sess: The call.
+            moves: Moves taken so far this turn.
+
+        Returns:
+            The suggestion (pending ``offer`` of kind ``replenishment``), or None when no SKU qualifies.
+        """
         if sess.phase == "REPLENISH" or not sess.cart.lines:
             return None
         sess.phase = "REPLENISH"
@@ -659,6 +697,11 @@ class DialogueEngine:
         for c in recommender.replenishment_candidates(self.repo, sess.retailer_id, self.s.business, sess.call_id):
             p = self.repo.product(c["sku"])
             if c["sku"] in sess.cart.lines or c["sku"] in sess.offered or c["suggested"] <= 0:
+                continue
+            if c["sku"] == sess.purpose_sku:
+                # Decision: skip the purpose line's SKU here, over re-pitching it, because the "recommend" template
+                # says almost the same sentence as the purpose line ("... may be running low, last time N, D days
+                # ago"); the retailer heard it once and chose not to order it.
                 continue
             if p.brand not in brands and p.category not in cats:
                 continue
@@ -847,6 +890,7 @@ class DialogueEngine:
         top = recommender.replenishment_candidates(self.repo, sess.retailer_id, self.s.business, sess.call_id)
         if top and has_template(sess.language, "purpose"):
             c = top[0]
+            sess.purpose_sku = c["sku"]  # never re-pitched with the same sentence (see _offer_replenishment)
             return self._ask(sess, "purpose", "purpose", {**self._names(sess, c["sku"]), "last": c["last"],
                                                           "days": c["days_since"]}, moves + ["acknowledge"])
         key = "purpose_generic" if has_template(sess.language, "purpose_generic") else "ask_order"

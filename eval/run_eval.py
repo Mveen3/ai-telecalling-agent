@@ -39,25 +39,25 @@ REPORT = ROOT / "docs" / "EVAL_REPORT.md"
 DEMOS: list[tuple[str, str, list[str]]] = [
     ("01_hindi_full_order_R059", "R059", ["haan ji", "haan boliye", "Parachute 500 ml ke 10 bhej do",
                                           "haan, 200 ml wala", "das", "Livon serum 50 ml ke 10", "10 nahi, 15 kar do",
-                                          "bas", "nahi", "nahi", "haan"]),
+                                          "bas", "nahi", "haan"]),
     ("02_S1_hindi_to_english_R059", "R059", ["haan ji", "haan boliye", "Livon serum 50 ml ke 10 bhej do",
                                              "Let's talk in English. Add twelve Parachute hair cream please.",
-                                             "that's all", "no", "no", "yes"]),
+                                             "that's all", "no", "yes"]),
     ("03_S2_out_of_stock_R059", "R059", ["haan ji", "haan", "Parachute 500 ml ke 10 bhej do", "haan 200 ml wala",
-                                         "8", "bas", "nahi", "nahi", "haan"]),
+                                         "8", "bas", "nahi", "haan"]),
     ("04_S3_complaint_R059", "R059", ["haan ji", "haan", "pichhli baar ka order galat aaya, 200 ml kam aaya",
                                       "nariyal tel wala", "sirf 3 mile", "nahi"]),
     ("05_S4_quantity_change_R059", "R059", ["haan ji", "haan", "Livon serum 50 ml ke 10", "10 nahi, 15 kar do",
-                                            "bas", "nahi", "nahi", "haan"]),
+                                            "bas", "nahi", "haan"]),
     ("06_S5_boxes_R059", "R059", ["haan ji", "haan", "Livon serum 50 ml ke 10 box bhej do", "12 pieces", "bas",
-                                  "nahi", "nahi", "haan"]),
+                                  "nahi", "haan"]),
     ("07_S6_refusal_callback_R059", "R059", ["haan ji", "haan", "aaj order nahi karna",
                                              "haan, kal shaam 6 baje call karna"]),
-    ("08_CS14_cross_sell_R064", "R064", ["haan ji", "haan", "Parachute 500 ml ke 10", "bas", "nahi", "haan", "haan"]),
+    ("08_CS14_cross_sell_R064", "R064", ["haan ji", "haan", "Parachute 500 ml ke 10", "bas", "haan", "haan"]),
     ("09_tamil_order_R050", "R050", ["ஆமா", "சரி", "Parachute 500 ml பத்து pieces வேணும்", "போதும்", "வேண்டாம்",
-                                     "வேண்டாம்", "ஆமா"]),
+                                     "ஆமா"]),
     ("10_CS13_stock_limit_R081", "R081", ["haan ji", "haan", "Parachute coconut oil 200 ml ke 20 bhej do", "haan",
-                                          "bas", "nahi", "nahi", "haan"]),
+                                          "bas", "nahi", "haan"]),
 ]
 
 
@@ -176,17 +176,23 @@ def write_report(suite: dict[str, list[bool]], k: int, demos: list[dict], timing
     else:
         lines += ["**Voice, listener side:** not yet measured; the browser call writes `outputs/voice/latency.jsonl` "
                   "and this report picks it up on the next run. Component measurements are in "
-                  "`docs/MODEL_SELECTION.md` (STT p50 0.46 s; LLM p50 0.32 s; the rules path adds no LLM call).", ""]
+                  "`docs/MODEL_SELECTION.md` (STT p50 0.46 s; LLM `gemini-3.6-flash` at thinking `minimal` p50 0.81 s, "
+                  "p95 0.90 s; the rules path adds no LLM call).", ""]
     lines += ["## 4. Cost per call", "",
-              "About **Rs 6.1-6.3 per 3-minute call** at introductory prices (STT Rs 1.47, LLM Rs 0.08-0.32, TTS "
-              "Rs 4.50); the derivation and assumptions are in `docs/MODEL_SELECTION.md` section 5. On the rules "
-              "path most turns make no LLM call, so the LLM share is an upper bound.", "",
+              # Decision: quote the cost estimate from docs/MODEL_SELECTION.md section 5 (one source of truth for
+              # prices and assumptions) over recomputing it here, because this script measures behaviour, not prices.
+              "About **Rs 5.69-7.19 per 3-minute call** at Gemini prices through 2026-12-31 (Rs 6.52-9.54 from "
+              "2027-01-01): STT Rs 1.47, LLM `gemini-3.6-flash` Rs 0.84 with caching (Rs 2.34 without), TTS Rs 3.38 "
+              "(Bulbul v4 Flash); no telephony. The derivation and assumptions are in `docs/MODEL_SELECTION.md` "
+              "section 5. On the rules path most turns make no LLM call, so the LLM share is an upper bound.", "",
               "## 5. Limitations", "",
               "- The scenario suite replays scripted retailers on the rules path; the LLM path is exercised only for "
               "open-ended turns and is covered by the 25-case tool-calling spike.",
               "- Speech accuracy was measured on synthetic voices (`docs/MODEL_SELECTION.md` section 4.2); real "
               "retailer audio and native-speaker listen tests are pending (user actions).",
-              "- The LLM-as-judge naturalness scoring (decision D18) is not run in this report."]
+              "- The LLM-as-judge naturalness scoring (decision D18) is a separate, paid run: `python eval/judge.py` "
+              "scores the sample transcripts and writes `outputs/eval/judge.md`; its scores are not part of this "
+              "report's pass/fail."]
     REPORT.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 

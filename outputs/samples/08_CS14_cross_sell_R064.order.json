@@ -1,8 +1,8 @@
 {
   "schema_version": "1.0",
-  "order_id": "997e884a-b0e6-40ab-9069-0ac6b6d8db2a",
-  "idempotency_key": "call-cb31a9a29f:2",
-  "call_id": "call-cb31a9a29f",
+  "order_id": "c2231615-9f69-411f-b3f1-6f26e9cc6a49",
+  "idempotency_key": "call-c8aeb87da3:2",
+  "call_id": "call-c8aeb87da3",
   "retailer_id": "R064",
   "retailer_name": "Mahalaxmi Agency",
   "distributor_id": "D007",
@@ -44,7 +44,7 @@
   "confirmation_status": "CONFIRMED",
   "confirmation": {
     "utterance": "haan",
-    "turn_index": 14,
+    "turn_index": 12,
     "timestamp": "2026-11-20T17:30:00",
     "read_back_version": 2
   },

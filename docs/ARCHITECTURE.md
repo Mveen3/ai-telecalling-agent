@@ -2,7 +2,7 @@
 
 An AI voice agent that phones General Trade (kirana) retailers in their own language, discloses that it is an AI, verifies who it is speaking to, recommends Marico products from the retailer's own purchase history, checks stock at the retailer's mapped distributor, and captures a read-back-confirmed order as structured JSON for an order-management system (OMS). It also handles complaints, callbacks, do-not-call requests and escalation to a human.
 
-Status: implemented (milestones M1-M8, 2026-12-08). Revised 2026-12-09: Gemini became the main LLM with Sarvam as a hedged fallback (D24), the voices became Bulbul v4 Flash personas (D25), and the demo is hosted on Google Cloud Run with a browser "ring" and voice over WebSocket (D26, section 2.16; deployment: `docs/DEPLOYMENT.md`). Provider measurements: `docs/MODEL_SELECTION.md`. Rules and worked examples: `docs/BUSINESS_LOGIC.md`. Scenario handling: `docs/EDGE_CASES.md`.
+Status: implemented (milestones M1-M8, 2026-12-08). Revised 2026-12-09: Gemini became the main LLM with Sarvam as a hedged fallback (D24), the voices became Bulbul v4 Flash personas (D25), and the demo is hosted on Google Cloud Run with a browser "ring" and voice over WebSocket (D26, section 2.16; deployment: `docs/DEPLOYMENT.md`). Parts of the design that are not built yet are marked "designed, not built" where they appear; section 2.14 lists them. Provider measurements: `docs/MODEL_SELECTION.md`. Rules and worked examples: `docs/BUSINESS_LOGIC.md`. Scenario handling: `docs/EDGE_CASES.md`.
 
 # Part 1: Summary
 
@@ -10,10 +10,10 @@ Status: implemented (milestones M1-M8, 2026-12-08). Revised 2026-12-09: Gemini b
 
 | Component | Choice | Why (one line) | Fallback | Decision |
 |---|---|---|---|---|
-| Voice interface | Hosted demo: the Marico console rings a retailer's phone browser; audio over a secure WebSocket (Pipecat `FastAPIWebsocketTransport`). Locally also a WebRTC call. Text simulator on the same engine | A real outbound-call experience with no telecom KYC; Cloud Run has no inbound UDP for WebRTC | Text simulator; telephony adapter stub for a CPaaS media stream later | D13, D26 |
-| Speech-to-text | Sarvam `saaras:v4` realtime (`SarvamRealtimeSTTService`), `codemix` mode, automatic language ID, brand keyterms, server VAD endpointing | Language ID 36/36 in our test, including 8 kHz audio with noise; all 10 dataset languages; India-hosted | REST transcription per turn, then apology and callback | D03, D08 |
-| Text-to-speech | Sarvam Bulbul v4 Flash personas chosen by the project owner: Sanchita (`sanchita_en_market`, female, default) or Aditya (`aditya_hi_conversational`, male), per call; one persona for every language of a call; Gemini TTS for Assamese | Owner's choice; 4x faster than v3 in our audition (p50 1.3 s per whole line); Sarvam's `as-IN` is beta-gated | Bulbul v3; Gemini TTS for Assamese | D25 |
-| LLM | Gemini Flash (decided by the project owner; model id in `llm.primary`), Gemini API locally and Vertex AI on Cloud Run; only for open-ended turns (rules decide everything else) | Stronger reasoning; one cloud; no key in production | Hedged: `sarvam-105b-conversations` (23/25, p50 0.32 s) starts in parallel if Gemini is silent after 1.2 s; then a scripted safe reply with a callback offer | D24 |
+| Voice interface | Hosted demo: the Marico console rings a retailer's phone browser; audio over a secure WebSocket (Pipecat `FastAPIWebsocketTransport`). Locally also a WebRTC call. Text simulator on the same engine | A real outbound-call experience with no telecom KYC; Cloud Run has no inbound UDP for WebRTC | Text simulator. A telephony adapter for a CPaaS media stream is designed but not built | D13, D26 |
+| Speech-to-text | Sarvam `saaras:v4` realtime (`SarvamRealtimeSTTService`), `codemix` mode, automatic language ID, server VAD endpointing (300 ms of silence on WebRTC, 450 ms on the hosted call); brand keyterms off by default (`STT_KEYTERMS`, section 2.6) | Language ID 36/36 in our test, including 8 kHz audio with noise; all 10 dataset languages; India-hosted | None in the call yet (designed: REST transcription per turn, then apology and callback) | D03, D08 |
+| Text-to-speech | Sarvam Bulbul v4 Flash personas chosen by the project owner: Sanchita (`sanchita_en_market`, female, default) or Aditya (`aditya_hi_conversational`, male), per call; one persona for every language of a call; Gemini TTS for Assamese | Owner's choice; 4x faster than v3 in our audition (p50 1.3 s per whole line); Sarvam's `as-IN` is beta-gated | Assamese without a Gemini key: the Bengali voice plus a review flag. No automatic fallback for other TTS errors | D25 |
+| LLM | `gemini-3.6-flash`, thinking `minimal` (Gemini decided by the project owner; model chosen by measurement: 22/25, p50 0.81 s, p95 0.90 s); Gemini API locally and Vertex AI on Cloud Run; only for open-ended turns (rules decide everything else) | Stronger reasoning; one cloud; no key in production | Hedged: `sarvam-105b-conversations` (20/25, p50 0.29 s in the same session; 23/25 on 2026-12-08) starts in parallel if Gemini is silent after 1.2 s; then a scripted safe reply with a callback offer | D24 |
 | Conversation logic | A deterministic phase state machine with per-phase prompts and tool whitelists, wrapped by code rails | The LLM phrases; code decides what happens and what is true | - | D09, D10 |
 | Recommendation engine | Explainable rules with reason codes (repeat list, one cross-sell, out-of-stock alternatives), frozen as a golden fixture | The data has no co-purchase signal; every suggestion must be explainable | - | D12 |
 | Data integration | Excel → validated Pydantic models → SQLite (WAL) repository; FastAPI mock OMS with idempotency keys | Swappable for Postgres or a distributor API; no duplicate or unconfirmed orders | - | D11, D17 |
@@ -26,10 +26,11 @@ flowchart LR
     TXT["Text simulator"] --> ENG
     PHONE["Retailer phone browser (rings, then answers)"] --> TR["Voice WebSocket (FastAPIWebsocketTransport)"]
     WEB["Local browser call (WebRTC)"] --> TR
-    TEL["Telephony adapter (stub)"] -.-> TR
-    TR --> VAD["VAD endpointing and barge-in gate"]
-    VAD --> STT["Sarvam saaras:v4 STT"]
-    STT --> ENG["Dialogue engine: rules first; Gemini (hedged by Sarvam) for open turns"]
+    TEL["Telephony adapter (not built)"] -.-> TR
+    TR --> VAD["Local Silero VAD (latency timing only)"]
+    VAD --> STT["Sarvam saaras:v4 STT (server VAD ends the turn)"]
+    STT --> GATE["DialogueProcessor: echo guard, barge-in gate, uninterruptible opening"]
+    GATE --> ENG["Dialogue engine: rules first; Gemini (hedged by Sarvam) for open turns"]
     ENG <--> DOM["Domain tools: resolver, stock, pricing, cart, recommender"]
     ENG --> NORM["TTS normaliser and lexicon"]
     NORM --> TTS["Bulbul v4 Flash persona (Gemini TTS for Assamese)"]
@@ -64,16 +65,21 @@ sequenceDiagram
     participant T as Domain tools
     participant V as Sarvam TTS
     R->>S: audio stream
-    S->>P: final transcript, language, confidence
+    S->>P: final transcript, language
+    P->>P: echo guard, barge-in gate, opening guard
     P->>E: handle_turn
     E->>E: understanding gate and contradiction ledger
     alt UNCLEAR or CONTRADICTS
         E-->>P: repair question from a template
-    else CLEAR or PARTIAL
+    else a rule or the order-line fast path applies (D23)
+        E->>T: resolver, quantity parser, stock, cart
+        T-->>E: result
+        E-->>P: template filled by code
+    else open-ended turn
         E->>L: phase prompt, tool whitelist, call state
         L-->>E: tool call, e.g. update_order_line
         E->>T: validate, re-resolve SKU, check stock
-        Note over E,T: a filler is spoken if a tool takes over 400 ms
+        Note over E,T: tools run in-process (engine time 0.008 s per turn in the voice smoke test)
         T-->>E: result with say_hint
         E->>E: output rails: grounding, SKU mention, action claim
         E-->>P: reply text (say_hint or LLM text)
@@ -101,7 +107,7 @@ stateDiagram-v2
     ORDER_CAPTURE --> REPLENISH: line captured
     REPLENISH --> CROSS_SELL
     CROSS_SELL --> READ_BACK
-    ORDER_CAPTURE --> READ_BACK: retailer done
+    ORDER_CAPTURE --> READ_BACK: retailer done, after at most one more suggestion
     READ_BACK --> CONFIRM: read-back played
     CONFIRM --> ORDER_CAPTURE: change requested
     CONFIRM --> CLOSE: explicit yes, order created
@@ -118,7 +124,7 @@ stateDiagram-v2
 | Phase | Purpose | Tools allowed (besides interrupt tools) |
 |---|---|---|
 | PRECALL | Planner eligibility: do-not-call, hours, window, due-and-in-stock | none (code only) |
-| OPENING | Regional greeting, AI disclosure (not interruptible), recording notice, identity question | `record_consent`, `verify_identity` |
+| OPENING | Regional greeting, AI disclosure, recording notice, identity question; in voice the whole opening cannot be interrupted, and speech heard during it never confirms identity | `record_consent`, `verify_identity` |
 | IDENTITY_VERIFIED, PURPOSE | Personalised reason for the call; "2 minute baat kar sakte hain?" | `get_retailer_context` |
 | ORDER_CAPTURE, CLARIFY | Capture lines; ask targeted questions | `search_products`, `check_stock`, `get_alternatives`, `update_order_line`, `note_retailer_stock`, `get_last_order` |
 | REPLENISH | Due SKUs from today's brands and categories not yet mentioned | as ORDER_CAPTURE |
@@ -131,6 +137,8 @@ Interrupt tools (every phase after OPENING): `log_complaint`, `escalate_to_human
 **Move policy.** Each turn, code picks one move (`greet_disclose`, `verify_identity`, `acknowledge`, `ask_stock_level`, `ask_quantity`, `clarify`, `ask_repeat`, `resolve_contradiction`, `recommend_replenishment`, `offer_alternative`, `offer_cross_sell`, `answer_question`, `handle_objection`, `handle_complaint`, `back_off`, `schedule_callback`, `escalate`, `switch_language`, `read_back`, `confirm`, `close`). The LLM phrases it in at most two short sentences and one question. Prompts per phase carry no business logic.
 
 **Rules first, LLM last (D23).** Each turn runs, in order: the language policy; code-decided interrupts (do-not-call, abuse, a request for a person, "are you a robot?"); the answer to the agent's pending question; phase rules (complaint, busy, refusal, discount, competitor, stated stock, price, "bas"); and a deterministic order-line fast path (SKU resolver + quantity parser + cart). Only a turn none of these handle goes to the LLM, whose reply must pass the output rails. Every state-changing reply is a template filled with numbers from code. All six surprise scenarios and all 19 call scenarios pass offline with no LLM at all, which is also how the agent degrades if every provider fails.
+
+**After the retailer says they are done: at most one more suggestion (since 2026-12-09).** A done signal ("bas", "bas itna hi", "aur kuch nahi", "enough", "போதும்") ends the selling. The agent makes at most one more suggestion: the call's single cross-sell (D12 reason tiers) when a candidate exists, otherwise the top due replenishment item that was not already pitched in the opening purpose line. A "no" goes straight to the read-back; after an acceptance the existing rules apply. The SKU named in the purpose line is never re-pitched with the same sentence. Reason: the offline Gemini judge flagged "pushed upsell after the retailer said bas" in 3 of 10 sample calls and one repeated sentence (naturalness mean 4.4 of 5). Rules: `docs/BUSINESS_LOGIC.md` section 7.
 
 **Framework boundary (D02).** `DialogueEngine` is plain Python with no Pipecat imports. One custom Pipecat `FrameProcessor` (`DialogueProcessor`) receives `TranscriptionFrame`s, calls the engine, and emits text for TTS. The text simulator and the tests call the same engine directly, so every scenario runs offline with a scripted LLM.
 
@@ -211,22 +219,25 @@ Cart lines are `CONFIRMED_IN_CALL` (implicitly confirmed as captured: "Parachute
   - Otherwise the agent switches on the first final transcript that is a full sentence in another language: language confidence ≥ 0.8 and at least 3 words that are not brand, SKU, number or unit words (scenario S1).
   - Single English words ("order confirm karo") never flip Hindi.
   - Detection sits behind a `LanguageDetector` interface. Voice uses Sarvam's fields; text mode and tests use a deterministic local detector, so one rule runs on both paths.
-- **STT (D03).** `codemix` mode; auto language ID set explicitly; up to 50 brand keyterms; silence about 300 ms on WebRTC (500 ms on phone lines).
-- **Turn-taking (D08).** Sarvam's server VAD ends the turn through `ExternalUserTurnStopStrategy`.
-  - A code completeness check waits up to 0.7 s more when a transcript ends mid-item (a SKU with no quantity, or a trailing "aur").
-  - A barge-in gate, built on `MinWordsUserTurnStartStrategy`, interrupts the agent only for at least 2 non-backchannel words, an always-interrupt word (nahi, ruko, wait, galat, illa, vaddu, beda, venda, nako, no), a number or a unit.
-  - Backchannels (haan, ji, achha, theek hai, hmm, seri, avunu, houdu ...) never interrupt and never confirm while the agent speaks.
-  - An echo guard drops interim text that matches the agent's own recent speech.
+- **STT (D03).** `codemix` mode; auto language ID set explicitly (Pipecat's default is `en-IN`); `should_interrupt=False`, because barge-in is decided by the gate below.
+  - **Brand keyterms are off by default** (since 2026-12-09). `STT_KEYTERMS` selects `none` (default), `brands` (6 brand names) or `full` (21 brand and product phrases); Sarvam fixes the list when the socket opens. Evidence: in a live run with the full 21-phrase list, Sarvam returned a slice of the hint list as the transcript; runs without hints transcribed "Livon serum 100 ml के 12 piece भेज दीजिए।" correctly. Brand near-misses ("Safola", "Libon") are repaired by the phonetic SKU resolver (D21) instead.
+  - **End-of-turn silence (server VAD).** 300 ms on the local WebRTC call (`endpointing.silence_ms_webrtc`), **450 ms on the hosted phone call over WebSocket** (`endpointing.silence_ms_ws`), and 500 ms set aside for a future phone-line adapter (`silence_ms_phone`). Evidence for 450 ms: at 300 ms, Sarvam split "Haan ji, boliye" at the comma into two turns; the second fragment arrived after the reply had started.
+- **Turn-taking (D08), implemented in `channels/dialogue_processor.py`.** Sarvam's server VAD ends the turn, and each final transcript becomes one engine turn after three gates:
+  - **Echo guard.** A transcript is dropped as the agent's own voice when it began while the agent was speaking or within 1 s after, has at least 3 words, is at most 10 characters longer than the agent's line, has at least 80% of its words in one of the agent's last two lines, and scores at least 85 on RapidFuzz `partial_ratio` against that line. Short answers ("haan", "nahi ji") are never treated as echo.
+  - **Uninterruptible opening.** Speech heard while the opening plays (greeting, AI disclosure, recording notice, identity question) is dropped, so a "hello?" on picking up neither cuts the disclosure nor confirms identity.
+  - **Barge-in gate.** While the agent speaks, backchannels and short replies ("haan", "hmm", "boliye", "theek hai", "seri", "avunu", "houdu" ...) neither interrupt nor confirm. Barge-in needs 2 words that are not backchannels, an always-interrupt word (nahi, ruko, wait, stop, galat, illa, vaddu, beda, venda, nako, no) or a digit. An interim transcript of 3 or more words that passes the gate stops the agent early, before the final arrives; the phone then receives `{"type":"interrupt"}` and drops its queued audio.
+  - The engine's history keeps the full text of an interrupted reply; trimming it to the audio actually played is not implemented.
+  - A code completeness wait (up to 0.7 s when a transcript ends mid-item) is configured (`endpointing.completeness_wait_s`) but not wired into the pipeline.
   - A local `SileroVADAnalyzer` is attached only because Pipecat's latency metrics need one; it never decides turns.
-- **TTS (D06).** Indic text in native script with English product words in Latin script; a deterministic per-language normaliser for numbers, rupee amounts and units; a pronunciation lexicon for all 20 SKU names; sentence-level streaming; pre-rendered greeting, disclosure and closing lines. Since 2026-12-09 the voice is a Bulbul v4 Flash persona chosen per call (D25): its name and grammatical gender flow into every template through `⟪feminine|masculine⟫` markers (Hindi "बोल ⟪रही|रहा⟫ हूँ"), so a male voice never speaks a feminine verb. One persona speaks every language of a call.
-- **Assamese (D07, revised by D25).** Text mode runs fully in Assamese. In voice, Sarvam's `as-IN` is beta-gated (HTTP 400 on 2026-12-09), so Assamese turns switch the pipeline to Gemini TTS (`gemini-3.8-flash-lite-tts`) and back; without a Gemini key the turn is flagged for review. Every Assamese call is flagged for a native-speaker listen test.
+- **TTS (D06, revised by D25).** Indic text in native script with English product words in Latin script; numbers are written as digits and units are translated per language (`templates.unit_word`); Bulbul reads them. A project-side number normaliser and a pronunciation lexicon for the 20 SKU names were designed but are not implemented; native-speaker listen tests are pending. Pipecat streams the reply sentence by sentence over Sarvam's streaming TTS. Fixed lines are not pre-rendered: the hosted end-to-end test measured the opening's audio 0.72 s after the phone answered (section 2.9). Since 2026-12-09 the voice is a Bulbul v4 Flash persona chosen per call (D25): its name and grammatical gender flow into every template through `⟪feminine|masculine⟫` markers (Hindi "बोल ⟪रही|रहा⟫ हूँ"), so a male voice never speaks a feminine verb. One persona speaks every language of a call.
+- **Assamese (D07, revised by D25).** Text mode runs fully in Assamese. In voice, Sarvam's `as-IN` is beta-gated (HTTP 400 on 2026-12-09), so Assamese turns switch the pipeline to Gemini TTS (`gemini-3.8-flash-lite-tts`) and back. Without a Gemini key, the Bengali Bulbul voice reads the Assamese text and the call gets the review flag `tts_fallback:as-IN->bn-IN`. Calls spoken by Gemini TTS are not flagged automatically; a native-speaker listen test of the Assamese audio is a pending action.
 
 ## 2.7 Recommendation engine and planner
 
 Deterministic rules with reason codes (`docs/BUSINESS_LOGIC.md`):
 - **Daily planner.** Per calling window, a 0-100 priority (urgency, value, opportunity, relationship, recency, minus a stock-block penalty), with do-not-call suppression and "why now" reasons.
 - **Repeat list.** Due SKUs ranked by due ratio x line value.
-- **One cross-sell.** Ranked by reason tier: history-backed first.
+- **One cross-sell.** Ranked by reason tier: history-backed first. After the retailer says they are done ("bas"), at most one more suggestion in total (section 2.2).
 - **Out-of-stock alternatives.** Kept inside substitute groups.
 - **Quantities.** Suggested quantities in exact arithmetic.
 
@@ -244,7 +255,7 @@ The reference implementation `scripts/business_logic_reference.py` (exists) writ
   - `DNCUpdate`, `MarketInsight`, `DemandGap`;
   - `RecommendationEvent` (offered, accepted or declined);
   - `RetailerStockNote`, `ConsentRecord`, `CallAuditRecord`.
-- **Order JSON** (schema in `docs/order.schema.json`, planned):
+- **Order JSON** (schema in `docs/order.schema.json`, generated from the Pydantic `Order` model by `scripts/export_order_schema.py`):
   - header: `schema_version`, `order_id`, `idempotency_key`, `call_id`, `retailer_id`, `retailer_name`, `distributor_id`, `created_at`, `data_as_of`, `currency`;
   - `lines[]`: `sku_id`, `brand`, `product_name`, `pack_size`, `selling_unit`, `quantity_units`, `unit_price_inr` (billing), `mrp_inr`, `line_value_inr`, `stock_checked_units`, `stock_snapshot_date`, `source`;
   - totals: `total_units`, `order_value_inr`;
@@ -262,29 +273,36 @@ Targets, measured at the listener from the end of the retailer's speech to the a
 | Turn type | p50 target | p95 target |
 |---|---|---|
 | No tool call | ≤ 1.5 s | ≤ 2.5 s |
-| With a tool call (a filler is spoken within 1.2 s if needed) | ≤ 2.5 s | ≤ 3.5 s |
+| With a tool call | ≤ 2.5 s | ≤ 3.5 s |
 
-| Stage | Budget | Evidence |
-|---|---|---|
-| End of turn (silence) and STT finalisation | 0.3-0.5 s | 300 ms silence setting; Sarvam P80 finalisation 177 ms (third-party) |
-| Understanding gate, rails, domain tools | < 0.1 s | In-process Python and SQLite (target) |
-| LLM (open-ended turns only) | 0.3-1.8 s | Gemini primary; hedge at 1.2 s to Sarvam (p50 0.315 s, p95 0.58 s, `eval/spikes/results/llm_sarvam-105b-conversations.json`). Gemini's paid-tier latency is re-measured once billing is linked (the 2026-12-09 key was on the free tier) |
-| TTS first audio (streaming) | 0.25-0.6 s | Bulbul v4 Flash: vendor figure under 250 ms to first audio; our REST audition p50 1.3 s per whole 10 s line (v3: 5.8 s), `outputs/voice/auditions/report.json` |
-| Transport | ~0.05-0.15 s | WebSocket to Cloud Run in Mumbai over 4G or Wi-Fi; local WebRTC |
+A stock-check filler line exists in the templates but is not used: domain tools run in-process (engine time 0.008 s per turn below), and the LLM's tail is capped by the 1.2 s hedge.
 
-Levers: stream every stage; synthesise sentence by sentence; prefetch the retailer's context, recommendations and stock at call start, injecting them only after identity is verified; pre-render fixed lines; speak `say_hint` instead of a second LLM pass. Pipecat's `UserBotLatencyObserver` and per-turn logs report p50 and p95 separately for tool and no-tool turns.
+| Stage | Budget | Measured (2026-12-09) | Evidence |
+|---|---|---|---|
+| End of turn (silence) and STT finalisation | 0.3-0.5 s | STT 0.51 s per turn in the voice smoke test (300 ms silence setting at the time; the hosted call now waits 450 ms) | `scripts/voice_ws_smoke.py`; Sarvam P80 finalisation 177 ms (third-party) |
+| Understanding gate, rails, domain tools | < 0.1 s | 0.008 s per turn (engine time) | `scripts/voice_ws_smoke.py` |
+| LLM (open-ended turns only) | 0.3-1.8 s | `gemini-3.6-flash` p50 0.81 s, p95 0.90 s; `sarvam-105b-conversations` p50 0.29 s (25 cases each, Gemini API from the development laptop) | `eval/spikes/results/llm_paid-gemini-3.6-flash-minimal.json`; hedge to Sarvam at 1.2 s |
+| TTS first audio (streaming) | 0.25-0.6 s | First agent audio 0.29 s after the phone connected | `scripts/voice_ws_smoke.py`; vendor figure under 250 ms; REST audition p50 1.3 s per whole 10 s line (v3: 5.8 s), `outputs/voice/auditions/report.json` |
+| Transport | ~0.05-0.15 s | Not measured separately (both tests ran against a local server) | WebSocket to Cloud Run in Mumbai over 4G or Wi-Fi; local WebRTC |
+
+**Measured end to end (2026-12-09, local server, real Sarvam and Gemini).**
+- **Hosted flow** (`scripts/e2e_live_demo.py`, scripted phone and console; 13/13 checks pass): the opening's audio started 0.72 s after the phone answered. Turn 1, "Haan ji, boliye.", got the purpose line 0.59 s after the end of speech (to the first reply audio). Turn 2, "Livon serum 100 mL के 12 piece भेज दीजिए।", got "Livon Serum 100 ml, 12 पीस, ठीक है। और कुछ?" with P012 x 12 in the cart, 0.72 s after the end of speech. These figures include the 450 ms end-of-turn silence. Both replies are code templates, so neither turn includes an LLM call.
+- **Voice smoke test** (`scripts/voice_ws_smoke.py`, 300 ms silence at the time): server turn latency 0.62 s (STT 0.51 s, engine 0.008 s); first agent audio 0.29 s after connecting; the opening lasts about 10.5-11 s.
+- **Not yet measured:** latency from Cloud Run (asia-south1) to Vertex AI `global` (needs the deployment), live turns that call the LLM, and p50/p95 over many calls by turn type.
+
+Levers in use: streaming at every stage; sentence-by-sentence synthesis; rules first, so most turns make no LLM call (D23); `say_hint` instead of a second LLM pass. Designed but not built: pre-rendered fixed lines, the filler, and prefetching the retailer's context at call start (the engine computes it on demand; measured engine time was 0.008 s per turn). Pipecat's `UserBotLatencyObserver` writes the listener-side latency of every turn to `outputs/voice/latency.jsonl` (and the opening's first-audio time); a split by tool and no-tool turns is not computed yet.
 
 ## 2.10 Failure modes and fallbacks
 
 | Failure | Detection | Fallback | What the retailer hears | Record |
 |---|---|---|---|---|
-| STT stream drops | socket error or silence timeout | reconnect with backoff; REST transcription per turn | "Ek second... aawaaz phir se aayi" | latency and error log |
-| LLM slow, timeout or error | no answer after 1.2 s; 3 s timeout; 4xx/5xx | Sarvam starts in parallel (hedge); first valid answer wins; then a scripted reply | a safe template; a callback offer if repeated | `system_failure` escalation after the chain fails |
-| TTS failure | error frame | HTTP TTS, then pre-rendered lines | same content, or a callback offer | error log |
+| STT stream drops | socket error or silence timeout | Built: the call ends like a drop (row below). Designed, not built: reconnect with backoff, then REST transcription per turn | - | error log; `DROPPED` outcome |
+| LLM slow, timeout or error | no answer after 1.2 s; 3 s timeout; 4xx/5xx | Sarvam starts in parallel (hedge); first valid answer wins; then a scripted reply (tested in `tests/unit/test_llm_chain.py`) | a safe template; a callback offer if repeated | `system_failure` escalation after the chain fails |
+| TTS failure | error frame | Built: Assamese without a Gemini key falls back to the Bengali voice. Designed, not built: HTTP TTS, then pre-rendered lines | captions on the phone still show the reply | error log; review flag for the Assamese fallback |
 | Domain tool error | exception or validation error | no hallucinated answer | apology and callback offer | `system_failure` escalation |
-| Network or WebRTC drop | transport disconnect | cart kept as a draft (`NOT_PLACED`); a callback task | - | `DROPPED` outcome |
-| OMS unavailable | POST error | retry with the same idempotency key; order kept as `CONFIRMED` locally | the order is confirmed (the retry is invisible) | outbox entry |
-| Language the stack cannot serve well | language policy | offer Hindi or English (E36) | the offer, in the retailer's language | review flag |
+| Network, WebSocket or WebRTC drop; hang-up; Pipecat idle timeout | transport disconnect, a hang-up message, or the idle timeout | the open cart is stored as a draft (`NOT_PLACED`), stock holds are released, the call log is stored and the console gets `call.ended`; no callback task is created automatically yet | - | `DROPPED` outcome (`test_hangup_message_ends_call_and_stores_log`) |
+| OMS unavailable | POST error | In the prototype a confirmed order is written to the same SQLite store the mock OMS serves (unique idempotency key), so there is no network hop to fail. Designed for production: an outbox that retries the POST with the same idempotency key | the order is confirmed (the retry is invisible) | outbox entry (production) |
+| Assamese (no Sarvam voice) | the call language is in `tts.gemini_tts_languages` | Gemini TTS; without a Gemini key, the Bengali voice (E36) | Assamese audio, or Assamese text in the Bengali voice | `tts_fallback:as-IN->bn-IN` review flag in the fallback case |
 
 ## 2.11 Escalation and the human in the loop
 
@@ -312,18 +330,18 @@ Levers: stream every stage; synthesise sentence by sentence; prefetch the retail
 
 **Review flags.** Low urgency: big orders, late-resolved lines, blocked replies, unsupported languages and repeated identity attempts.
 
-**The reviewer.** In the ops console, the reviewer works an Escalations queue sorted by urgency and due time. A live SIP transfer to an escalation desk is a production roadmap item.
+**The reviewer.** In the Marico console's Escalations view, the reviewer works a queue sorted by urgency and due time. A live SIP transfer to an escalation desk is a production roadmap item.
 
 ## 2.12 Observability and cost
 
-**Per-turn logs** (structured JSON, no secrets):
-- transcript, language and confidence;
-- phase and move;
-- tool calls and results;
-- STT finalisation, LLM time-to-first-token, TTS time-to-first-audio and the listener-side total;
-- tokens, characters and rupee cost.
+**Per-turn logs in voice calls** (JSON lines, no secrets):
+- `outputs/voice/turns.jsonl`: the transcript, the STT language, the phase, the moves, the reply and the engine time;
+- `outputs/voice/latency.jsonl`: the listener-side latency of each turn (end of the retailer's speech to the agent's first audio) and the opening's first-audio time, from Pipecat's `UserBotLatencyObserver`;
+- the `CallLog` record of every call (turns, moves, outcome).
 
-**KPIs:** conversion, average order value, lines per order, cross-sell acceptance, latency and rupees per call. They are computed from `CallLog` and `RecommendationEvent`. The estimated cost is about Rs 6.1-6.3 per 3-minute call (`docs/MODEL_SELECTION.md` section 5).
+Not logged yet: STT language confidence per turn, LLM time-to-first-token, TTS time-to-first-audio as separate stages, and tokens, characters and rupee cost (`CallLog.cost_inr` stays 0).
+
+**KPIs** (the console's Insights view and `/api/kpis`): calls, conversion, average order value, lines per order and cross-sell acceptance, computed from `CallLog`, orders and `RecommendationEvent`. Latency and rupees per call are not KPIs yet. The estimated cost is Rs 5.69-7.19 per 3-minute call at Gemini's price through 2026-12-31, and Rs 6.52-9.54 from 2027-01-01 (`docs/MODEL_SELECTION.md` section 5).
 
 ## 2.13 Privacy, security and compliance
 
@@ -331,13 +349,13 @@ Levers: stream every stage; synthesise sentence by sentence; prefetch the retail
 - **Privacy by construction:** no history before identity is verified.
 - **Wrong party:** with the wrong person, no order is taken and only a callback time is asked for.
 - **Do-not-call:** honoured from the sheet (R001, R025, R082) and at runtime, in every language ("call mat karo").
-- **Opening:** an AI disclosure that cannot be interrupted and a recording notice, both logged in a `ConsentRecord`.
+- **Opening:** an AI disclosure and a recording notice, both logged in a `ConsentRecord`; in voice the whole opening cannot be interrupted (section 2.6).
 - **Calling hours:** 09:00-21:00, inside the retailer's window or at a time it asked for.
 - **Data minimisation:** the LLM context holds only what the phase needs, and phone numbers are masked.
 - **Audit:** an append-only `CallAuditRecord` per call.
-- **Secrets:** loaded from `.env`, never logged or committed.
+- **Secrets:** loaded from `.env` locally and from Secret Manager on Cloud Run; never logged or committed. The Marico console needs a shared passcode (section 2.16).
 - **Synthetic contacts only:** `TEST-xxxx` IDs, no real calls.
-- **Hosting:** Sarvam processes speech and LLM requests in India (https://docs.sarvam.ai/api/pricing).
+- **Where data is processed:** the service runs on Cloud Run in Mumbai (`asia-south1`), and Sarvam processes speech (and the hedged LLM requests) in India (https://docs.sarvam.ai/api/pricing). Gemini runs on Vertex AI's `global` endpoint, because pay-as-you-go Gemini Flash is not offered in `asia-south1`; `global` does not guarantee processing in India. The demo sends only synthetic data, and the LLM sees only what the phase needs. For production, Provisioned Throughput in `asia-south1` keeps processing in India (ADR 0018).
 
 **For production (to be confirmed by counsel).** Under the TRAI Telecom Commercial Communications Customer Preference (Third Amendment) Regulations, 2026 (notified 18 September 2026):
 - **AI calls are A2P calls.** A call started by an application without direct human dialling is an A2P call; the definition covers artificial-voice technologies.
@@ -348,25 +366,35 @@ Levers: stream every stage; synthesise sentence by sentence; prefetch the retail
 
 Telecom consent is separate from consent under the Digital Personal Data Protection Rules, 2025. The production design therefore keeps the two apart and records both. Configuration placeholders: the CLI pool per call type, and an A2P declaration ID.
 
-## 2.14 Module map (planned)
+## 2.14 Module map (as built, 2026-12-09)
 
 ```
 src/telecaller/
-  config.py                     settings.yaml loader (thresholds, providers, voices, clocks)
-  data/        loader, schemas, repository, audit
-  domain/      catalog (resolver), quantity (normaliser), inventory, pricing, order (cart + invariants),
-               recommender, planner, outcomes, escalation, callback_time
-  dialogue/    phases, moves, tools, rails, grounding, understanding, persona, language, prompts/, engine
-  speech/      normalizer (numbers, Rs, units → words), lexicon, endpointing
-  providers/   llm/ stt/ tts/ (interfaces, Sarvam and Gemini implementations, offline mocks)
-  channels/    text_cli, web_chat, voice_webrtc (DialogueProcessor), telephony_stub
-  api/         oms_mock, console_api
-  ui/          static ops console: planner, live call, records, escalations, KPIs
-  observability/ logging, metrics, cost
-eval/          spikes/ (exists), personas/, simulator, judge, audio_replay, run_eval
-tests/         unit/, scenarios/, voice/, fixtures/ (golden fixture exists)
-scripts/       audit_data.py (exists), business_logic_reference.py (exists), preflight, reset_demo_state, capacity_model
+  config.py      settings.yaml loader (thresholds, providers, voices, endpointing, clocks)
+  data/          loader.py (workbook → validated models), schemas.py, repository.py (SQLite WAL, stock holds,
+                 idempotent orders)
+  domain/        catalog.py (SKU resolver), quantity.py (quantity and unit normaliser), features.py (due ratio,
+                 suggestions, exact arithmetic), order.py (cart and invariants I1-I10), recommender.py, planner.py,
+                 outcomes.py (order JSON and records, escalation due times), callback_time.py
+  dialogue/      engine.py (phases, moves, rules first), understanding.py (intents, backchannels, gate words),
+                 language.py (D14), rails.py (output rails), prompts.py (LLM prompt and tools), templates.py
+                 (11 languages, gender markers), snapshot.py (call event shape)
+  providers/     llm.py (Gemini on the Gemini API or Vertex AI, Sarvam, the hedged chain, the judge client)
+  speech/        gemini_tts.py (Gemini TTS for Assamese)
+  channels/      text_cli.py; dialogue_processor.py (shared Pipecat processor: echo guard, barge-in gate,
+                 opening guard, events, per-language voice plan); voice_ws.py (hosted call over WebSocket);
+                 voice_webrtc.py (local WebRTC call)
+  api/           console_api.py (console JSON API and mock OMS; also a standalone app for tests)
+  web/           main.py (app, pages, startup seeding), routes.py (sign-in, live REST, /ws/device, /ws/voice,
+                 /ws/console), presence.py (devices, calls, ring tokens), events.py (event bus), auth.py
+  ui/            index.html, console.html, retailer.html, assets/ (no build step), tools/build_mock_data.py
+eval/            run_eval.py (pass^k, samples, docs/EVAL_REPORT.md), judge.py (offline Gemini judge), spikes/
+tests/           unit/, scenarios/, fixtures/ (golden fixture)
+scripts/         audit_data.py, business_logic_reference.py, export_order_schema.py, preflight.py,
+                 reset_demo_state.py, deploy_gcp.sh, e2e_live_demo.py, voice_ws_smoke.py, tts_audition.py
 ```
+
+Designed but not built: the telephony adapter (real phone lines in India need a provider's KYC of a registered business, which the prototype does not have; `docs/ROADMAP.md` section 2), an audio-replay evaluation on recorded calls, simulated-retailer personas for live-model runs, a per-call cost log, and a capacity-model script in this repository (the capacity figures in `docs/ROADMAP.md` follow from the assumptions stated there).
 
 ## 2.15 Decision table
 
@@ -374,17 +402,17 @@ scripts/       audit_data.py (exists), business_logic_reference.py (exists), pre
 |---|---|---|---|---|
 | D01 | Cascaded streaming STT → dialogue engine → TTS | Per-stage control and visibility; cascades are stronger on spoken tool use in Indic languages (VoiceAgentBench, arXiv 2510.07978); lets us pick Indian voices | Speech-to-speech models | A native-audio model beats the cascade on our Indic tool-use test |
 | D02 | Pipecat 1.18 orchestration; engine outside the framework | Built-in Sarvam services, WebRTC, turn strategies, latency observers; offline tests share the engine | Pipecat Flows; LiveKit Agents; Vapi/Retell | A Pipecat defect blocks voice for over 2 hours |
-| D03 | Sarvam `saaras:v4` realtime STT | All 10 languages; language ID 36/36; India-hosted | Soniox (no Odia/Assamese); local models | Entity accuracy on real audio < 85% |
+| D03 | Sarvam `saaras:v4` realtime STT; brand keyterms off by default since 2026-12-09 (`STT_KEYTERMS`) | All 10 languages; language ID 36/36; India-hosted; the full keyterm list once came back as the transcript | Soniox (no Odia/Assamese); local models | Entity accuracy on real audio < 85% |
 | D04 | `sarvam-105b-conversations` as the LLM (superseded by D24 on 2026-12-09; now the hedged fallback) | 23/25, p50 0.32 s, cheapest | Gemini 3.6 Flash (no credit; free tier 41 s); Flash-Lite (16/25, errors); reasoning mode (8/25) | Pass rate < 90% or p95 > 1.5 s |
 | D05 | LLM fallback chain (revised by D24: Gemini, hedged Sarvam, scripted reply) | Never an invented answer | Single provider | - |
 | D06 | Bulbul v3, `priya` (superseded by D25) | Provenance; one voice across languages | v4 Flash (persona gaps); voices without Indian training data | Listen tests fail |
 | D07 | Assamese via a second vendor (revised by D25: Gemini TTS until Sarvam enables `as-IN`) | Bulbul's `as-IN` is beta-gated | Bengali voice for Assamese | Sarvam enables Assamese |
-| D08 | Server VAD endpointing; barge-in gate; completeness wait | Covers all languages; no stacked-VAD delay | Smart Turn; fixed timeout | > 10% premature cut-offs in audio replay |
+| D08 | Server VAD endpointing (300 ms WebRTC; 450 ms hosted call since 2026-12-09); barge-in gate, uninterruptible opening and echo guard in `DialogueProcessor`; completeness wait configured but not wired | Covers all languages; no stacked-VAD delay; at 300 ms the hosted call split "Haan ji, boliye" into two turns | Smart Turn; fixed timeout | > 10% premature cut-offs in recorded calls |
 | D09 | Deterministic phase state machine | Phases cannot be skipped; testable | One free-form agent | - |
 | D10 | Code rails around the LLM | Spike failure modes (false action claims, expanded product words, re-greeting) | Trusting tool arguments | - |
 | D11 | SQLite behind a repository | Zero operations; swappable | Postgres; in-memory | Multi-instance deployment |
-| D12 | Rules-based recommender with golden fixture; refinements (a)-(e) in `docs/BUSINESS_LOGIC.md` | Explainable; no co-purchase signal in the data | Collaborative filtering; LLM-chosen products | Real data with co-purchase signal |
-| D13 | Browser WebRTC demo channel; telephony adapter stub (decided by the project owner; hosted demo superseded by D26) | No KYC; laptop-only | PSTN for the prototype | Pilot phase |
+| D12 | Rules-based recommender with golden fixture; refinements (a)-(e) in `docs/BUSINESS_LOGIC.md`; since 2026-12-09 at most one more suggestion after the retailer says "bas" | Explainable; no co-purchase signal in the data | Collaborative filtering; LLM-chosen products | Real data with co-purchase signal |
+| D13 | Browser WebRTC demo channel (decided by the project owner); telephony adapter designed, not built. Superseded for the hosted demo by D26; the local WebRTC call still works | No KYC; laptop-only | PSTN for the prototype | Pilot phase |
 | D14 | Language policy with a detector interface | S1 must switch on the first full English sentence | Script-only detection | - |
 | D15 | FastAPI + static console | One process; no build step | React SPA | - |
 | D16 | Project `.venv` (decided by the project owner) | Reproducible: `python3 -m venv .venv` | Conda | - |
@@ -395,7 +423,7 @@ scripts/       audit_data.py (exists), business_logic_reference.py (exists), pre
 | D21 | SKU resolver rules (families, units, "Advansed") | Spoken names collide; units differ by SKU | Clarify everything; trust history | Over-asking > 1 per call |
 | D22 | History per SKU with its date; no quantity carry-over to another pack | Orders in the data are per SKU | "The last order" as one basket | - |
 | D23 | Rules first, LLM last: deterministic intents and an order-line fast path before any LLM call; templates for every state-changing reply | Compliance never depends on the model; no LLM latency on common turns; all scenarios pass offline with no LLM | LLM tool calling on every turn | Rules miss > 10% of real utterances in audio replay |
-| D24 | Gemini Flash as the main LLM (decided by the project owner); Sarvam as a hedged fallback after 1.2 s; Vertex AI on Cloud Run | Stronger reasoning; one cloud; hedging caps the tail | Sarvam primary; unhedged Gemini; native-audio models | Paid re-run < 23/25 or p95 > 1.5 s |
+| D24 | Gemini as the main LLM (decided by the project owner): `gemini-3.6-flash`, thinking `minimal`, chosen by the paid-tier re-run (22/25, p50 0.81 s, p95 0.90 s); Sarvam as a hedged fallback after 1.2 s; Vertex AI on Cloud Run | Stronger reasoning; one cloud; hedging caps the tail | Sarvam primary; unhedged Gemini; other Gemini models (section 9.1 of `docs/MODEL_SELECTION.md`); native-audio models | Live tool-turn p95 > 1.5 s, or the evaluation pass rate drops |
 | D25 | Bulbul v4 Flash personas Sanchita / Aditya (chosen by the project owner), one persona per call across languages, gender-aware templates, Gemini TTS for Assamese | Owner's choice; 4x faster than v3; consistent voice on language switches | v3 `priya`; native persona per language | A listen test fails; Sarvam enables `as-IN` |
 | D26 | Hosted demo on Cloud Run: passcode console, phone join, ring with a single-use token, voice over WebSocket, one instance | Real outbound-call feel without telecom; Cloud Run has no inbound UDP | WebRTC + TURN; Daily/LiveKit; a VM; PSTN | Real phone lines; more than one instance |
 

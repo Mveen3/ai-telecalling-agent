@@ -10,9 +10,7 @@ Retailer R064 Mahalaxmi Agency, Indore (Hindi); outcome **ORDER_PLACED**; genera
 **Retailer**: Parachute 500 ml ke 10  
 **Agent** [hi-IN]: Parachute Coconut Oil 500 ml, 10 पीस, ठीक है। और कुछ?  
 **Retailer**: bas  
-**Agent** [hi-IN]: Parachute Coconut Oil 1 litre भी खत्म होने वाला होगा; पिछली बार 9 लिए थे, 21 दिन हो गए। 13 भेज दूँ?  
-**Retailer**: nahi  
-**Agent** [hi-IN]: कोई बात नहीं। Saffola Gold 1 litre आपके यहाँ जाता है; MRP 210, आपका rate 168, 42 रुपये margin। 13 भेज दूँ?  
+**Agent** [hi-IN]: Saffola Gold 1 litre आपके यहाँ जाता है; MRP 210, आपका rate 168, 42 रुपये margin। 13 भेज दूँ?  
 **Retailer**: haan  
 **Agent** [hi-IN]: Saffola Gold 1 litre, 13 पैक, ठीक है। Order एक बार confirm कर लूँ: Parachute Coconut Oil 500 ml, 10 पीस; Saffola Gold 1 litre, 13 पैक. Total 3944 रुपये। Confirm कर दूँ?  
 **Retailer**: haan  

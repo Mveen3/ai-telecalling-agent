@@ -12,9 +12,7 @@ Retailer R059 Sharma Agency, Patna (Hindi); outcome **ORDER_PLACED**; generated 
 **Retailer**: 12 pieces  
 **Agent** [hi-IN]: Livon Serum 50 ml, 12 पीस, ठीक है। और कुछ?  
 **Retailer**: bas  
-**Agent** [hi-IN]: Parachute Hair Cream 100 g भी खत्म होने वाला होगा; पिछली बार 6 लिए थे, 45 दिन हो गए। 8 भेज दूँ?  
-**Retailer**: nahi  
-**Agent** [hi-IN]: कोई बात नहीं। Saffola Active 1 litre आपके यहाँ जाता है; MRP 195, आपका rate 156, 39 रुपये margin। 2 भेज दूँ?  
+**Agent** [hi-IN]: Saffola Active 1 litre आपके यहाँ जाता है; MRP 195, आपका rate 156, 39 रुपये margin। 2 भेज दूँ?  
 **Retailer**: nahi  
 **Agent** [hi-IN]: कोई बात नहीं। Order एक बार confirm कर लूँ: Livon Serum 50 ml, 12 पीस. Total 1008 रुपये। Confirm कर दूँ?  
 **Retailer**: haan  

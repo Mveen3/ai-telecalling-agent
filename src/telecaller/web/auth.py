@@ -166,7 +166,9 @@ def verify_session(value: str | None, now: float | None = None) -> str | None:
     if len(parts) != 3:
         return None
     role, expiry_text, signature = parts
-    if role != ROLE or not expiry_text.isdigit():
+    # ASCII digits only: str.isdigit() also accepts characters such as "²" that int() rejects, and the cookie is
+    # attacker-controlled text, so a raw client could otherwise turn a 401 into an unhandled ValueError (HTTP 500).
+    if role != ROLE or not (expiry_text.isascii() and expiry_text.isdigit()):
         return None
     expiry = int(expiry_text)
     expected = sign(_session_message(role, expiry))

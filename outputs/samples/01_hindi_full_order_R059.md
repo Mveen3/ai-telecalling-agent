@@ -18,9 +18,7 @@ Retailer R059 Sharma Agency, Patna (Hindi); outcome **ORDER_PLACED**; generated 
 **Retailer**: 10 nahi, 15 kar do  
 **Agent** [hi-IN]: ठीक है, Livon Serum 50 ml अब 15 पीस। और कुछ?  
 **Retailer**: bas  
-**Agent** [hi-IN]: Parachute Hair Cream 100 g भी खत्म होने वाला होगा; पिछली बार 6 लिए थे, 45 दिन हो गए। 8 भेज दूँ?  
-**Retailer**: nahi  
-**Agent** [hi-IN]: कोई बात नहीं। Saffola Active 1 litre आपके यहाँ जाता है; MRP 195, आपका rate 156, 39 रुपये margin। 2 भेज दूँ?  
+**Agent** [hi-IN]: Saffola Active 1 litre आपके यहाँ जाता है; MRP 195, आपका rate 156, 39 रुपये margin। 2 भेज दूँ?  
 **Retailer**: nahi  
 **Agent** [hi-IN]: कोई बात नहीं। Order एक बार confirm कर लूँ: Parachute Coconut Oil 200 ml, 10 पीस; Livon Serum 50 ml, 15 पीस. Total 2100 रुपये। Confirm कर दूँ?  
 **Retailer**: haan  

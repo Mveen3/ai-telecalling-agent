@@ -59,7 +59,7 @@ def test_S3_complaint_grounded_in_transaction_and_escalated(call, repo) -> None:
 
 def test_S4_midway_quantity_change_reflected_in_final_order(call, repo) -> None:
     """S4: 10 then "10 nahi, 15 kar do": the confirmed order shows 15 (I10)."""
-    sess, _ = call("R059", OPEN + ["Livon serum 50 ml ke 10", "10 nahi, 15 kar do", "bas", "nahi", "nahi", "haan"])
+    sess, _ = call("R059", OPEN + ["Livon serum 50 ml ke 10", "10 nahi, 15 kar do", "bas", "nahi", "haan"])
     order = repo.orders("R059")[0]
     assert [(ln["sku_id"], ln["quantity_units"]) for ln in order["lines"]] == [("P013", 15)]
     assert sess.outcome == "ORDER_PLACED"

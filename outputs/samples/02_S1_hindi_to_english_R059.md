@@ -12,9 +12,7 @@ Retailer R059 Sharma Agency, Patna (Hindi); outcome **ORDER_PLACED**; generated 
 **Retailer**: Let's talk in English. Add twelve Parachute hair cream please.  
 **Agent** [en-IN]: Parachute Hair Cream 100 g, 12 pieces, noted. Anything else?  
 **Retailer**: that's all  
-**Agent** [en-IN]: Set Wet Hair Gel 250 g may be running low too: last time 5, 31 days ago. Shall I send 7?  
-**Retailer**: no  
-**Agent** [en-IN]: No problem. Saffola Active 1 litre sells at your store; MRP 195, your rate 156, a margin of 39 rupees. Shall I send 2?  
+**Agent** [en-IN]: Saffola Active 1 litre sells at your store; MRP 195, your rate 156, a margin of 39 rupees. Shall I send 2?  
 **Retailer**: no  
 **Agent** [en-IN]: No problem. Let me confirm the order: Livon Serum 50 ml, 10 pieces; Parachute Hair Cream 100 g, 12 pieces. Total 1752 rupees. Shall I confirm?  
 **Retailer**: yes  

@@ -413,6 +413,40 @@ def test_D24_token_provider_falls_back_to_adc_and_skips_metadata_after() -> None
     assert len(rec.requests) == 1  # the metadata server is not asked again
 
 
+def test_D24_transient_metadata_failure_does_not_disable_vertex_for_good() -> None:
+    """One failed metadata request must not disable Vertex for good when ADC cannot stand in (the Cloud Run image).
+
+    The Cloud Run image has no google-auth, so the metadata server is the only token source there; after a failure
+    it is asked again once a short cool-down has passed. Before the fix the first failure set "metadata unusable"
+    for good, so every later Gemini turn failed at once and the chain silently ran on the fallback for the rest of
+    the demo.
+    """
+    state = {"fail": True}
+
+    def metadata(req: httpx.Request) -> httpx.Response:
+        """Time out once (cold start), then answer normally."""
+        if state["fail"]:
+            state["fail"] = False
+            raise httpx.ConnectTimeout("metadata server slow at cold start", request=req)
+        return httpx.Response(200, json={"access_token": "meta-token", "expires_in": 3600})
+
+    def no_google_auth() -> tuple[str, float]:
+        """The container ships without google-auth, so ADC can never provide a token there."""
+        raise RuntimeError("google-auth is not installed")
+
+    rec = Recorder(metadata)
+    now = [1000.0]
+    tp = GoogleAccessTokenProvider(transport=rec.transport, clock=lambda: now[0], adc_loader=no_google_auth)
+    with pytest.raises(RuntimeError):
+        tp()  # this turn falls back to Sarvam
+    with pytest.raises(RuntimeError):
+        tp()  # inside the cool-down: the metadata server is not hammered on every turn
+    assert len(rec.requests) == 1
+    now[0] += 60  # after the cool-down the metadata server is asked again and Vertex works
+    assert tp() == "meta-token" and tp.source == "metadata"
+    assert len(rec.requests) == 2
+
+
 def test_D24_token_provider_without_any_source_raises_clear_error() -> None:
     """No metadata server and no ADC: a RuntimeError that says how to fix it (and the chain falls back)."""
     rec = Recorder(httpx.Response(404, text="not found"))

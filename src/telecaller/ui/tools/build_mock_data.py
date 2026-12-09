@@ -37,13 +37,13 @@ OUT = ROOT / "src" / "telecaller" / "ui" / "assets" / "mock-data.js"
 # Scripted calls whose snapshots the preview replays (retailer ID, retailer lines, voice, retailer language).
 SCRIPTED: dict[str, tuple[str, list[str], str, str]] = {
     "order": ("R059", ["haan ji", "haan boliye", "Parachute 500 ml ke 10 bhej do", "haan, 200 ml wala", "das",
-                       "Livon serum 50 ml ke 10", "10 nahi, 15 kar do", "bas", "nahi", "nahi", "haan"], "sanchita",
+                       "Livon serum 50 ml ke 10", "10 nahi, 15 kar do", "bas", "nahi", "haan"], "sanchita",
               "hi-IN"),
     "complaint": ("R047", ["haan ji", "haan", "pichhli baar ka order galat aaya, kam aaya", "nariyal tel wala",
                            "sirf 3 mile", "nahi"], "aditya", "hi-IN"),
     "callback": ("R064", ["haan ji", "haan", "aaj order nahi karna", "haan, kal shaam 6 baje call karna"], "sanchita",
                  "hi-IN"),
-    "tamil": ("R050", ["ஆமா", "சரி", "Parachute 500 ml பத்து pieces வேணும்", "போதும்", "வேண்டாம்", "வேண்டாம்", "ஆமா"],
+    "tamil": ("R050", ["ஆமா", "சரி", "Parachute 500 ml பத்து pieces வேணும்", "போதும்", "வேண்டாம்", "ஆமா"],
               "aditya", "ta-IN"),
 }
 # Extra short calls that give the Insights preview a realistic spread of outcomes.

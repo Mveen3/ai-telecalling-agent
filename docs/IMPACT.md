@@ -30,11 +30,11 @@ What an AI telecaller changes for Marico's General Trade (GT) ordering, how each
 | Assortment penetration | accepted cross-sells per call; new SKUs per outlet per month | `RecommendationEvent` (offered/accepted/declined, by reason code) |
 | Replenishment timeliness | share of due SKUs ordered within N days of due | `RecommendationEvent` + history |
 | Lost-sales signal | out-of-stock requests by SKU and distributor | `DemandGap` |
-| Cost per connected call / per order | provider usage plus telephony / orders | per-turn cost log; Section 4 model |
+| Cost per connected call / per order | provider usage plus telephony / orders | Section 4 model; a per-call cost log is not built yet |
 | Service quality | escalation rate by reason; time to resolve; repeat-request rate; wrong commits | `Escalation`, `ClarificationEvent` |
 | Compliance | opt-outs honoured; calls outside hours (target 0) | `DNCUpdate`, `CallAuditRecord` |
 
-The ops console shows these live (`/api/kpis`); `eval/run_eval.py` reports them per test run.
+The Marico console's Insights view shows the order KPIs (`/api/kpis`: calls, conversion, average order value, lines per order, cross-sell acceptance); `eval/run_eval.py` reports scenario results per test run. Not measured yet: connect rate (needs the telephony adapter), cost per call (needs a per-call cost log) and replenishment timeliness (needs weeks of order history, i.e. the pilot).
 
 ## 4. Unit economics: human team vs AI
 
@@ -42,23 +42,30 @@ The ops console shows these live (`/api/kpis`); `eval/run_eval.py` reports them 
 
 | Item | Human tele-caller | AI, API stack | AI, self-hosted models |
 |---|---|---|---|
-| Assumptions | loaded cost Rs 30,000-45,000 a month, 24-26 working days, 50-90 connected calls a day | telephony Rs 1.22-1.93 per call; STT Rs 1.14-1.47; LLM Rs 0.09-0.38; TTS Rs 1.68-3.60 (30% of lines pre-rendered) | GPU fleet autoscaled across calling windows, plus telephony |
-| Cost per connected call | **Rs 12.8-37.5** (base Rs 20.8) | **Rs 3.5-8.5** (base Rs 4.8) | **Rs 1.6-3.9** (base Rs 2.7) |
+| Assumptions | loaded cost Rs 30,000-45,000 a month, 24-26 working days, 50-90 connected calls a day | telephony Rs 1.22-1.93 per call; STT Rs 0.57-1.47 (about 1.5 minutes of retailer speech up to the full 3 minutes); LLM `gemini-3.6-flash` Rs 1.01-5.84; TTS Bulbul v4 Flash Rs 1.43-2.40 (1,200 characters, 30% of lines pre-rendered except in the high case); other infrastructure Rs 0.2-0.5 | GPU fleet autoscaled across calling windows, plus telephony |
+| Cost per connected call | **Rs 12.8-37.5** (base Rs 20.8) | **Rs 4.4-12.1** (base Rs 7.4) | **Rs 1.6-3.9** (base Rs 2.7) |
 
-Provider prices are list or introductory prices as of 2026-12-08 (sources in `docs/MODEL_SELECTION.md`). The prototype's own figure (about Rs 6 for a 3-minute call, `docs/MODEL_SELECTION.md` section 5) has no telephony and no pre-rendered lines and streams STT for the full 3 minutes; the production base case assumes pre-rendered greetings and closings and a shorter average connected time.
+Provider prices are list prices as of 2026-12-09 (sources in `docs/MODEL_SELECTION.md` section 5), at Rs 95 per USD:
+- Sarvam STT: Rs 0.49 per minute (the low case assumes a volume price of Rs 0.38).
+- Bulbul v4 Flash: Rs 20 per 10K characters (the low case assumes a volume price of Rs 17; the high case used Bulbul v3 at Rs 30 before 2026-12-09).
+- `gemini-3.6-flash`: USD 0.75 / 0.075 / 3.75 per 1M input / cached input / output tokens through 2026-12-31, and twice that from 2027-01-01.
+
+The LLM token assumptions are unchanged: 10 turns of 3,500 input tokens (85% cached in the low case) and 120 output tokens. The low and base cases use Gemini's price through 2026-12-31, with and without caching; the high case uses the price from 2027-01-01 without caching. Because rules decide most turns without an LLM call (`docs/ARCHITECTURE.md`, D23), these token counts are an upper bound. With Sarvam's LLM, which the agent already uses as its hedged fallback, the LLM share would be Rs 0.09-0.38 and the base case Rs 4.8 per call (the 2026-12-08 figure).
+
+The prototype's own figure is Rs 5.69-7.19 for a 3-minute call at Gemini's price through 2026-12-31 (`docs/MODEL_SELECTION.md` section 5). It has no telephony and no pre-rendered lines, and it streams STT for the full 3 minutes. The production base case assumes pre-rendered greetings and closings and a shorter average connected time. Hosting the demo on Cloud Run is a fixed cost of keeping one instance up, not a cost per call.
 
 ### 4.2 Cost per order
 
 Cost per order = cost per connected call / strike rate.
 
-| Strike rate | Human (base Rs 20.8) | AI, API (Rs 4.84) | AI, self-hosted (Rs 2.65) |
+| Strike rate | Human (base Rs 20.8) | AI, API (Rs 7.39) | AI, self-hosted (Rs 2.65) |
 |---|---|---|---|
-| 12.2% | Rs 170 | Rs 39.7 | Rs 21.7 |
-| 30% | Rs 69 | Rs 16.1 | Rs 8.8 |
-| 35% | Rs 59 | Rs 13.8 | Rs 7.6 |
-| 45% | Rs 46 | Rs 10.8 | Rs 5.9 |
+| 12.2% | Rs 170 | Rs 60.5 | Rs 21.7 |
+| 30% | Rs 69 | Rs 24.6 | Rs 8.8 |
+| 35% | Rs 59 | Rs 21.1 | Rs 7.6 |
+| 45% | Rs 46 | Rs 16.4 | Rs 5.9 |
 
-**Break-even:** against a human team converting 45% of connected calls, the AI on the API stack breaks even at a strike rate of about **10.5%** (self-hosted: about 5.7%). The pilot must show a strike rate well above that before scale-up.
+**Break-even:** against a human team converting 45% of connected calls, the AI on the API stack breaks even at a strike rate of about **16.0%** (10.5% with Sarvam as the LLM; self-hosted: about 5.7%). The pilot must show a strike rate well above that before scale-up.
 
 ### 4.3 At 5 lakh outlets a day
 
@@ -67,9 +74,9 @@ Capacity model in `docs/ROADMAP.md` section 3 (base case: 65% first-attempt conn
 | | Human team | AI, API stack | AI, self-hosted |
 |---|---|---|---|
 | Capacity needed | about 6,500 agents on seat; about 8,150 with 25% shrinkage | about 5,900 concurrent calls at the 17:00-19:00 peak | GPU fleet sized for the peak |
-| Monthly cost | **Rs 28.5-36.7 crore** | **about Rs 5.8 crore** | **about Rs 3.1 crore** |
+| Monthly cost | **Rs 28.5-36.7 crore** | **about Rs 8.8 crore** (about Rs 5.8 crore with Sarvam as the LLM) | **about Rs 3.1 crore** |
 
-With Rs 1-2 crore a year of fixed platform and team cost and a saving of about Rs 16 per call, the AI pays back above about 2,100-4,200 calls a day, well below pilot volumes.
+With Rs 1-2 crore a year of fixed platform and team cost and a saving of about Rs 13.4 per call, the AI pays back above about 2,500-5,000 calls a day, well below pilot volumes.
 
 ## 5. Revenue levers (to validate in the pilot)
 
@@ -83,10 +90,11 @@ These are hypotheses, not claims; the pilot measures each against a holdout.
 
 | Driver | Low | Base | High | Effect on AI cost per order at 35% strike |
 |---|---|---|---|---|
-| Cost per connected call (API) | Rs 3.54 | Rs 4.84 | Rs 8.50 | Rs 10.1 / 13.8 / 24.3 |
-| Strike rate | 20% | 35% | 45% | Rs 24.2 / 13.8 / 10.8 (at Rs 4.84) |
-| TTS share of pre-rendered lines | 0% | 30% | 50% | about +Rs 1.1 / 0 / -Rs 0.7 per call (Bulbul v3) |
-| LLM price after the introductory period | list | intro | - | +Rs 0.1-0.6 per call |
+| Cost per connected call (API) | Rs 4.44 | Rs 7.39 | Rs 12.14 | Rs 12.7 / 21.1 / 34.7 |
+| Strike rate | 20% | 35% | 45% | Rs 36.9 / 21.1 / 16.4 (at Rs 7.39) |
+| TTS share of pre-rendered lines | 0% | 30% | 50% | about +Rs 0.7 / 0 / -Rs 0.5 per call (Bulbul v4 Flash) |
+| Gemini price from 2027-01-01 | 2027 price | price through 2026-12-31 | - | +Rs 1.0 (with caching) to +Rs 2.9 (without) per call |
+| LLM vendor | Sarvam (the hedge) | Gemini | - | about -Rs 2.5 per call with Sarvam (Rs 0.38 instead of Rs 2.92 in the base case) |
 
 ## 7. Pilot design (how the numbers become evidence)
 
@@ -97,7 +105,7 @@ These are hypotheses, not claims; the pilot measures each against a holdout.
 ## 8. Assumptions and sources
 
 - Human cost, productivity and strike-rate ranges: assumptions from typical Indian B2B tele-calling operations, to be replaced with Marico's own figures.
-- Provider prices and measured latencies: `docs/MODEL_SELECTION.md` (sources and dates there).
+- Provider prices and measured latencies: `docs/MODEL_SELECTION.md` (sources and dates there; recomputed for the 2026-12-09 stack: Gemini LLM, Bulbul v4 Flash).
 - Capacity: `docs/ROADMAP.md` section 3.
 - Market context: Marico BRSR FY 2025-26; Marico Q1 FY27 earnings call (4 Aug 2026); NIQ India FMCG Quarterly Snapshot Q2 2026.
 - Retailer, SKU and order figures in examples: synthetic challenge data (illustrative only).

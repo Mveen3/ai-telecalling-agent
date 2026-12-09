@@ -85,6 +85,54 @@ class FakeRunner:
         return {"reason": "retailer_hung_up", **summary}
 
 
+class SlowEndingRunner(FakeRunner):
+    """A fake voice runner whose graceful ending on cancellation takes time, like the real pipeline's.
+
+    ``run_voice_call`` reacts to a console hang-up (task cancellation) by awaiting several steps: the engine lock
+    (an LLM turn may still be running), storing the call log, sending ``end`` and stopping the Pipecat worker. This
+    runner models those awaits with one ``asyncio.sleep`` and records whether the ending ran to completion.
+    """
+
+    def __init__(self, ending_s: float = 0.4) -> None:
+        """Start with no finished endings.
+
+        Args:
+            ending_s: How long the graceful ending takes.
+        """
+        super().__init__()
+        self.ending_s = ending_s
+        self.ended_gracefully: list[str] = []
+
+    async def __call__(self, websocket: Any, **kwargs: Any) -> dict[str, Any]:
+        """Run until cancelled, then end gracefully (slowly) and re-raise, as the runner contract requires.
+
+        Args:
+            websocket: The accepted voice WebSocket.
+            **kwargs: The contract's keyword arguments.
+
+        Returns:
+            Never returns normally (the call only ends by cancellation in these tests).
+        """
+        self.calls.append(kwargs)
+        call_id, on_event = kwargs["call_id"], kwargs["on_event"]
+        await websocket.send_json({"type": "hello", "in_rate": 16000, "out_rate": 24000, "agent_name": "Test",
+                                   "voice": kwargs["voice"]})
+        await on_event({"type": "call.started", "call_id": call_id, "retailer_id": kwargs["retailer_id"],
+                        "channel": "voice_ws", "ended": False})
+        summary = {"outcome": "LOG_STORED", "order_id": None, "total_inr": None, "duration_s": 0.1}
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            self.cancelled.append(call_id)
+            await asyncio.sleep(self.ending_s)  # engine lock, call log, end message, pipeline stop
+            await on_event({"type": "call.ended", "call_id": call_id, "ended": True, "reason": "console_hung_up",
+                            "summary": summary})
+            await websocket.send_json({"type": "end", "reason": "console_hung_up", "summary": summary})
+            self.ended_gracefully.append(call_id)
+            raise
+        raise AssertionError("unreachable")
+
+
 def make_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
              runner: FakeRunner | None = None) -> tuple[FastAPI, SQLiteRepository]:
     """The hosted-demo app on a fresh database, with a fake voice runner.
@@ -346,6 +394,29 @@ def test_FC01_voice_socket_token_checked_then_runner_gets_contract_kwargs(client
         assert reused.value.code == 4401
 
 
+def test_ring_token_of_one_phone_cannot_answer_another_phones_call(client: TestClient) -> None:
+    """A ring token opens only its own call: phone A's token on phone B's ringing call closes 4401.
+
+    The token is an HMAC of the call ID and ring expiry, so a token seen on one phone cannot answer a call rung on
+    another phone; B's ring survives the attempt and B's own token still answers it.
+    """
+    hub = client.app.state.live
+    with join(client) as phone_a, join(client, "R064") as phone_b:
+        dev_a, dev_b = recv(phone_a)["device_id"], recv(phone_b)["device_id"]
+        place_call(client, dev_a)
+        call_b = place_call(client, dev_b).json()["call_id"]
+        token_a = next_event(phone_a, "ring")["token"]
+        token_b = next_event(phone_b, "ring")["token"]
+        with client.websocket_connect(f"/ws/voice/{call_b}?token={token_a}") as voice, \
+                pytest.raises(WebSocketDisconnect) as exc:
+            recv(voice)
+        assert exc.value.code == 4401 and hub.calls.get(call_b).status == "ringing"
+        with client.websocket_connect(f"/ws/voice/{call_b}?token={token_b}") as voice:
+            assert recv(voice)["type"] == "hello"
+            voice.send_json({"type": "hangup"})
+            assert recv(voice)["reason"] == "retailer_hung_up"
+
+
 def test_console_hangup_cancels_running_call(client: TestClient) -> None:
     """Hang-up from the console cancels the pipeline, which ends gracefully (``end`` frame, ``call.ended``)."""
     hub = client.app.state.live
@@ -364,6 +435,41 @@ def test_console_hangup_cancels_running_call(client: TestClient) -> None:
         recent = client.get("/api/live/calls").json()["recent"][0]
         assert (recent["status"], recent["reason"]) == ("ended", "console_hung_up")
         assert client.get("/api/live/devices").json()[0]["status"] == "idle"
+
+
+@pytest.mark.parametrize("second_action", ["hangup", "reset"])
+def test_repeated_hangup_does_not_interrupt_the_graceful_ending(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                second_action: str) -> None:
+    """A repeated hang-up or a demo reset during a call's graceful ending must not cancel the voice task again.
+
+    Triggers: a double click on Hang up, a second console, or Reset right after a hang-up. A second cancellation
+    would abort ``run_voice_call``'s graceful ending (call log, ``end`` message to the phone, pipeline stop), because
+    ``contextlib.suppress(Exception)`` there does not catch ``CancelledError``; measured with the real function, the
+    Pipecat pipeline task then kept running. The phone must still get its ``end`` frame and the console the runner's
+    own ``call.ended``.
+    """
+    runner = SlowEndingRunner()
+    app, repo = make_app(tmp_path, monkeypatch, runner)
+    try:
+        with TestClient(app) as client, client.websocket_connect("/ws/console") as console, join(client) as device:
+            recv(console)
+            call_id = place_call(client, recv(device)["device_id"]).json()["call_id"]
+            token = next_event(device, "ring")["token"]
+            with client.websocket_connect(f"/ws/voice/{call_id}?token={token}") as voice:
+                assert recv(voice)["type"] == "hello"
+                next_event(console, "call.started")
+                assert client.post(f"/api/live/hangup/{call_id}").json() == {"ok": True}
+                if second_action == "hangup":
+                    assert client.post(f"/api/live/hangup/{call_id}").json() == {"ok": True}
+                else:
+                    assert client.post("/api/reset").json() == {"status": "reseeded"}
+                end = recv(voice)
+                assert (end["type"], end["reason"]) == ("end", "console_hung_up")
+            assert runner.ended_gracefully == [call_id]
+            ended = next_event(console, "call.ended")
+            assert ended["reason"] == "console_hung_up" and ended["summary"]["outcome"] == "LOG_STORED"
+    finally:
+        repo.close()
 
 
 def test_hangup_while_ringing_cancels_the_ring(client: TestClient) -> None:
@@ -409,7 +515,7 @@ def test_FC11_text_call_returns_and_publishes_snapshots(client: TestClient) -> N
         assert snap["agent"]["text"] == start["agent"] and start["voice"] == "aditya"
         assert next_event(console, "call.started")["call_id"] == start["call_id"]
         turn = {}
-        for line in ["haan ji", "haan", "Livon serum 50 ml ke 10", "bas", "nahi", "nahi", "haan"]:
+        for line in ["haan ji", "haan", "Livon serum 50 ml ke 10", "bas", "nahi", "haan"]:
             turn = client.post(f"/api/text-call/R059/{start['call_id']}", json={"text": line}).json()
             assert turn["snapshot"]["type"] == "call.turn" and turn["snapshot"]["user"]["text"] == line
         assert turn["end"] and turn["order"]

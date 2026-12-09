@@ -6,11 +6,11 @@ Each record states the context, the decision, the evidence, the alternatives rej
 |---|---|---|---|
 | [0001](0001-cascaded-voice-pipeline.md) | Cascaded voice pipeline (STT → dialogue engine → TTS) | Accepted | D01 |
 | [0002](0002-pipecat-orchestration-engine-outside-framework.md) | Pipecat for orchestration; the dialogue engine stays outside the framework | Accepted | D02 |
-| [0003](0003-stt-sarvam-saaras-v4.md) | Speech-to-text: Sarvam saaras:v4 realtime | Accepted | D03 |
+| [0003](0003-stt-sarvam-saaras-v4.md) | Speech-to-text: Sarvam saaras:v4 realtime | Accepted; amended 2026-12-09 (brand keyterms off by default) | D03 |
 | [0004](0004-llm-sarvam-105b-with-fallback-chain.md) | LLM: sarvam-105b-conversations, with a fallback chain | Superseded by 0018 (Sarvam is now the hedged fallback) | D04, D05 |
 | [0005](0005-tts-sarvam-bulbul-v3.md) | Text-to-speech: Sarvam Bulbul v3, voice priya | Superseded by 0019 | D06 |
 | [0006](0006-assamese-voice.md) | Assamese voice through a second vendor | Revised by 0019 (Gemini TTS until Sarvam enables as-IN) | D07 |
-| [0007](0007-turn-taking-and-barge-in.md) | Turn-taking and barge-in | Accepted | D08 |
+| [0007](0007-turn-taking-and-barge-in.md) | Turn-taking and barge-in | Accepted; amended 2026-12-09 (as built: barge-in gate, uninterruptible opening, echo guard, 450 ms on the hosted call) | D08 |
 | [0008](0008-phase-state-machine.md) | A deterministic phase state machine | Accepted | D09 |
 | [0009](0009-code-rails-around-the-llm.md) | Code rails around the LLM; SKU and quantity rules | Accepted | D10, D21, D22 |
 | [0010](0010-sqlite-repository.md) | SQLite (WAL) behind a repository interface | Accepted | D11 |

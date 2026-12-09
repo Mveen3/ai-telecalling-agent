@@ -1,6 +1,6 @@
 # Business logic: when to call, what to recommend, how much, when to cross-sell, when to escalate
 
-All numbers below are computed from `data/Marico_Synthetic_Data.xlsx` with an as-of date of **2026-11-20**. They come from the reference implementation `scripts/business_logic_reference.py`, which writes them to `tests/fixtures/golden_business_logic.json`. That fixture is the acceptance test for the domain engine (`src/telecaller/domain/`, planned): the engine must reproduce every value, so this document and the code cannot drift apart. The 2026-12-08 data audit (`scripts/audit_data.py`, 83/83 checks, `outputs/audit/data_audit.json`) and an independent recomputation of the fixture by a second analyst script agree on every number.
+All numbers below are computed from `data/Marico_Synthetic_Data.xlsx` with an as-of date of **2026-11-20**. They come from the reference implementation `scripts/business_logic_reference.py`, which writes them to `tests/fixtures/golden_business_logic.json`. That fixture is the acceptance test for the domain engine (`src/telecaller/domain/`): the engine reproduces every value (`tests/unit/test_business_logic_golden.py`), so this document and the code cannot drift apart. The 2026-12-08 data audit (`scripts/audit_data.py`, 83/83 checks, `outputs/audit/data_audit.json`) and an independent recomputation of the fixture by a second analyst script agree on every number.
 
 **Principle: the LLM talks, the code decides.** Every rule here is deterministic Python with configurable thresholds. The language model only phrases the one move the code has chosen, using numbers returned by tools.
 
@@ -11,7 +11,7 @@ All numbers below are computed from `data/Marico_Synthetic_Data.xlsx` with an as
 | When to call | Eligible = not do-not-call, inside 09:00-21:00 and the retailer's window (or at a requested callback), at least one due SKU in stock at its own distributor. Rank by a 0-100 priority score. | `weights.*`, `stock_block_penalty`, `recency_norm_days`, `calling_hours` | 17:00-19:00 window: R074 first (71.56); R082 suppressed (do-not-call) |
 | What to recommend | Two separate lists. Repeat: bought SKUs with due_ratio ≥ 0.8 and stock, ranked by due_ratio x line value. Explore: one cross-sell, ranked by reason tier, then value. | `replenish_candidate_threshold` | R059: repeat list led by Livon Serum 50 ml x 11; its overdue Parachute 500 ml is out of stock, so it is not pitched |
 | How much | ceil(target − estimated shelf stock), clamped to [1, min(ceil(1.5 x max(last, previous)), stock)]. The retailer's stated number always wins, subject to stock and the sanity check. | `safety_days`, `clamp_multiplier` | R064 Saffola Gold 1 L: 13 |
-| When to cross-sell | Once per call (a second only after a yes), after at least one line, never after a refusal or during a complaint, only for in-stock SKUs not already offered. | - | R064 ordering Parachute: Saffola Gold 1 L x 13, "pichhli baar 9 liye the" |
+| When to cross-sell | Once per call (a second only after a yes), after at least one line, never after a refusal or during a complaint, only for in-stock SKUs not already offered. After the retailer says they are done ("bas"), at most one more suggestion; a "no" goes straight to the read-back. | - | R064 ordering Parachute: Saffola Gold 1 L x 13, "pichhli baar 9 liye the" |
 | When to escalate | Explicit request, complaint, repeated commercial request, understanding ladder exhausted, unresolved contradiction, abuse, other shop, legal/quality/safety, tool failure, unanswerable question; big orders go to review after confirmation. | `escalation.sla_hours` | R059 complaint on T00582 → `ComplaintTicket` + `Escalation` |
 
 ## 1. Data facts that shape the logic
@@ -77,11 +77,11 @@ R074 (Ganesh Provision Store, Vijayawada, Telugu): 35 x 0.85 + 25 x 0.672 + 15 x
 
 **Retries.** No answer or busy: up to 2 retries at least 30 minutes apart inside the window, then the next eligible day; at most 6 attempts a week (`retry_gap_min: 30`, `weekly_attempt_cap: 6`).
 
-**Demo mode.** The console can override the 2-day and window rules with an audit flag, and `scripts/reset_demo_state.py` (planned) re-seeds the store before each rehearsal, because confirmed orders reduce available stock (see section 5).
+**Demo mode.** The console can override the 2-day and window rules with an audit flag, and `scripts/reset_demo_state.py` (or the console's reset, `POST /api/reset`) re-seeds the store before each rehearsal, because confirmed orders reduce available stock (see section 5).
 
 ## 4. What to recommend
 
-**Repeat list (replenishment).** SKUs the retailer has bought, with due_ratio ≥ 0.8 and stock > 0 at its distributor, ranked by due_ratio x line value (line value = suggested quantity x billing price). The agent starts from what the retailer says, then mentions the top 2-3 from the brands and categories in today's order. It always says the full name (product, variant, pack size), because sibling packs are common.
+**Repeat list (replenishment).** SKUs the retailer has bought, with due_ratio ≥ 0.8 and stock > 0 at its distributor, ranked by due_ratio x line value (line value = suggested quantity x billing price). The agent starts from what the retailer says, then mentions the top 2-3 from the brands and categories in today's order. It always says the full name (product, variant, pack size), because sibling packs are common. Once the retailer says they are done, a repeat item is offered only as the single last suggestion of section 7, and only when no cross-sell candidate exists; the SKU named in the opening purpose line is not pitched again.
 
 R059's repeat list:
 
@@ -177,6 +177,8 @@ The agent's own suggestions are already capped at 1.5 x history, so they are not
 
 **Conditions (all must hold):** at least one line has been captured, or the retailer asks "aur kya hai?"; the retailer is not busy, annoyed, complaining or refusing; no more than one offer per call (a second only if the first was accepted); the SKU is in stock; it is not in today's cart and has not already been offered in this call (an out-of-stock alternative, a repeat suggestion, a declined offer); the call is not a service call (complaint follow-up).
 
+**After the retailer says they are done: at most one more suggestion (since 2026-12-09).** A done signal ("bas", "bas itna hi", "aur kuch nahi", "enough", "போதும்") ends the selling. The agent makes at most one more suggestion: the call's single cross-sell (the reason tiers below) when a candidate exists, otherwise the top due replenishment item (section 4) that was not already pitched in the opening purpose line. A "no" goes straight to the read-back; after an acceptance the rules above apply. The SKU named in the purpose line is never re-pitched with the same sentence. *Why:* the offline Gemini judge (`eval/judge.py`) flagged "pushed upsell after the retailer said bas" in 3 of the 10 sample calls, and one repeated sentence (naturalness mean 4.4 of 5). A scripted call therefore ends with "... bas", then "nahi" (the one offer declined), then "haan" (confirming the read-back). Tests: `test_CS14_at_most_one_offer_after_bas`, `test_purpose_sku_not_repitched` and `test_second_done_signal_goes_straight_to_read_back` (`tests/scenarios/test_call_scenarios.py`).
+
 **Candidates, by reason tier, then value within the tier:**
 
 | Tier | Reason code | Definition | Quantity |
@@ -223,7 +225,7 @@ SLAs (`escalation.sla_hours`, assumptions to validate in a pilot): high, 2 worki
 
 ## 9. Configuration keys
 
-Planned file: `config/settings.yaml`. Defaults mirror the reference `Config`.
+File: `config/settings.yaml` (section `business`, plus `calling_hours` and `escalation`). Defaults mirror the reference `Config`.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -239,7 +241,7 @@ Planned file: `config/settings.yaml`. Defaults mirror the reference `Config`.
 | `knn_k`, `peer_min_adoption`, `peer_min_lift_over_base` | 10, 0.6, 0.10 | peer white-space |
 | `retry_gap_min`, `weekly_attempt_cap` | 30, 6 | retry policy |
 | `calling_hours` | 09:00-21:00 | permitted hours |
-| `escalation.sla_hours` | high 2 (working), normal next window, low 48 | escalation SLAs |
+| `escalation.sla_hours` | high 2, normal 24, low 48 | hours from creation to the escalation's due time; working-hours and next-window rules are a production refinement |
 
 ## 10. Production upgrade path
 
@@ -251,4 +253,4 @@ Planned file: `config/settings.yaml`. Defaults mirror the reference `Config`.
 
 - `scripts/business_logic_reference.py --write` regenerates the fixture from the workbook; it is plain Python with exact arithmetic and comments recording each decision.
 - An independent script, written without importing the reference, recomputed due flags, suggestions, sanity limits, out-of-stock alternatives, planner suppression and every planned row's urgency, and found no mismatches (2026-12-08). The refinements in sections 3-7 were then added and checked against that analysis's expected values (R024/P014 = 6; R013 due set P007, P013, P016, P017; R064's cross-sell = P006).
-- Planned tests: `test_planner_matches_golden_fixture`, `test_replenishment_matches_golden_fixture`, `test_suggested_qty_exact_arithmetic_R024_P014`, `test_oos_alternatives_substitute_groups`, `test_I5_limits_match_golden_fixture`, `test_cross_sell_tier_order_R064_P006`.
+- Tests (`tests/unit/test_business_logic_golden.py`, passing): `test_planner_matches_golden_fixture`, `test_replenishment_matches_golden_fixture`, `test_cross_sell_tier_order_matches_golden_fixture`, `test_cross_sell_tier_order_R064_P006`, `test_cross_sell_never_repitches_an_offered_sku`, `test_oos_alternatives_substitute_groups`, `test_I5_limits_match_golden_fixture`, `test_suggested_qty_exact_arithmetic` (includes R024/P014) and `test_R013_P017_due_exactly_one`.

@@ -74,6 +74,8 @@ CLOUD_PLATFORM_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
 
 #: GCE / Cloud Run metadata server: access token of the instance's service account (no key file in the container).
 METADATA_TOKEN_URL = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
+#: Seconds before the metadata server is asked again after a failure that ADC could not cover either.
+METADATA_RETRY_S = 30.0
 
 #: Extra output tokens reserved for thoughts, per thinking level, added on top of the reply budget.
 #: Why: Google's thinking guides (Gemini API and Vertex AI, read 2026-12-09) state that ``maxOutputTokens`` covers
@@ -640,8 +642,9 @@ class GoogleAccessTokenProvider:
     """Thread-safe, cached OAuth access tokens for Vertex AI.
 
     Order: (1) the GCE/Cloud Run metadata server (the service account; 1 s timeout; skipped for the rest of the
-    process after it fails once, e.g. on a laptop); (2) Application Default Credentials via google-auth; else a clear
-    ``RuntimeError`` (the chain then falls back to Sarvam). Tokens are cached until 60 s before expiry.
+    process once it has failed and ADC has worked instead, e.g. on a laptop); (2) Application Default Credentials via
+    google-auth; else a clear ``RuntimeError`` (the chain then falls back to Sarvam) and the metadata server is asked
+    again after ``METADATA_RETRY_S``. Tokens are cached until 60 s before expiry.
 
     Decision: ask the metadata server directly before google-auth, because on Cloud Run it is one local HTTP call
     with no extra dependency (google-auth and requests are optional), and google-auth would end up asking the same
@@ -665,6 +668,7 @@ class GoogleAccessTokenProvider:
         self._token: str | None = None
         self._expires_at = 0.0
         self._metadata_usable = True
+        self._metadata_retry_at = 0.0  # clock time before which a failed metadata server is not asked again
         self._adc_loader = adc_loader or _adc_token
         self._clock = clock
         self._metadata_url = metadata_url
@@ -698,20 +702,29 @@ class GoogleAccessTokenProvider:
             RuntimeError: Both sources failed (the message names the reasons, never a token).
         """
         errors: list[str] = []
-        if self._metadata_usable:
+        metadata_failed = False
+        if self._metadata_usable and self._clock() >= self._metadata_retry_at:
             try:
                 r = self._http.get(self._metadata_url, headers={"Metadata-Flavor": "Google"})
                 r.raise_for_status()
                 j = r.json()
                 return str(j["access_token"]), float(j.get("expires_in", 300)), "metadata"
             except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
-                self._metadata_usable = False  # not on Google Cloud (or no service account): skip it from now on
+                metadata_failed = True
                 errors.append(f"metadata server: {type(exc).__name__}")
         try:
             token, ttl = self._adc_loader()
+            if metadata_failed:
+                self._metadata_usable = False  # off Google Cloud: ADC is the token source from now on
             return token, float(ttl), "adc"
         except Exception as exc:  # noqa: BLE001 - google-auth raises several unrelated types; all mean "no token"
             errors.append(f"application default credentials: {type(exc).__name__}: {_short(str(exc), 160)}")
+        if metadata_failed:
+            # Decision: retry the metadata server after a short cool-down, over skipping it for good, because the
+            # Cloud Run image has no google-auth (ADC can never stand in there), so one slow metadata answer at a cold
+            # start would otherwise turn Vertex off for the life of the instance; the cool-down keeps a laptop with
+            # neither source from paying the metadata timeout on every turn.
+            self._metadata_retry_at = self._clock() + METADATA_RETRY_S
         raise RuntimeError("no Google Cloud access token for Vertex AI (" + "; ".join(errors) + "). On Cloud Run "
                            "check the service account; locally run `gcloud auth application-default login` or set "
                            "GEMINI_BACKEND=ai_studio.")

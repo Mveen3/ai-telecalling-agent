@@ -35,7 +35,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
 def _confirmed_order(client: TestClient) -> dict:
     """Run a short text call through the API and return the confirmed order."""
     c = client.post("/api/text-call/R059").json()
-    for line in ["haan ji", "haan", "Livon serum 50 ml ke 10", "bas", "nahi", "nahi", "haan"]:
+    for line in ["haan ji", "haan", "Livon serum 50 ml ke 10", "bas", "nahi", "haan"]:
         r = client.post(f"/api/text-call/R059/{c['call_id']}", json={"text": line}).json()
     return r["order"]
 

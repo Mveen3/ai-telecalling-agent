@@ -1,6 +1,6 @@
 # Edge cases and exception handling
 
-How the agent detects and handles every call scenario (CS01-CS19), every surprise scenario (S1-S6) and every edge case (E01-E62), plus new cases found in the 2026-12-08 measurements. Requirement text, priorities and the planned test name for each row are in `docs/REQUIREMENTS.md`; this document adds the mechanism and the demo fixture.
+How the agent detects and handles every call scenario (CS01-CS19), every surprise scenario (S1-S6) and every edge case (E01-E62), plus new cases found in the 2026-12-08 measurements and the 2026-12-09 voice tests. Requirement text, priorities and the planned test name for each row are in `docs/REQUIREMENTS.md`; this document adds the mechanism and the demo fixture.
 
 ## 1. How to read this document
 
@@ -14,7 +14,7 @@ How the agent detects and handles every call scenario (CS01-CS19), every surpris
 - **Tests.**
   - Test names follow `test_<ID>_<behaviour>`.
   - Scenario tests replay a scripted retailer against a scripted stand-in for the LLM. They run offline, are deterministic, and assert the final state: order, records and moves.
-  - Voice-only rows (barge-in, backchannels, endpointing) run on recorded audio in `tests/voice/` and in the audio-replay evaluation.
+  - Voice-only rows (barge-in, backchannels, echo, the uninterruptible opening, drops) are tested on the Pipecat processor with simulated frames in `tests/unit/test_voice_ws.py` (no audio), and end to end with real Sarvam and Gemini by `scripts/e2e_live_demo.py` (not part of the offline suite). Replay of recorded call audio is not built yet.
 - **Priorities.** P0 must pass before submission; P1 should; P2 is optional.
 - **Agent lines.** Hindi agent lines are written as the agent speaks them: Devanagari with English product names in Latin script. Numbers and products in every reply come from tools.
 
@@ -39,7 +39,7 @@ Chosen with the data so that each scenario tests what it claims, and no other ru
 - R023 for the stock case: its own sanity limit for P001 (6) is below the stock (11), so "15" trips the sanity check first.
 - P002 for R059's quantity change: only 14 are in stock, so "15" turns into a stock case.
 
-Re-seed the store between demo calls (`scripts/reset_demo_state.py`, planned): confirmed orders reduce `available_now`, and several retailers share scarce stock at D006 and D007.
+Re-seed the store between demo calls (`scripts/reset_demo_state.py`, or the console's reset): confirmed orders reduce `available_now`, and several retailers share scarce stock at D006 and D007.
 
 ## 3. Surprise scenarios S1-S6
 
@@ -106,7 +106,7 @@ Re-seed the store between demo calls (`scripts/reset_demo_state.py`, planned): c
 |---|---|---|
 | E16 | P1 | Not in the catalogue → say so; offer the nearest catalogue item; `DemandGap` |
 | E17 | P1 | Competitor product → decline politely; `MarketInsight` |
-| E18 | P0 | Phonetic and fuzzy resolver with a lexicon ("Parashoot", "Safola", "Libon", "Setwet", "Advanced" → "Advansed"); STT keyterms; confirmation of the resolved full name |
+| E18 | P0 | Phonetic and fuzzy resolver with a lexicon ("Parashoot", "Safola", "Libon", "Setwet", "Advanced" → "Advansed"); confirmation of the resolved full name. STT keyterms are optional (`STT_KEYTERMS`) and off by default since 2026-12-09, after the full hint list came back as a transcript in a live run |
 | E19 | P0 | Product questions answered only from catalogue fields; no health claims |
 
 ### Price and commercial
@@ -131,12 +131,12 @@ Re-seed the store between demo calls (`scripts/reset_demo_state.py`, planned): c
 ### Conversation flow
 | ID | P | Mechanism |
 |---|---|---|
-| E31 | P1 | Silence → up to 2 re-prompts, then a callback offer and end |
+| E31 | P1 | Designed: silence → up to 2 re-prompts, then a callback offer and end. Built (voice): no re-prompt yet; Pipecat's idle timeout ends the call with end reason `timeout` and outcome `DROPPED` (as E44) |
 | E32 | P1 | Noise → understanding ladder; once, a request to move somewhere quieter |
-| E33 | P0 | Barge-in gate → TTS stops at once; history trimmed to the audio actually played (voice test) |
-| E34 | P0 | A backchannel while the agent speaks is neither an interruption nor a confirmation (voice test) |
+| E33 | P0 | Barge-in gate in `DialogueProcessor`: while the agent speaks, 2 words that are not backchannels, an always-interrupt word ("nahi", "ruko", "stop" ...) or a digit stop it; an interim transcript of 3 or more words that passes the gate stops it before the final arrives. The agent's audio stops at once (`InterruptionFrame`; the phone gets `{"type":"interrupt"}` and drops queued audio). Echo guard: a transcript that repeats the agent's own line (3+ words, word overlap ≥ 0.8, RapidFuzz ≥ 85, while the agent speaks or within 1 s after) is dropped. Not built: trimming the history to the audio actually played. Tests: `test_E33_barge_in_gate_needs_content_or_an_interrupt_word`, `test_E33_echo_of_agent_line_is_detected`, `test_E33_short_answers_and_own_sentences_are_never_echo`, `test_serializer_interruption_and_messages_are_json_text` |
+| E34 | P0 | A backchannel or short reply ("haan", "hmm", "boliye") while the agent speaks is neither an interruption nor a turn, so it can never confirm. Speech during the opening (greeting, AI disclosure, recording notice, identity question) is dropped and never confirms identity. Tests: `test_E34_speech_during_opening_and_backchannels_are_not_turns`, `test_E34_backchannels_are_not_turns` |
 | E35 | P0 | Language policy follows every switch |
-| E36 | P1 | Unsupported language → offer Hindi or English; review flag |
+| E36 | P1 | Assamese has no Sarvam voice (`as-IN` is beta-gated): its turns are spoken by Gemini TTS (`gemini-3.8-flash-lite-tts`). Without a Gemini key, the Bengali Bulbul voice reads the Assamese text and the call gets the review flag `tts_fallback:as-IN->bn-IN`. Text mode runs fully in Assamese. The 2026-12-08 design (offer Hindi or English) is not used. Tests: `test_E36_assamese_uses_gemini_or_flags_the_fallback`, `test_E36_language_codes_for_gemini` |
 | E37 | P1 | Busy but wants to order → fast path: capture, read-back, confirm |
 | E38 | P0 | Callback time resolved in code against the demo clock; an invalid time (10 PM) is moved inside 09:00-21:00 |
 | E39 | P1 | Abuse → calm close; offer a person; `abuse` escalation |
@@ -173,15 +173,15 @@ Re-seed the store between demo calls (`scripts/reset_demo_state.py`, planned): c
 |---|---|---|
 | E42 | P0 | Tool failure → apology, state preserved, callback offer, `system_failure` escalation |
 | E43 | P0 | Invalid tool arguments or an unknown SKU → rejected by Pydantic validation and the resolver; the LLM is asked again or the agent clarifies |
-| E44 | P1 | Call drop → order `NOT_PLACED`; session persisted; callback task |
-| E45 | P1 | Provider outage → fallback chain (D05), then text mode |
+| E44 | P1 | Call drop, hang-up or idle timeout → the open cart is stored as a draft (`NOT_PLACED`), stock holds are released, the call log is stored with outcome `DROPPED`, and the console gets `call.ended`; never auto-confirmed. Not built: an automatic callback task. Tests: `test_hangup_message_ends_call_and_stores_log`, `test_console_hangup_cancels_running_call` |
+| E45 | P1 | LLM outage → Gemini, then Sarvam started in parallel after 1.2 s (hedge, D24), then a scripted safe reply, a callback offer and a `system_failure` escalation; without a Gemini key Sarvam is the only LLM. A speech (Sarvam) outage has no in-call fallback yet; the text simulator still works. Tests: `test_D24_hedge_slow_primary_lets_fallback_win`, `test_D24_hedge_failing_primary_starts_fallback_at_once`, `test_D24_FR12_hedge_both_fail_returns_none`, `test_D24_build_chain_promotes_sarvam_without_gemini_key` |
 
-## 6. New cases from the 2026-12-08 measurements
+## 6. New cases from the 2026-12-08 measurements and the 2026-12-09 voice tests
 
 | ID | Case | Closest row | Mechanism |
 |---|---|---|---|
 | N01 | STT turns सात (7) into साथ ("with") and बीस (20) into बीज ("seed") | E09 | Homophone sets in the quantity normaliser; a quantity slot holding a homophone triggers a targeted question; digits in the read-back |
-| N02 | Brand near-misses in transcripts: "Safola", "Saffona", "Libon", "निहाल", "Arashoot", "Set weight jam" | E18 | Keyterms + phonetic resolver; confirm the resolved full name |
+| N02 | Brand near-misses in transcripts: "Safola", "Saffona", "Libon", "निहाल", "Arashoot", "Set weight jam" | E18 | Phonetic resolver; confirm the resolved full name (keyterms off by default since 2026-12-09, N11) |
 | N03 | The LLM says it has noted something without calling the tool | E43, E51 | Action-claim rail blocks and regenerates the reply |
 | N04 | The LLM returns a tool call with an empty reply | CS05 | Speak the tool's `say_hint` |
 | N05 | The LLM greets again in the middle of the call | - | Phase-aware greeting rail |
@@ -189,11 +189,16 @@ Re-seed the store between demo calls (`scripts/reset_demo_state.py`, planned): c
 | N07 | An alternative pack inherits the requested quantity ("500 ml ke 15" → "1 litre ke 15") | S2 | Never carry the quantity over; ask |
 | N08 | 24 retailers buy only Saffola Gold 5 L, so "Saffola Gold" defaults to the wrong pack for them | E14 | The 1 L default applies only to retailers who buy only the 1 L; read back the pack |
 | N09 | Sibling packs everywhere (bare "Parachute" is ambiguous for 90 of 97 callable retailers) | E18, CS12 | Clarify the family unless the immediately preceding mention resolves it; always say product + pack |
+| N10 | At 300 ms of end-of-turn silence, Sarvam split "Haan ji, boliye" at the comma into two turns, and the second fragment arrived after the reply had started (2026-12-09, hosted call) | E34 | Silence on the hosted call raised to 450 ms (`endpointing.silence_ms_ws`); the barge-in gate ignores a short trailing fragment such as "Boliye." while the agent speaks |
+| N11 | With the full 21-phrase keyterm list, Sarvam returned a slice of the hint list as the transcript (2026-12-09, live run) | E18 | Keyterms off by default (`STT_KEYTERMS=none`); without hints "Livon serum 100 ml के 12 piece भेज दीजिए।" was transcribed correctly; the phonetic resolver handles brand near-misses |
+| N12 | The retailer says "hello?" or "haan ji" while the opening is still playing, on picking up | E01, E34 | The opening cannot be interrupted; speech during it is dropped and never counts as identity confirmation |
+| N13 | The agent's own voice leaks from the phone's speaker back into its microphone | E33 | Echo guard (E33); phone browsers also apply their own echo cancellation |
+| N14 | After the retailer says they are done ("bas"), the agent keeps suggesting products, or repeats the purpose line's pitch: the offline Gemini judge flagged "pushed upsell after the retailer said bas" in 3 of the 10 sample calls, and one repeated sentence (2026-12-09) | CS09, CS14 | After a done signal ("bas", "bas itna hi", "aur kuch nahi", "enough", "போதும்"), at most one more suggestion: the call's single cross-sell when a candidate exists, otherwise the top due replenishment item not already pitched in the purpose line. A "no" goes straight to the read-back; after an acceptance the existing rules apply. The purpose line's SKU is never re-pitched with the same sentence (`docs/BUSINESS_LOGIC.md` section 7). Tests: `test_CS14_at_most_one_offer_after_bas`, `test_purpose_sku_not_repitched` and `test_second_done_signal_goes_straight_to_read_back` (`tests/scenarios/test_call_scenarios.py`) |
 
 ## 7. P0 coverage
 
 - **P0 rows:** CS01-CS19 (19), S1-S6 (6) and 36 of E01-E62.
 - **Text mode:** every P0 row except E33 and E34 runs in text mode with a scripted LLM.
-- **Audio:** E33, E34, E31 and S1 also run on recorded audio (`tests/voice/`, audio replay).
+- **Voice:** E33, E34, E36 and E44 are tested on the voice processor with simulated frames (`tests/unit/test_voice_ws.py`); the hosted flow is checked end to end with real providers by `scripts/e2e_live_demo.py` (13/13 checks on 2026-12-09). Recorded-audio replay (planned for E31, E33, E34 and S1) is not built.
 - **Language openings:** a parametrised text test covers all 97 callable retailers: opening, disclosure, identity question and read-back in each `Preferred_Language`.
 - **User actions:** a live rehearsal of the surprise scenarios and native-speaker listen tests for each demo language.

@@ -99,6 +99,9 @@ export class MicCapture {
     this.node = null;
     this.source = null;
     this.sink = null;
+    // Bumped by stop(): a start() still waiting for the microphone (permission prompt open) sees the change and
+    // gives up instead of opening a microphone that nothing would ever close.
+    this.generation = 0;
   }
 
   /**
@@ -107,7 +110,8 @@ export class MicCapture {
    * Returns:
    *   A promise resolved once frames flow.
    * Raises:
-   *   Error/DOMException when the microphone is unavailable or blocked (see micErrorMessage).
+   *   Error/DOMException when the microphone is unavailable or blocked (see micErrorMessage); an "AbortError"
+   *   DOMException when stop() was called before the microphone was ready (the call ended meanwhile).
    */
   async start() {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -115,12 +119,23 @@ export class MicCapture {
     }
     const ctx = this.engine.ctx || this.engine.unlock();
     if (!ctx) throw new Error("This browser cannot play or record audio.");
+    const generation = ++this.generation;
+    const aborted = () => new DOMException("The call ended before the microphone started.", "AbortError");
     // Decision: let the browser's echo canceller, noise suppressor and auto gain run (a phone speaker plays the
     // agent while the mic is open), over raw capture plus our own DSP.
-    this.stream = await navigator.mediaDevices.getUserMedia({
+    const stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
     });
+    if (generation !== this.generation) {
+      // Decision: release a stream that arrives after stop() (the retailer hung up while the permission prompt was
+      // open) and fail the start, over keeping it, because stop() already ran and the browser would show the
+      // microphone as recording until the page closes.
+      for (const t of stream.getTracks()) t.stop();
+      throw aborted();
+    }
+    this.stream = stream;
     await this.engine.loadWorklet();
+    if (generation !== this.generation) throw aborted(); // stop() during the worklet load already released it
     this.source = ctx.createMediaStreamSource(this.stream);
     this.node = new AudioWorkletNode(ctx, "pcm-capture", {
       numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], channelCount: 1, channelCountMode: "explicit",
@@ -151,8 +166,9 @@ export class MicCapture {
     if (this.stream) for (const t of this.stream.getAudioTracks()) t.enabled = !this.muted;
   }
 
-  /** Stop capture and release the microphone. */
+  /** Stop capture and release the microphone (also cancels a start() still waiting for the permission). */
   stop() {
+    this.generation += 1;
     try {
       if (this.node) {
         this.node.port.onmessage = null;

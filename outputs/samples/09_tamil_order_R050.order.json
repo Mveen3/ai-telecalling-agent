@@ -1,8 +1,8 @@
 {
   "schema_version": "1.0",
-  "order_id": "c39c9a11-ed7e-48c9-95d6-16df5c86d59e",
-  "idempotency_key": "call-7b7ea38c4a:1",
-  "call_id": "call-7b7ea38c4a",
+  "order_id": "4cebbf7f-e91d-450a-97b8-e3091c72688a",
+  "idempotency_key": "call-1c8e727e24:1",
+  "call_id": "call-1c8e727e24",
   "retailer_id": "R050",
   "retailer_name": "Gupta Traders",
   "distributor_id": "D005",
@@ -30,7 +30,7 @@
   "confirmation_status": "CONFIRMED",
   "confirmation": {
     "utterance": "ஆமா",
-    "turn_index": 14,
+    "turn_index": 12,
     "timestamp": "2026-11-20T17:30:00",
     "read_back_version": 1
   },

@@ -133,6 +133,19 @@ def test_tampered_expired_and_rotated_cookies_are_rejected(client: TestClient,
     assert client.get("/api/plan", headers={"Cookie": f"{auth.COOKIE_NAME}={good}"}).status_code == 401
 
 
+@pytest.mark.parametrize("expiry", ["²", "٣٣", "1¹", ""])
+def test_malformed_cookie_expiry_is_rejected_without_an_exception(monkeypatch: pytest.MonkeyPatch,
+                                                                   expiry: str) -> None:
+    """A cookie whose expiry is not ASCII digits is simply invalid (401), never an unhandled exception (HTTP 500).
+
+    ``str.isdigit()`` is True for characters such as "²" that ``int()`` rejects; a raw client can send such bytes
+    (obs-text) in its Cookie header, which before the fix crashed ``verify_session`` with ``ValueError`` on every
+    console route and the console socket.
+    """
+    _enable(monkeypatch)
+    assert auth.verify_session(f"{auth.ROLE}.{expiry}.{'0' * 64}") is None
+
+
 def test_login_rate_limited_per_client_ip(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """After 10 failures from one IP even the right passcode gets 429 (with Retry-After); other IPs still work."""
     _enable(monkeypatch)

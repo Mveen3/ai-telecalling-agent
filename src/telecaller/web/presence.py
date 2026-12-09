@@ -559,10 +559,13 @@ class CallRegistry:
             self.record_event(call_id, event)
             self.bus.publish(event)
             self._close(call, "ended", "console_hung_up")
-        else:
-            call.cancel_reason = call.cancel_reason or "console_hung_up"
-            if call.task is not None and not call.task.done():
-                call.task.cancel()
+        elif call.cancel_reason is None and call.task is not None and not call.task.done():
+            # Decision: cancel the voice task once, over cancelling it on every hang-up request, because a second
+            # cancellation lands inside the pipeline's graceful ending (engine lock, call log, end message, worker
+            # stop) and aborts it, which leaves the Pipecat pipeline and its speech streams running. A double click,
+            # a second console or a demo reset right after a hang-up must therefore be a no-op.
+            call.cancel_reason = "console_hung_up"
+            call.task.cancel()
         log.info("console hung up call %s", call_id)
         return True
 

@@ -1,8 +1,8 @@
 {
   "schema_version": "1.0",
-  "order_id": "60bc3c9b-ffc8-4905-ba64-3e52105f1ff1",
-  "idempotency_key": "call-a36bfdd592:2",
-  "call_id": "call-a36bfdd592",
+  "order_id": "c8a539cf-ac57-4ff2-867d-653cdf1714dc",
+  "idempotency_key": "call-5d4bd753fa:2",
+  "call_id": "call-5d4bd753fa",
   "retailer_id": "R059",
   "retailer_name": "Sharma Agency",
   "distributor_id": "D006",
@@ -44,7 +44,7 @@
   "confirmation_status": "CONFIRMED",
   "confirmation": {
     "utterance": "yes",
-    "turn_index": 16,
+    "turn_index": 14,
     "timestamp": "2026-11-20T17:30:00",
     "read_back_version": 2
   },

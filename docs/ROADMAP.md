@@ -4,8 +4,8 @@
 
 | Phase | Scope | Exit criteria |
 |---|---|---|
-| **Prototype** (this repository) | Browser voice call and text simulator on one engine; 11 languages scripted (full flows in Hindi, English, Tamil); SQLite; mock OMS; ops console | 198 tests pass; S1-S6 and CS01-CS19 pass^3; demo video |
-| **Pilot** (8-12 weeks) | 2 distributors, about 1,500 outlets, 2-3 languages, real phone calls through a CPaaS media stream, DMS/OMS integration for those distributors, human escalation desk of 2-3 people | Go criteria in `docs/IMPACT.md` section 7 |
+| **Prototype** (this repository) | Hosted demo on Cloud Run (the Marico console rings a retailer's phone browser; voice over WebSocket), a local WebRTC call and a text simulator, all on one engine; 11 languages scripted (full flows in Hindi, English, Tamil); SQLite; mock OMS; Marico console | 381 offline tests pass; 35 of 35 scenario tests (S1-S6, CS01-CS19 and others) pass^3; hosted flow end to end with real providers, 13/13 checks (local server); the Cloud Run deployment and the demo video are pending |
+| **Pilot** (8-12 weeks) | 2 distributors, about 1,500 outlets, 2-3 languages, real phone calls through an Indian provider's media stream after business KYC (Section 2, "Real phone lines"), DMS/OMS integration for those distributors, human escalation desk of 2-3 people | Go criteria in `docs/IMPACT.md` section 7 |
 | **Scale-up** (6-9 months) | State by state; all 10 dataset languages after native-speaker QA; self-hosted models where cheaper; 24x7 monitoring | Unit cost and quality hold at 50,000 outlets a day |
 | **Production** | 5 lakh outlets a day across Marico's GT network | Section 3 capacity, Section 7 operations |
 
@@ -13,13 +13,28 @@
 
 | Component | Prototype | Production |
 |---|---|---|
-| Call channel | Browser WebRTC | CPaaS bidirectional media streams (Exotel, Plivo or Twilio) over SIP trunks; promotional calls from the 140xx series (Section 6); the same dialogue engine behind a telephony adapter |
-| Dialogue engine | One process | Stateless engine workers behind a session store (Redis); horizontal autoscaling per calling window |
+| Call channel | Retailer phone browser over WebSocket (Cloud Run); local WebRTC | A bidirectional media stream from an Indian telephony provider (Exotel first; see "Real phone lines" below); promotional calls from the 140xx series (Section 6); the same dialogue engine behind a telephony adapter |
+| Dialogue engine | One process (one Cloud Run instance; calls and presence in memory) | Stateless engine workers behind a session store (Redis); horizontal autoscaling per calling window |
 | Data | SQLite seeded from Excel | Postgres for records; near-real-time stock from distributor DMS feeds; event bus (Kafka) for orders, callbacks, escalations and demand gaps |
 | OMS integration | Mock `POST /oms/v1/orders` with `Idempotency-Key` | The same contract against each distributor's DMS/OMS; an outbox with retries; delivery confirmations flow back as events |
-| Models | Sarvam APIs (STT, LLM, TTS) | Same, with volume pricing; optional self-hosted open models (Indic STT, `sarvam-105b` weights are Apache-2.0, Indic Parler-TTS) on a GPU fleet when it is cheaper (`docs/IMPACT.md`) |
-| Observability | JSON logs, latency log | OpenTelemetry traces per turn; dashboards for latency p50/p95, error rates, cost per call, KPIs; alerting |
+| Models | Sarvam STT (`saaras:v4`) and TTS (Bulbul v4 Flash); LLM `gemini-3.6-flash` (Gemini API locally, Vertex AI `global` on Cloud Run) with Sarvam's LLM as a hedged fallback; Gemini TTS for Assamese | Same, with volume pricing; Gemini through Provisioned Throughput in `asia-south1` so LLM processing stays in India, or Sarvam's LLM, which costs less (`docs/IMPACT.md` section 6); optional self-hosted open models (Indic STT, `sarvam-105b` weights are Apache-2.0, Indic Parler-TTS) on a GPU fleet when it is cheaper |
+| Observability | JSON turn and latency logs per voice call; live call events on the console | OpenTelemetry traces per turn; dashboards for latency p50/p95, error rates, cost per call, KPIs; alerting |
 | Planner | Per window, on the as-of date | Daily plan per distributor with stock-aware ordering and scarce-stock allocation by priority |
+
+### Real phone lines (first pilot step)
+
+The prototype uses no phone numbers. Indian providers give Indian numbers only after KYC of a registered business, which this prototype does not have, so the demo rings a phone browser instead (decision of 2026-12-09). The engine, the console and the records stay the same when a phone line replaces the browser.
+
+| Provider | India-to-India calling | Source |
+|---|---|---|
+| Exotel | Indian numbers and domestic calls; integration guides for Pipecat and Sarvam. Its Voicebot applet streams call audio over WebSocket and is enabled by Exotel support | https://docs.exotel.com/exotel-agentstream/voicebot-applet ; https://docs.pipecat.ai/pipecat/telephony/exotel-websockets |
+| Plivo | Indian numbers only for a registered Indian entity (Certificate of Incorporation and GST), with an India data region | https://www.plivo.com/docs/voice/concepts/india-calling.md |
+| Twilio | Its India voice guidelines mark domestic India-to-India calls as not supported | https://www.twilio.com/en-us/guidelines/in/voice |
+
+Steps for the pilot:
+1. Marico, or its calling partner, completes the provider's business KYC (Exotel first) and asks Exotel support to enable the Voicebot applet.
+2. A telephony adapter connects the provider's WebSocket audio to the existing Pipecat pipeline in place of the browser socket. The 500 ms end-of-turn silence for phone lines is already in `config/settings.yaml` (`endpointing.silence_ms_phone`).
+3. Under the 2026 amendment of TRAI's TCCCPR (Section 6), an AI-initiated call is an A2P call: production calls need the A2P declaration to the operator and a declared 140xx number range.
 
 ## 3. Capacity for 5 lakh outlets a day
 
@@ -39,7 +54,7 @@ Per 26-day month: about 1.19 crore calls and 3.56 crore AI talk minutes. Sensiti
 
 ## 4. Languages and markets
 
-- **Now:** 11 languages scripted; speech recognition covers all 10 dataset languages; Bulbul voices cover 9 plus English; Assamese voice through a second vendor (ADR 0006).
+- **Now:** 11 languages scripted; speech recognition covers all 10 dataset languages; the two Bulbul v4 Flash personas returned audio in 9 Indic languages plus English in the 2026-12-09 audition; Assamese is spoken by Gemini TTS until Sarvam enables its Assamese voices (ADR 0019).
 - **Next:** native-speaker review of every template and of the backchannel and opt-out word lists; dialect lexicons per region (brand pronunciations, number words); Punjabi (supported by the same STT and TTS).
 - **Quality gate per language:** a language goes live only after a listen test, an audio-replay evaluation of at least 50 utterances, and pass^3 on the scenario suite in that language.
 
@@ -58,7 +73,7 @@ Per 26-day month: about 1.19 crore calls and 3.56 crore AI talk minutes. Sensiti
   - promotional calls must come from the 140xx series and are scrubbed against customer preferences;
   - operators run AI-based spam detection (UCC_Detect) with escalating action when 5 or more of a sender's numbers are flagged within 10 days.
 - **Production controls:** a pre-dial gate (DND and preference scrub, consent and window check); per-number monitoring with automatic pause of flagged numbers; an A2P declaration ID and number pools per call type in configuration; complaint handling within the regulation's 7-day window.
-- **Digital Personal Data Protection Rules, 2025:** notice and consent for recording and for using purchase history; purpose limitation; retention limits; telecom consent recorded separately from data-protection consent. Data stays with India-hosted providers.
+- **Digital Personal Data Protection Rules, 2025:** notice and consent for recording and for using purchase history; purpose limitation; retention limits; telecom consent recorded separately from data-protection consent. Data stays with India-hosted processing: Sarvam for speech, and Gemini through Provisioned Throughput in `asia-south1` (the demo's Vertex AI `global` endpoint does not guarantee processing in India, so it handles synthetic data only).
 
 ## 7. Operations
 
@@ -71,8 +86,9 @@ Per 26-day month: about 1.19 crore calls and 3.56 crore AI talk minutes. Sensiti
 
 | Risk | Mitigation |
 |---|---|
-| Real-world speech accuracy below test levels | Phonetic lexicon, keyterms, confirm-before-commit; per-language go-live gate (Section 4) |
+| Real-world speech accuracy below test levels | Phonetic resolver, confirm-before-commit, optional STT keyterms (off by default since a live run returned the hint list as the transcript); per-language go-live gate (Section 4) |
 | Regulatory change or spam flags on calling numbers | Section 6 controls; number-pool monitoring; conservative call frequency (each outlet about every 12 days) |
 | Single-vendor dependency | Provider interfaces with fallbacks; self-hosted models as a second source |
 | Retailer acceptance of an AI caller | Clear disclosure, short calls, easy human hand-off, opt-out honoured at once; CSAT measured against the holdout |
+| Telephony onboarding (business KYC, the A2P declaration, 140xx numbers) takes longer than planned | Start KYC and the operator declaration at pilot kick-off; rehearse with the browser ring flow meanwhile |
 | Stock data latency at distributors | `available_now` with holds; distributor feed SLAs; demand-gap signals to distributors |

@@ -391,6 +391,9 @@ async function toggleMicTest() {
     dom.testMsg.textContent = "Say something: the bars should move.";
     mic.timer = setTimeout(stopMicTest, 10000);
   } catch (err) {
+    // Stopped (or replaced by a new test) while starting: stopMicTest() already cleaned up and MicCapture released
+    // the late stream; touching state here would orphan a newer test's microphone.
+    if (state.micTest !== mic) return;
     state.micTest = null;
     mic.stop();
     dom.testMsg.textContent = micErrorMessage(err);
@@ -492,6 +495,13 @@ async function accept() {
       if (call.mic) call.mic.stop();
       call.mic = null;
       if (state.device) state.device.send({ type: "decline", call_id: ring.call_id, reason: "declined" });
+      if (call.hangupSent || call.ended) {
+        // Decision: the retailer tapped Hang up while the microphone was starting (MicCapture.start() gave up), so
+        // end quietly over showing a microphone error, and never open the voice socket: the server would otherwise
+        // run a whole call for a phone that already shows "call ended". The decline frees the ring at once.
+        finishCall(call, "retailer_hung_up", null);
+        return;
+      }
       state.call = null;
       renderMicError(micErrorMessage(err));
       return;

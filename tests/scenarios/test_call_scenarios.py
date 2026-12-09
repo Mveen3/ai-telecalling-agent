@@ -13,6 +13,7 @@ import pytest
 from telecaller.config import Settings
 from telecaller.data.repository import SQLiteRepository
 from telecaller.dialogue.engine import DialogueEngine
+from telecaller.domain import recommender
 from tests.scenarios.conftest import kinds
 
 OPEN = ["haan ji", "haan boliye"]
@@ -25,7 +26,7 @@ def lines(sess) -> dict[str, int]:
 
 def test_CS01_interested_retailer_order_captured(call, repo) -> None:
     """CS01: "stock kam hai" + an order: SKU and quantity captured, stock validated, read back, confirmed."""
-    sess, _ = call("R047", OPEN + ["Parachute 500 ml ka stock kam hai, 15 bhej do", "bas", "nahi", "nahi", "haan"])
+    sess, _ = call("R047", OPEN + ["Parachute 500 ml ka stock kam hai, 15 bhej do", "bas", "nahi", "haan"])
     o = repo.orders("R047")[0]
     assert [(ln["sku_id"], ln["quantity_units"]) for ln in o["lines"]] == [("P001", 15)]
     assert o["confirmation"]["read_back_version"] >= 1 and o["distributor_id"] == "D005"
@@ -48,7 +49,7 @@ def test_CS03_out_of_stock_never_in_order(call, repo) -> None:
 
 def test_CS04_quantity_changed_final_order_shows_15(call, repo) -> None:
     """CS04: 10 -> 15 before confirmation; the order shows 15."""
-    call("R059", OPEN + ["Parachute hair cream ke 10", "nahi nahi, 15 kar do", "bas", "nahi", "nahi", "haan"])
+    call("R059", OPEN + ["Parachute hair cream ke 10", "nahi nahi, 15 kar do", "bas", "nahi", "haan"])
     o = repo.orders("R059")[0]
     assert [(ln["sku_id"], ln["quantity_units"]) for ln in o["lines"]] == [("P016", 15)]
 
@@ -117,11 +118,67 @@ def test_CS13_order_never_exceeds_available_stock(call, repo) -> None:
 
 def test_CS14_one_relevant_cross_sell_non_pushy(call, repo) -> None:
     """CS14: R064 orders Parachute; the single cross-sell is its history-backed Saffola Gold 1 L x 13."""
-    sess, rs = call("R064", OPEN + ["Parachute 500 ml ke 10", "bas", "nahi", "nahi", "haan"])
+    sess, rs = call("R064", OPEN + ["Parachute 500 ml ke 10", "bas", "nahi", "haan"])
     offers = [r for r in kinds(repo, sess)["RecommendationEvent"] if r["kind"] == "cross_sell"]
     assert offers[0]["sku_id"] == "P006" and offers[0]["reason_code"] == "HISTORY_DUE_OTHER_CATEGORY"
     assert sum(1 for r in offers if r["outcome"] == "offered") == 1
     assert "P006" not in repo.orders("R064")[0]["lines"][0]["sku_id"]
+
+
+def offered(repo: SQLiteRepository, sess) -> list[tuple[str, str, str]]:
+    """The suggestions the agent made in a call, as (sku, kind, reason) of each "offered" RecommendationEvent."""
+    return [(r["sku_id"], r["kind"], r["reason_code"]) for r in kinds(repo, sess).get("RecommendationEvent", [])
+            if r["outcome"] == "offered"]
+
+
+@pytest.mark.parametrize("answer", ["nahi", "haan"])
+def test_CS14_at_most_one_offer_after_bas(call, repo, answer: str) -> None:
+    """After "bas" the agent makes ONE suggestion, the call's single cross-sell, then reads back whatever the answer.
+
+    R064 orders Parachute 500 ml and says "bas": the only suggestion is the history-backed Saffola Gold 1 L (P006,
+    HISTORY_DUE_OTHER_CATEGORY). "nahi" goes straight to the read-back with no second pitch; "haan" adds 13 and also
+    goes to the read-back. Previously a repeat suggestion came first and a "no" to it was followed by the cross-sell.
+    REQ: CS14, FR-07, FR-08; D12.
+    """
+    sess, rs = call("R064", OPEN + ["Parachute 500 ml ke 10", "bas", answer, "haan"])
+    after_bas, after_answer = rs[4], rs[5]
+    assert after_bas.phase == "CROSS_SELL" and "offer_cross_sell" in after_bas.moves
+    assert after_answer.phase == "READ_BACK" and "read_back" in after_answer.moves
+    assert not {"offer_cross_sell", "recommend_replenishment"} & set(after_answer.moves)
+    assert offered(repo, sess) == [("P006", "cross_sell", "HISTORY_DUE_OTHER_CATEGORY")]
+    expected = [("P001", 10)] + ([("P006", 13)] if answer == "haan" else [])
+    assert [(ln["sku_id"], ln["quantity_units"]) for ln in repo.orders("R064")[0]["lines"]] == expected
+
+
+def test_purpose_sku_not_repitched(call, repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The purpose line's SKU is never re-pitched with the same sentence; a declined fallback goes to the read-back.
+
+    R064's purpose line names its top due SKU, Parachute Coconut Oil 1 litre (P003). With no cross-sell candidate
+    (forced here), the single suggestion after "bas" is the next due SKU of today's brands or categories, never
+    P003, and its "nahi" goes straight to the read-back. Previously the replenishment template re-pitched P003 with
+    nearly the purpose sentence ("... may be running low, last time 9, 21 days ago").
+    REQ: CS14, FR-07; D12.
+    """
+    monkeypatch.setattr(recommender, "cross_sell_candidates", lambda *args, **kwargs: [])
+    sess, rs = call("R064", OPEN + ["Parachute 500 ml ke 10", "bas", "nahi", "haan"])
+    assert sess.purpose_sku == "P003" and repo.product("P003").display_name in rs[1].text
+    suggestions = offered(repo, sess)
+    assert len(suggestions) == 1 and suggestions[0][1] == "replenishment" and suggestions[0][0] != "P003"
+    assert rs[5].phase == "READ_BACK" and sess.outcome == "ORDER_PLACED"
+    assert not any(repo.product("P003").display_name in r.text for r in rs[2:])
+    assert len({r.text for r in rs}) == len(rs)  # no agent reply is said twice
+
+
+def test_second_done_signal_goes_straight_to_read_back(call, repo) -> None:
+    """A later "bas" in the same call earns no further suggestion: the agent reads back at once.
+
+    R064 hears the single cross-sell after its first "bas", orders Nihar instead, then says "bas" again: the reply
+    is the read-back, and the call still holds exactly one suggestion.
+    REQ: CS14, FR-08; D12.
+    """
+    sess, rs = call("R064", OPEN + ["Parachute 500 ml ke 10", "bas", "Nihar 500 ml ke 5", "bas", "haan"])
+    assert rs[4].phase == "CROSS_SELL" and rs[6].phase == "READ_BACK"
+    assert len(offered(repo, sess)) == 1 and sess.outcome == "ORDER_PLACED"
 
 
 def test_CS15_wrong_retailer_no_private_data(call, repo) -> None:
@@ -142,7 +199,7 @@ def test_CS16_do_not_call_recorded_and_honoured(call, repo, settings) -> None:
 
 def test_CS17_readback_correction_only_corrected_order_finalised(call, repo) -> None:
     """CS17 / E57: "haan... lekin 12 kar do" at the read-back is a change; the new version is confirmed."""
-    call("R059", OPEN + ["Livon serum 50 ml ke 10", "bas", "nahi", "nahi", "haan lekin Livon 12 kar do", "haan"])
+    call("R059", OPEN + ["Livon serum 50 ml ke 10", "bas", "nahi", "haan lekin Livon 12 kar do", "haan"])
     o = repo.orders("R059")
     assert len(o) == 1 and o[0]["lines"][0]["quantity_units"] == 12
 
