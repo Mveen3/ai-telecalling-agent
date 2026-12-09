@@ -6,7 +6,7 @@ Retailer R059 Sharma Agency, Patna (Hindi); outcome **COMPLAINT_LOGGED**; genera
 **Retailer**: haan ji  
 **Agent** [hi-IN]: धन्यवाद! Livon Serum 50 ml शायद खत्म होने वाला होगा, पिछली बार 8 लिए थे, 38 दिन हो गए। दो मिनट बात कर सकते हैं?  
 **Retailer**: haan  
-**Agent** [hi-IN]: आज क्या भेजना है?  
+**Agent** [hi-IN]: Livon Serum 50 ml के 11 पीस भेज दूँ?  
 **Retailer**: pichhli baar ka order galat aaya, 200 ml kam aaya  
 **Agent** [hi-IN]: किस product में दिक्कत थी: Parachute Coconut Oil 200 ml या Parachute Advansed Aloe Vera 200 ml?  
 **Retailer**: nariyal tel wala  
@@ -15,3 +15,5 @@ Retailer R059 Sharma Agency, Patna (Hindi); outcome **COMPLAINT_LOGGED**; genera
 **Agent** [hi-IN]: नोट कर लिया, माफ़ कीजिए। हमारी team इसे देखेगी और आपको call करेगी। आज का order ले लूँ?  
 **Retailer**: nahi  
 **Agent** [hi-IN]: कोई बात नहीं। क्या मैं बाद में call करूँ? कब ठीक रहेगा?  
+**Retailer**: nahi  
+**Agent** [hi-IN]: धन्यवाद, आपका दिन शुभ हो!  

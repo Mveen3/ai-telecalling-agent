@@ -16,8 +16,8 @@ Status: implemented 2026-12-08; revised 2026-12-09: Gemini became the main LLM w
 | LLM | `gemini-3.6-flash`, thinking `minimal` (Gemini decided by the project owner; model chosen by measurement: 22/25, p50 0.81 s, p95 0.90 s); Gemini API locally and Vertex AI on Cloud Run; only for open-ended turns (rules decide everything else) | Stronger reasoning; one cloud; no key in production | Hedged: `sarvam-105b-conversations` (20/25, p50 0.29 s in the same session; 23/25 on 2026-12-08) starts in parallel if Gemini is silent after 1.2 s; then a scripted safe reply with a callback offer | D24 |
 | Conversation logic | A deterministic phase state machine with per-phase prompts and tool whitelists, wrapped by code rails | The LLM phrases; code decides what happens and what is true | - | D09, D10 |
 | Recommendation engine | Explainable rules with reason codes (repeat list, one cross-sell, out-of-stock alternatives), frozen as a golden fixture | The data has no co-purchase signal; every suggestion must be explainable | - | D12 |
-| Data integration | Excel → validated Pydantic models → SQLite (WAL) repository; FastAPI mock OMS with idempotency keys | Swappable for Postgres or a distributor API; no duplicate or unconfirmed orders | - | D11, D17 |
-| Hosting | One Cloud Run service (asia-south1, one instance): landing, Marico console (passcode), retailer phone app, live WebSockets, console API, mock OMS; keys in Secret Manager | Public HTTPS URL, WebSockets, nothing to operate | Local run (`uvicorn telecaller.web.main:app`) | D26 |
+| Data integration | Excel → validated Pydantic models → SQLite (WAL) repository; stock holds and the order insert each check stock in the same transaction that writes; a confirmed order is handed to an in-process OMS (meaning checks, idempotency key, acknowledgement), the same code behind the mock `POST /oms/v1/orders` | Swappable for Postgres or a distributor API; no duplicate, unconfirmed or oversold orders | - | D11, D17 |
+| Hosting | One Cloud Run service (asia-south1, one instance, at most 3 concurrent calls): landing, Marico console (passcode), retailer phone app, live WebSockets, console API, mock OMS; keys in Secret Manager. Every call starts from a click in the console; nothing dials automatically | Public HTTPS URL, WebSockets, nothing to operate | Local run (`uvicorn telecaller.web.main:app`) | D26 |
 
 ## 1.2 Runtime at a glance
 
@@ -37,9 +37,9 @@ flowchart LR
     TTS --> TR
     ENG --> BUS["Event bus"]
     BUS --> CON["Marico console (live call view over WebSocket)"]
-    BUS --> DB[("SQLite store")]
-    BUS --> OMS["Mock OMS API"]
-    BUS --> MET["Metrics and cost log"]
+    DOM --> DB[("SQLite store: records, stock holds, orders")]
+    DOM --> OMS["OMS hand-off (in process; also POST /oms/v1/orders)"]
+    GATE --> MET["Turn and latency logs"]
 ```
 
 ## 1.3 Design principles
@@ -125,11 +125,11 @@ stateDiagram-v2
 |---|---|---|
 | PRECALL | Planner eligibility: do-not-call, hours, window, due-and-in-stock. A call started by hand (console or text simulator) is refused for do-not-call or outside 09:00-21:00; outside the retailer's window, or within 2 days of a completed call, it needs an operator override that is recorded on the call log (D28) | none (code only) |
 | OPENING | Regional greeting, AI disclosure, recording notice, identity question; in voice the whole opening cannot be interrupted, except by an opt-out, and speech heard during it never confirms identity | `record_consent`, `verify_identity` |
-| IDENTITY_VERIFIED, PURPOSE | Personalised reason for the call; "2 minute baat kar sakte hain?" | `get_retailer_context` |
+| IDENTITY_VERIFIED, PURPOSE | Personalised reason for the call; "2 minute baat kar sakte hain?". A go-ahead ("haan", "boliye", "bataiye", "wahi bhej do") gets the proactive offer of the most-due SKU with its suggested quantity ("Livon Serum 50 ml ke 11 bhej doon?"); a brand remark ("Parachute ka stock kam hai") gets the last quantities of that brand's packs bought on one date | `get_retailer_context` |
 | ORDER_CAPTURE, CLARIFY | Capture lines; ask targeted questions | `search_products`, `check_stock`, `get_alternatives`, `update_order_line`, `note_retailer_stock`, `get_last_order` |
 | REPLENISH | Due SKUs from today's brands and categories not yet mentioned | as ORDER_CAPTURE |
 | CROSS_SELL | One offer (a second only after a yes) | `check_stock`, `update_order_line` |
-| READ_BACK, CONFIRM | Versioned read-back; explicit yes in its own turn | `get_order_summary`, `update_order_line`, `confirm_order`, `cancel_order` |
+| READ_BACK, CONFIRM | Versioned read-back; a clear yes in its own turn (a question, deferral, contrast or hold is answered or re-asked, never confirmed; a deferral books a `confirm_later` callback) | `get_order_summary`, `update_order_line`, `confirm_order`, `cancel_order` |
 | CLOSE | Outcome and goodbye | `end_call` |
 
 Interrupt tools (every phase after OPENING): `log_complaint`, `escalate_to_human`, `set_do_not_call`, `schedule_callback`, `set_language`, `record_market_insight`, `end_call`.
@@ -138,7 +138,7 @@ Interrupt tools (every phase after OPENING): `log_complaint`, `escalate_to_human
 
 **Rules first, LLM last (D23).** Each turn runs, in order: the language policy; code-decided interrupts (do-not-call, abuse, a request for a person, "are you a robot?"); the answer to the agent's pending question; phase rules (complaint, busy, refusal, discount, competitor, order summary, another shop, delivery, price objection, stated stock, price, "bas"); and a deterministic order-line fast path (SKU resolver + quantity parser + cart) that also splits a multi-item turn into lines, removes a named line, and keeps a shelf count ("10 pade hain") or a past quantity ("pichhli baar 20 liye the") out of the order. Only a turn none of these handle goes to the LLM, whose reply must pass the output rails. Every state-changing reply is a template filled with numbers from code. All six surprise scenarios and all 19 call scenarios pass offline with no LLM at all, which is also how the agent degrades if every provider fails.
 
-**After the retailer says they are done: at most one more suggestion (since 2026-12-09).** A done signal ("bas", "bas itna hi", "aur kuch nahi", "enough", "போதும்") ends the selling. The agent makes at most one more suggestion: the call's single cross-sell (D12 reason tiers) when a candidate exists, otherwise the top due replenishment item that was not already pitched in the opening purpose line. A "no" goes straight to the read-back; after an acceptance the existing rules apply. The SKU named in the purpose line is never re-pitched with the same sentence. Reason: the offline Gemini judge flagged "pushed upsell after the retailer said bas" in 3 of 10 sample calls and one repeated sentence (naturalness mean 4.4 of 5). Rules: `docs/BUSINESS_LOGIC.md` section 7.
+**One suggestion per call, right after the first captured line (since 2026-12-10).** The reply that acknowledges the retailer's first line also carries the call's single suggestion: the cross-sell (D12 reason tiers) when a candidate exists, otherwise the top due replenishment item that was not already offered in the purpose offer. A "no" (or "bas") goes straight to the read-back and the declined SKU never enters the order later through a bare number or the context SKU. While the suggestion is open, a number with change words ("15 kar do", "make it twenty", "5 aur") changes the retailer's own line, not the suggestion; a plain counter ("5 bhej do") answers the suggestion. No suggestion follows a complaint or a refusal, and a later "bas" earns none. Reason: a suggestion after the retailer has said they are done reads as pushy (the offline judge flagged it in 3 of 10 sample calls), and riding on the first line costs no extra turn. Rules: `docs/BUSINESS_LOGIC.md` section 7.
 
 **Framework boundary (D02).** `DialogueEngine` is plain Python with no Pipecat imports. One custom Pipecat `FrameProcessor` (`DialogueProcessor`) receives `TranscriptionFrame`s, calls the engine, and emits text for TTS. The text simulator and the tests call the same engine directly, so every scenario runs offline with a scripted LLM.
 
@@ -209,7 +209,7 @@ Every tool takes Pydantic-validated arguments (SKU IDs, units and actions are en
 
 ## 2.5 Order lifecycle and confirmation
 
-Cart lines are `CONFIRMED_IN_CALL` (implicitly confirmed as captured: "Parachute 500 ml, 10 pieces, theek hai"), `PENDING` (a doubtful part awaiting an answer) or `NEEDS_CLARIFICATION`. `get_order_summary` issues a read-back version only when no line is pending or unclear. The read-back states every line with product, pack, quantity and unit, then the total, and asks for a clear yes or no. A "yes" in its own turn after the full read-back confirms; "haan... ruko, Saffola hata do" is a change, not a confirmation, and triggers a new read-back. `confirm_order` posts to the OMS with `Idempotency-Key` = call ID + version, so a repeated "haan, confirm" never creates a second order (D17). **No order** means no `CONFIRMED` record and no OMS call; an unconfirmed cart is kept as a draft (`NOT_PLACED` or `CANCELLED`).
+Cart lines are `CONFIRMED_IN_CALL` (implicitly confirmed as captured: "Parachute 500 ml, 10 pieces, theek hai"), `PENDING` (a doubtful part awaiting an answer) or `NEEDS_CLARIFICATION`. `get_order_summary` issues a read-back version only when no line is pending or unclear. The read-back states every line with product, pack, quantity and unit, then the total, and asks for a clear yes or no. A "yes" in its own turn after the full read-back confirms; "haan... ruko, Saffola hata do" is a change, not a confirmation, and triggers a new read-back. On that yes, the cart re-checks every line against the stock available at the mapped distributor in the same transaction that stores the order (section 2.8). If another call took units after the read-back, nothing is stored: the cart returns `STOCK_CHANGED` with the short lines, the read-back is invalidated, and the agent reads the changed lines back for a fresh yes. A stored order is handed to the in-process OMS (`submit_order` in `domain/oms.py`) under the idempotency key call ID + read-back version, so a repeated "haan, confirm" never creates a second order or a second acknowledgement (D17). **No order** means no `CONFIRMED` record and no OMS hand-off; an unconfirmed cart is kept as a draft (`NOT_PLACED` or `CANCELLED`).
 
 ## 2.6 Language and speech
 
@@ -217,6 +217,8 @@ Cart lines are `CONFIRMED_IN_CALL` (implicitly confirmed as captured: "Parachute
   - The call starts in `Preferred_Language` and mirrors the retailer: Hinglish is answered in Hinglish.
   - An explicit request ("English mein baat kijiye") switches immediately.
   - Otherwise the agent switches on the first final transcript that is a full sentence in another language: language confidence ≥ 0.8 and at least 3 words that are not brand, SKU, number or unit words (scenario S1).
+  - A short romanised turn with no Hindi word that is plainly English ("I want 5 Parachute 200 ml", "Send ten Livon serum fifty ml") also switches at once; other short English turns switch on the second in a row. Hinglish full of loanwords ("order send kar do") and two-word phrases such as "That's all" never switch on their own.
+  - Most Sarvam finals carry a language code but no confidence (30 of 37 turns in our logged calls). Then the local detector decides from the text (`language.resolve_detection`): it agrees with the code, or the text's script decides across script families, or the turn is undecided. A code outside the 11 supported languages (`sd-IN`, `pa-IN`) never switches the call.
   - Single English words ("order confirm karo") never flip Hindi.
   - Detection sits behind a `LanguageDetector` interface. Voice uses Sarvam's fields; text mode and tests use a deterministic local detector, so one rule runs on both paths.
 - **STT (D03).** `codemix` mode; auto language ID set explicitly (Pipecat's default is `en-IN`); `should_interrupt=False`, because barge-in is decided by the gate below.
@@ -237,6 +239,8 @@ Cart lines are `CONFIRMED_IN_CALL` (implicitly confirmed as captured: "Parachute
 
 Deterministic rules with reason codes (`docs/BUSINESS_LOGIC.md`):
 - **Daily planner.** Per calling window, a 0-100 priority (urgency, value, opportunity, relationship, recency, minus a stock-block penalty), with do-not-call suppression and "why now" reasons.
+  - **Call history.** The plan reads the `CallLog` and `CallbackTask` records at the demo clock. A retailer with a completed call in the last 2 days (`business.min_days_between_calls`), so any retailer already reached on the demo day, is suppressed (`RECENTLY_CALLED`) unless an agent callback is due. A due agent callback (a time the retailer asked for, or a retry after a dropped or silent call) or an open complaint follow-up is itself a reason to call. Calls that never reached the retailer (`DROPPED`, `NO_RESPONSE`) do not count as completed.
+  - **Who dials.** The console shows the ranked plan and the callback tasks; nothing dials them. Every call is started by a person (a click in the console; locally also the text simulator or the WebRTC page). Calls from the console and the text simulator pass the planner's rules as a pre-call check: do-not-call and calling hours block; the preferred window and a recent call warn, and the operator may override a warning (D28). A dialer and scheduler are roadmap items (`docs/ROADMAP.md` section 2).
 - **Repeat list.** Due SKUs ranked by due ratio x line value.
 - **One cross-sell.** Ranked by reason tier: history-backed first. After the retailer says they are done ("bas"), at most one more suggestion in total (section 2.2).
 - **Out-of-stock alternatives.** Kept inside substitute groups.
@@ -246,11 +250,16 @@ The reference implementation `scripts/business_logic_reference.py` (exists) writ
 
 ## 2.8 Data layer, records and integration
 
-- **Loading (D11).** The workbook is read once, validated into Pydantic models and stored in SQLite (WAL mode) behind a repository interface. Postgres or a distributor (DMS) API can replace it.
-- **Derived features.** Computed from the as-of date 2026-11-20: due ratio, cover days, suggested quantity, cross-sell candidates, label-premise flags and `available_now`.
+- **Loading (D11).** The workbook is read once, validated into Pydantic models and stored in SQLite (WAL mode) behind a repository interface. Postgres or a distributor (DMS) API can replace it. On Cloud Run the database sits in the instance's `/tmp` and is re-seeded from the workbook at every start (`docs/DEPLOYMENT.md` section 7).
+- **Stock (invariants I2, I2b).** `available_now` = the snapshot at the retailer's mapped distributor, minus quantities in confirmed orders, minus unexpired holds of other calls.
+  - Each cart line holds its units for the live call. The repository's `try_hold` measures `available_now` and writes the hold in one `BEGIN IMMEDIATE` transaction, so two calls cannot both take the last units; a refused change leaves the earlier hold as it was.
+  - A hold expires after 900 s (`business.stock_hold_ttl_seconds`), so a dropped call cannot lock stock, and it is released when the call ends or its order is stored.
+  - At confirmation, `place_order` compares every line with `available_now` in the transaction that inserts the order, and releases the call's holds in that same transaction. A short line stores nothing and the cart returns `STOCK_CHANGED` (section 2.5).
+- **Derived features.** Computed from the as-of date 2026-11-20: due ratio, cover days, suggested quantity, cross-sell candidates and label-premise flags. `available_now` (above) is measured at call time from the stock ledger.
 - **Clocks.** A separate demo clock drives call-time rules. The source file is never modified.
 - **Runtime records:**
-  - `CallLog` (turns, latencies, cost, outcome, moves);
+  - `CallLog` (turns, latencies, outcome, moves; its `cost_inr` field is not filled yet);
+  - `OMSAck` (the OMS acknowledgement of a confirmed order);
   - `CallbackTask`, `ComplaintTicket`, `Escalation`;
   - `ClarificationEvent`;
   - `DNCUpdate`, `MarketInsight`, `DemandGap`;
@@ -262,8 +271,12 @@ The reference implementation `scripts/business_logic_reference.py` (exists) writ
   - totals: `total_units`, `order_value_inr`;
   - status: `confirmation_status` and `confirmation` (utterance, turn, timestamp, read-back version);
   - context: `language`, `channel`, `agent_version`, `notes`, `review_flags`.
-- **Mock OMS (FastAPI).**
-  - `POST /oms/v1/orders` validates the schema, honours `Idempotency-Key`, echoes `order_id` and returns `oms_order_id` with `ACCEPTED`.
+- **OMS hand-off (`domain/oms.py`).** The cart stores a confirmed order, then hands it to `submit_order` in the same process. One function serves both producers of orders, so the rules cannot drift apart:
+  - **Meaning, not just shape:** `CONFIRMED` with a read-back confirmation; a known retailer, its mapped distributor and known SKUs; prices and product facts from the product master; line values and totals that add up; each SKU at most once.
+  - **Idempotent per key:** the first hand-off records an `OMSAck` (`oms_order_id`, `ACCEPTED`, receipt time); the same key and body later return that same acknowledgement, marked `duplicate`.
+  - **A failed hand-off** keeps the confirmed order (the retailer has already heard it is placed) and adds the review flag `oms_submit_failed` to the call, so a person can re-submit it.
+- **Mock OMS routes (FastAPI, behind the Marico sign-in when a passcode is set).**
+  - `POST /oms/v1/orders` calls the same `submit_order`. It answers 201 with the acknowledgement; 422 for a semantic error or an `Idempotency-Key` header that differs from the body's key; 409 for a reused key with a different body, a reused `order_id`, or a new order above `available_now` at the mapped distributor (checked in the transaction that stores it).
   - `GET /oms/v1/orders/{id}` returns a stored order.
   - Exports go to `outputs/`; curated samples are kept in `outputs/samples/`.
 
@@ -286,8 +299,8 @@ A stock-check filler line exists in the templates but is not used: domain tools 
 | TTS first audio (streaming) | 0.25-0.6 s | First agent audio 0.29 s after the phone connected | `scripts/voice_ws_smoke.py`; vendor figure under 250 ms; REST audition p50 1.3 s per whole 10 s line (v3: 5.8 s), `outputs/voice/auditions/report.json` |
 | Transport | ~0.05-0.15 s | Not measured separately (both tests ran against a local server) | WebSocket to Cloud Run in Mumbai over 4G or Wi-Fi; local WebRTC |
 
-**Measured end to end (2026-12-09, local server, real Sarvam and Gemini).**
-- **Hosted flow** (`scripts/e2e_live_demo.py`, scripted phone and console; 13/13 checks pass): the opening's audio started 0.72 s after the phone answered. Turn 1, "Haan ji, boliye.", got the purpose line 0.59 s after the end of speech (to the first reply audio). Turn 2, "Livon serum 100 mL के 12 piece भेज दीजिए।", got "Livon Serum 100 ml, 12 पीस, ठीक है। और कुछ?" with P012 x 12 in the cart, 0.72 s after the end of speech. These figures include the 450 ms end-of-turn silence. Both replies are code templates, so neither turn includes an LLM call. A later run (15/15 checks, with a barge-in step added) measured the opening's audio 0.84 s after the answer and the two replies 0.92 s and 0.96 s after the end of speech; the barge-in stopped the agent 2.28 s after the retailer started speaking over it. Barge-in waits for an interim transcript of 3 or more words or a final that passes the gate, so a short interruption is detected late; this is the main remaining latency to work on.
+**Measured end to end (2026-12-09 and 2026-12-10, local server, real Sarvam and Gemini).**
+- **Hosted flow** (`scripts/e2e_live_demo.py`, scripted phone and console; 13/13 checks pass): the opening's audio started 0.72 s after the phone answered. Turn 1, "Haan ji, boliye.", got the purpose line 0.59 s after the end of speech (to the first reply audio). Turn 2, "Livon serum 100 mL के 12 piece भेज दीजिए।", got "Livon Serum 100 ml, 12 पीस, ठीक है। और कुछ?" with P012 x 12 in the cart, 0.72 s after the end of speech. These figures include the 450 ms end-of-turn silence. Both replies are code templates, so neither turn includes an LLM call. A later run (15/15 checks, with a barge-in step added) measured the opening's audio 0.84 s after the answer and the two replies 0.92 s and 0.96 s after the end of speech; the barge-in stopped the agent 2.28 s after the retailer started speaking over it. The latest run (2026-12-10, 15/15, after the call-flow changes) measured the opening's audio 0.58 s after the answer, the replies 0.65 s and 0.72 s after the end of speech (turn 2 now carries the single suggestion), and the barge-in stop 2.06 s after the retailer started. Barge-in waits for an interim transcript of 3 or more words or a final that passes the gate, so a short interruption is detected late; this is the main remaining latency to work on.
 - **Voice smoke test** (`scripts/voice_ws_smoke.py`, 300 ms silence at the time): server turn latency 0.62 s (STT 0.51 s, engine 0.008 s); first agent audio 0.29 s after connecting; the opening lasts about 10.5-11 s.
 - **Not yet measured:** latency from Cloud Run (asia-south1) to Vertex AI `global` (needs the deployment), live turns that call the LLM, and p50/p95 over many calls by turn type.
 
@@ -297,13 +310,14 @@ Levers in use: streaming at every stage; sentence-by-sentence synthesis; rules f
 
 | Failure | Detection | Fallback | What the retailer hears | Record |
 |---|---|---|---|---|
-| STT outage, quota or rejected key | an error frame from Sarvam STT (connection, server, quota, rate limit, authentication, invalid request) or Sarvam giving up after 3 reconnects | the STT switcher moves to Gemini (`gemini-3.1-flash-lite`, per utterance) for the rest of the call (D27; at call start the backup was active 0.01 s after the refused connection); without a Gemini key, the silence ladder below | the call goes on; each reply comes about 1.5-2 s later | review flag `speech_failover:stt`; console notice `call.failover` |
+| STT outage, quota or rejected key | an error frame from Sarvam STT (connection, server, quota, rate limit, authentication, invalid request) or Sarvam giving up after 3 reconnects | the STT switcher moves to Gemini (`gemini-3.1-flash-lite`, per utterance) for the rest of the call (D27; at call start the backup was active 0.01 s after the refused connection); without a Gemini key, or when the backup fails twice in a row, the call ends as a system failure (D27): if the agent can still be heard it says one closing line; the call log gets outcome `SYSTEM_FAILURE`, a review flag `speech_outage:stt` or `speech_outage:tts`, an escalation and a callback owned by a person | the call goes on; each reply comes about 1.5-2 s later | review flag `speech_failover:stt`; console notice `call.failover` |
 | The retailer stops answering | `endpointing.no_response_s` (7 s) of silence after the agent's line | two re-prompts, then an automatic retry (reason `no_response`) and a polite close (D28) | "Hello? Can you hear me?", then "I'll call back a little later" | `NO_RESPONSE` outcome; `CallbackTask` |
 | LLM slow, timeout or error | no answer after 1.2 s; 3 s timeout; 4xx/5xx | Sarvam starts in parallel (hedge); first valid answer wins; then a scripted reply (tested in `tests/unit/test_llm_chain.py`) | a safe template; a callback offer if repeated | `system_failure` escalation after the chain fails |
-| TTS failure | an error frame from Sarvam TTS, or no audio within `speech_failover.tts_timeout_s` (4 s) of a line (Sarvam only logs a closed socket) | Gemini TTS repeats the line in the persona's Gemini voice and speaks the rest of the call (D27); without a Gemini key the line is given up after 12 s and the silence ladder closes the call with a retry. Assamese without a Gemini key: the Bengali voice | the same line, in a different voice | review flag `speech_failover:tts`; console notice; review flag for the Assamese fallback |
+| TTS failure | an error frame from Sarvam TTS, or no audio within `speech_failover.tts_timeout_s` (4 s) of a line (Sarvam only logs a closed socket) | Gemini TTS repeats the line in the persona's Gemini voice and speaks the rest of the call (D27); without a Gemini key, or when Gemini also stays silent, the call ends as a system failure (D27): if the agent can still be heard it says one closing line; the call log gets outcome `SYSTEM_FAILURE`, a review flag `speech_outage:stt` or `speech_outage:tts`, an escalation and a callback owned by a person. Assamese without a Gemini key: the Bengali voice | the same line, in a different voice | review flag `speech_failover:tts`; console notice; review flag for the Assamese fallback |
 | Domain tool error | exception or validation error | no hallucinated answer | apology and callback offer | `system_failure` escalation |
 | Network, WebSocket or WebRTC drop; hang-up; Pipecat idle timeout | transport disconnect, a hang-up message, or the idle timeout | the open cart is stored as a draft (`NOT_PLACED`), stock holds are released, the call log is stored and the console gets `call.ended`. After identity, an automatic retry is booked 30 minutes later inside the window; its call offers the draft back, re-checks stock and still needs a read-back and confirmation; after 2 automatic retries in a day a person takes over (D28). A console hang-up books no retry | - | `DROPPED` outcome; `CallbackTask` (reason `call_dropped`) |
-| OMS unavailable | POST error | In the prototype a confirmed order is written to the same SQLite store the mock OMS serves (unique idempotency key), so there is no network hop to fail. Designed for production: an outbox that retries the POST with the same idempotency key | the order is confirmed (the retry is invisible) | outbox entry (production) |
+| Stock taken by another call after the read-back | at confirmation, a line is above `available_now` (checked in the transaction that would store the order) | nothing is stored; the cart returns `STOCK_CHANGED` with the short lines and the read-back is invalidated | the changed lines, then a new read-back for a fresh yes | no order until that yes |
+| OMS hand-off fails | `submit_order` raises or rejects the stored order | In the prototype the OMS runs in process, so there is no network hop; the order stays confirmed and stored under its unique idempotency key, and a person re-submits it. Designed for production: an outbox row written with the order and a sender that retries with the same idempotency key (`docs/ROADMAP.md` section 2) | the order is confirmed (the hand-off is invisible) | review flag `oms_submit_failed`; an `OMSAck` once accepted |
 | Assamese (no Sarvam voice) | the call language is in `tts.gemini_tts_languages` | Gemini TTS; without a Gemini key, the Bengali voice (E36) | Assamese audio, or Assamese text in the Bengali voice | `tts_fallback:as-IN->bn-IN` review flag in the fallback case |
 
 ## 2.11 Escalation and the human in the loop
@@ -343,7 +357,7 @@ Levers in use: streaming at every stage; sentence-by-sentence synthesis; rules f
 
 Not logged yet: STT language confidence per turn, LLM time-to-first-token, TTS time-to-first-audio as separate stages, and tokens, characters and rupee cost (`CallLog.cost_inr` stays 0).
 
-**KPIs** (the console's Insights view and `/api/kpis`): calls, conversion, average order value, lines per order and cross-sell acceptance, computed from `CallLog`, orders and `RecommendationEvent`. Latency and rupees per call are not KPIs yet. The estimated cost is Rs 5.69-7.19 per 3-minute call at Gemini's price through 2026-12-31, and Rs 6.52-9.54 from 2027-01-01 (`docs/MODEL_SELECTION.md` section 5).
+**KPIs** (the console's Insights view and `/api/kpis`): calls, conversion, average order value, lines per order and cross-sell acceptance, computed from `CallLog`, orders and `RecommendationEvent`. Latency and rupees per call are not KPIs yet. The estimated provider cost is Rs 5.69-7.19 per 3-minute call at Gemini's price through 2026-12-31, and Rs 6.52-9.54 from 2027-01-01 (`docs/MODEL_SELECTION.md` section 5). With telephony, other infrastructure and an escalation desk added, the base estimate is Rs 10.3 per connected call (`docs/IMPACT.md` section 4.1).
 
 ## 2.13 Privacy, security and compliance
 
@@ -356,8 +370,10 @@ Not logged yet: STT language confidence per turn, LLM time-to-first-token, TTS t
 - **Data minimisation:** the LLM context holds only what the phase needs, and phone numbers are masked.
 - **Audit:** a `CallLog` per call (turns, moves, latencies, outcome, review flags such as `speech_failover:stt`, operator overrides), the `ConsentRecord` and the order JSON. The append-only `CallAuditRecord` with telephony fields (hashed phone number, CLI pool, A2P declaration ID) is for production lines.
 - **Secrets:** loaded from `.env` locally and from Secret Manager on Cloud Run; never logged or committed. The Marico console needs a shared passcode (section 2.16).
+- **Access control:** when a passcode is set (always on Cloud Run), the console API, the mock OMS routes, the database reset and the live-call routes answer 401 without the Marico session, and FastAPI's API documentation pages are switched off. The retailer phone page is public by design: it shows synthetic data only, and a phone can only receive a ring started from the signed-in console.
 - **Synthetic contacts only:** `TEST-xxxx` IDs, no real calls.
-- **Where data is processed:** the service runs on Cloud Run in Mumbai (`asia-south1`), and Sarvam processes speech (and the hedged LLM requests) in India (https://docs.sarvam.ai/api/pricing). Gemini runs on Vertex AI's `global` endpoint, because pay-as-you-go Gemini Flash is not offered in `asia-south1`; `global` does not guarantee processing in India. The demo sends only synthetic data, and the LLM sees only what the phase needs. For production, Provisioned Throughput in `asia-south1` keeps processing in India (ADR 0018).
+- **Where data is processed:** the service runs on Cloud Run in Mumbai (`asia-south1`), and Sarvam processes speech (and the hedged LLM requests) in India (https://docs.sarvam.ai/api/pricing). The main LLM runs on Vertex AI's `global` endpoint, because pay-as-you-go Gemini Flash is not offered in `asia-south1`; `global` does not guarantee processing in India. Gemini speech (the Assamese voice and the speech backups, D25 and D27) goes to the Gemini API with the key, under the same caveat. The demo sends only synthetic data, and the LLM sees only what the phase needs.
+- **LLM processing in India (production):** Google's model-location pages list only Gemini 3.5 Flash, 3.5 Flash-Lite and 2.5 Flash in `asia-south1`, not `gemini-3.6-flash`, and only through Provisioned Throughput, a fixed commitment bought for a term and billed whether or not it is used. So it needs one of two changes (`docs/ROADMAP.md` section 2, ADR 0018): a Flash model listed in `asia-south1` on a Provisioned Throughput commitment, after re-running the tool-calling evaluation on that model; or Sarvam's India-hosted LLM, today's hedge, as the main LLM.
 
 **For production (to be confirmed by counsel).** Under the TRAI Telecom Commercial Communications Customer Preference (Third Amendment) Regulations, 2026 (notified 18 September 2026):
 - **AI calls are A2P calls.** A call started by an application without direct human dialling is an A2P call; the definition covers artificial-voice technologies.
@@ -368,7 +384,7 @@ Not logged yet: STT language confidence per turn, LLM time-to-first-token, TTS t
 
 Telecom consent is separate from consent under the Digital Personal Data Protection Rules, 2025. The production design therefore keeps the two apart and records both. Configuration placeholders: the CLI pool per call type, and an A2P declaration ID.
 
-## 2.14 Module map (as built, 2026-12-09)
+## 2.14 Module map (as built, 2026-12-10)
 
 ```
 src/telecaller/
@@ -376,8 +392,9 @@ src/telecaller/
   data/          loader.py (workbook → validated models), schemas.py, repository.py (SQLite WAL, stock holds,
                  idempotent orders)
   domain/        catalog.py (SKU resolver), quantity.py (quantity and unit normaliser), features.py (due ratio,
-                 suggestions, exact arithmetic), order.py (cart and invariants I1-I10), recommender.py, planner.py,
-                 outcomes.py (order JSON and records, escalation due times), callback_time.py
+                 suggestions, exact arithmetic), order.py (cart and invariants I1-I10), recommender.py, planner.py
+                 (call plan with call history), outcomes.py (order JSON and records, escalation due times),
+                 callback_time.py, oms.py (OMS hand-off: meaning checks, idempotency, acknowledgements)
   dialogue/      engine.py (phases, moves, rules first), understanding.py (intents, backchannels, gate words),
                  language.py (D14), rails.py (output rails), prompts.py (LLM prompt and tools), templates.py
                  (11 languages, gender markers), snapshot.py (call event shape)
@@ -387,7 +404,8 @@ src/telecaller/
   channels/      text_cli.py; dialogue_processor.py (shared Pipecat processor: echo guard, barge-in gate,
                  opening guard, events, per-language voice plan); voice_ws.py (hosted call over WebSocket);
                  voice_webrtc.py (local WebRTC call)
-  api/           console_api.py (console JSON API and mock OMS; also a standalone app for tests)
+  api/           console_api.py (console JSON API and the mock OMS routes over domain/oms.py; also a standalone
+                 app for tests)
   web/           main.py (app, pages, startup seeding), routes.py (sign-in, live REST, /ws/device, /ws/voice,
                  /ws/console), presence.py (devices, calls, ring tokens), events.py (event bus), auth.py
   ui/            index.html, console.html, retailer.html, assets/ (no build step)
@@ -398,7 +416,7 @@ scripts/         audit_data.py, business_logic_reference.py, export_order_schema
                  voice_ws_smoke.py, tts_audition.py, build_mock_data.py (the ?mock=1 preview data)
 ```
 
-Designed but not built: the telephony adapter (real phone lines in India need a provider's KYC of a registered business, which the prototype does not have; `docs/ROADMAP.md` section 2), an audio-replay evaluation on recorded calls, simulated-retailer personas for live-model runs, a per-call cost log, and a capacity-model script in this repository (the capacity figures in `docs/ROADMAP.md` follow from the assumptions stated there).
+Designed but not built: the telephony adapter (real phone lines in India need a provider's KYC of a registered business, which the prototype does not have; `docs/ROADMAP.md` section 2), a dialer and scheduler (every call is started by a person; the plan and the callback tasks are shown, not dialled), an audio-replay evaluation on recorded calls, simulated-retailer personas for live-model runs, and a per-call cost log. Capacity for 5 lakh outlets a day is an estimate from the assumptions stated in `docs/ROADMAP.md` section 3; no capacity script is in the repository.
 
 ## 2.15 Decision table
 
@@ -429,7 +447,7 @@ Designed but not built: the telephony adapter (real phone lines in India need a 
 | D23 | Rules first, LLM last: deterministic intents and an order-line fast path before any LLM call; templates for every state-changing reply | Compliance never depends on the model; no LLM latency on common turns; all scenarios pass offline with no LLM | LLM tool calling on every turn | Rules miss > 10% of real utterances in audio replay |
 | D24 | Gemini as the main LLM (decided by the project owner): `gemini-3.6-flash`, thinking `minimal`, chosen by the paid-tier re-run (22/25, p50 0.81 s, p95 0.90 s); Sarvam as a hedged fallback after 1.2 s; Vertex AI on Cloud Run | Stronger reasoning; one cloud; hedging caps the tail | Sarvam primary; unhedged Gemini; other Gemini models (section 9.1 of `docs/MODEL_SELECTION.md`); native-audio models | Live tool-turn p95 > 1.5 s, or the evaluation pass rate drops |
 | D25 | Bulbul v4 Flash personas Sanchita / Aditya (chosen by the project owner), one persona per call across languages, gender-aware templates, Gemini TTS for Assamese | Owner's choice; 4x faster than v3; consistent voice on language switches | v3 `priya`; native persona per language | A listen test fails; Sarvam enables `as-IN` |
-| D26 | Hosted demo on Cloud Run: passcode console, phone join, ring with a single-use token, voice over WebSocket, one instance | Real outbound-call feel without telecom; Cloud Run has no inbound UDP | WebRTC + TURN; Daily/LiveKit; a VM; PSTN | Real phone lines; more than one instance |
+| D26 | Hosted demo on Cloud Run: passcode console, phone join, ring with a single-use token, voice over WebSocket, one instance, at most 3 concurrent calls, every call started from the console | Real outbound-call feel without telecom; Cloud Run has no inbound UDP | WebRTC + TURN; Daily/LiveKit; a VM; PSTN | Real phone lines; more than one instance |
 | D27 | Speech failover during a call: Sarvam STT → Gemini `gemini-3.1-flash-lite` per utterance (our switching rule: first provider-health error, no switch back); Sarvam TTS → Gemini TTS on an error or no audio within 4 s | The retailer is never left unheard or in silence; backup kept 17/17 entities in the spike (p50 2.13 s); no new vendor | Pipecat's failover strategy (waits ~12 s of reconnects, wraps around); Sarvam REST STT (same vendor); a new streaming vendor | Real-audio replay shows the backup below 85% entity accuracy |
 | D28 | Silence ladder (two re-prompts, then a retry and a polite close); a drop after identity books a retry that offers the draft back; calls started by hand warn outside the window or after a recent call and record the operator's override | Silence is usually a line problem, so it earns a retry, not an escalation; a dropped order is recovered without auto-confirming; a demo can call any retailer while the record shows the bypass | Pipecat's idle timeout only; silence as an unclear turn; refusing calls outside the window | Audio replay shows re-prompts while the retailer is still thinking |
 
@@ -443,7 +461,7 @@ sequenceDiagram
     P->>S: /ws/device?retailer_id=R059 (join)
     S-->>C: device.joined (live feed /ws/console)
     C->>S: POST /api/live/call {device_id, voice}
-    S->>S: do-not-call and busy checks; single-use ring token
+    S->>S: pre-call checks (do-not-call, hours, window), busy and 3-call limit; single-use ring token
     S-->>P: ring {call_id, token, agent_name}
     S-->>C: call.ringing
     P->>S: /ws/voice/{call_id}?token=... (accept)
@@ -462,6 +480,6 @@ sequenceDiagram
 - **Ring.** A ring carries a single-use token and expires after 30 s (`web.ring_timeout_s`); decline and no-answer are recorded and shown on the console.
 - **Audio.** PCM16 mono at 16 kHz from the phone and 24 kHz to the phone over the voice WebSocket; `{"type":"interrupt"}` tells the phone to drop queued audio when the retailer barges in. The server runs the same Pipecat pipeline and the same engine as the local call.
 - **Live console.** Every turn publishes a call snapshot (transcript, phase, language, cart, confirmed order JSON) on an in-process event bus that feeds the console's WebSocket.
-- **Limits.** One instance (presence and calls in memory), SQLite in `/tmp` re-seeded on start; the production path is in `docs/DEPLOYMENT.md` section 7.
+- **Limits.** One instance (presence and calls in memory), SQLite in `/tmp` re-seeded on start. At most 3 calls ring or run at once (`web.max_concurrent_calls`), because the thread pools that run engine turns and the hedged LLM request are sized for a demo; a fourth call is refused with 409 until one ends. Every call starts from a click in the console; nothing dials the plan or the callback tasks. The production path is in `docs/DEPLOYMENT.md` section 7 and `docs/ROADMAP.md` section 2 (sticky call workers, shared state, a dialer and scheduler); capacity for 5 lakh outlets a day is in `docs/ROADMAP.md` section 3.
 
 Full records for each decision: [docs/adr/](adr/README.md).

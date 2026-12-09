@@ -1,4 +1,5 @@
 {
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
     "OrderConfirmation": {
       "description": "Evidence of the explicit confirmation after the read-back (I6).",
@@ -33,7 +34,7 @@
       "description": "One order line, priced from the product master (I7).",
       "properties": {
         "sku_id": {
-          "pattern": "^P\\d{3}$",
+          "pattern": "^P\\d{3,}$",
           "title": "Sku Id",
           "type": "string"
         },
@@ -134,7 +135,7 @@
       "type": "string"
     },
     "retailer_id": {
-      "pattern": "^R\\d{3}$",
+      "pattern": "^R\\d{3,}$",
       "title": "Retailer Id",
       "type": "string"
     },
@@ -143,7 +144,7 @@
       "type": "string"
     },
     "distributor_id": {
-      "pattern": "^D\\d{3}$",
+      "pattern": "^D\\d{3,}$",
       "title": "Distributor Id",
       "type": "string"
     },

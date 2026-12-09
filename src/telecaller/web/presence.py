@@ -118,7 +118,7 @@ class LiveCallError(Exception):
         """Create the error.
 
         Args:
-            status_code: HTTP status (403, 404, 409, 422 or 503).
+            status_code: HTTP status (403, 404, 409, 422, 429 or 503).
             reason: Machine-readable reason, e.g. ``"do_not_call"``, ``"busy"``, ``"precall_warning"``.
             **extra: More detail for the console, e.g. ``warnings`` for ``precall_warning``.
         """
@@ -142,6 +142,8 @@ class Device:
     call_id: str | None = None
     last_seen: float = field(default_factory=time.monotonic)
     outbox: asyncio.Queue[dict[str, Any]] = field(default_factory=lambda: asyncio.Queue(maxsize=OUTBOX_SIZE))
+    # Client address of the presence socket: counted for the per-client cap, never shown on a console.
+    client_ip: str = field(default="", repr=False)
 
     def push(self, message: dict[str, Any]) -> None:
         """Queue a message for the phone without blocking (drops the oldest when the outbox is full).
@@ -158,15 +160,18 @@ class Device:
 class DeviceRegistry:
     """Phones currently joined, keyed by device ID (each presence socket is its own device)."""
 
-    def __init__(self, bus: EventBus, repo: RepoAccessor, max_devices: int = MAX_DEVICES) -> None:
+    def __init__(self, bus: EventBus, repo: RepoAccessor, max_devices: int = MAX_DEVICES,
+                 max_devices_per_ip: int = MAX_DEVICES) -> None:
         """Create an empty registry.
 
         Args:
             bus: Event bus for ``device.*`` events.
             repo: Accessor for the shared repository (retailer master data and the do-not-call list).
             max_devices: Most phones joined at once.
+            max_devices_per_ip: Most phones joined at once from one client address (``web.max_devices_per_ip``).
         """
         self.bus, self.repo, self.max_devices = bus, repo, max_devices
+        self.max_devices_per_ip = max_devices_per_ip
         self._devices: dict[str, Device] = {}
 
     def retailer_card(self, retailer_id: str) -> dict[str, Any]:
@@ -187,28 +192,36 @@ class DeviceRegistry:
                 "language": r.preferred_language, "language_code": LANGUAGE_CODES.get(r.preferred_language, "hi-IN"),
                 "do_not_call": repo.is_do_not_call(r.retailer_id)}
 
-    def join(self, retailer_id: str, label: str | None = None) -> Device:
+    def join(self, retailer_id: str, label: str | None = None, client_ip: str = "") -> Device:
         """Register a phone as a dataset retailer and announce it (``device.joined``).
 
         A do-not-call retailer may join (the console shows it flagged); ringing it is refused later.
 
+        Decision: cap joins per client address as well as in total, over the total cap alone, because the phone
+        page needs no sign-in and one client could otherwise hold every device slot and lock real phones out.
+
         Args:
             retailer_id: Retailer ID (identity is by ID only: 100 retailers share 78 names).
             label: Optional free-text label from the phone.
+            client_ip: The socket's client address (empty when unknown: then only the total cap applies).
 
         Returns:
             The new device.
 
         Raises:
             KeyError: Unknown retailer.
-            LiveCallError: 503 when the registry is full.
+            LiveCallError: 503 ``too_many_devices`` when the registry is full; 429 ``too_many_devices_from_client``
+                when this client address already holds ``max_devices_per_ip`` devices.
         """
         if len(self._devices) >= self.max_devices:
             raise LiveCallError(503, "too_many_devices")
+        if client_ip and sum(d.client_ip == client_ip for d in self._devices.values()) >= self.max_devices_per_ip:
+            raise LiveCallError(429, "too_many_devices_from_client")
         card = self.retailer_card(retailer_id)
         device = Device(device_id=f"dev-{uuid.uuid4().hex[:10]}", retailer_id=card["retailer_id"],
                         retailer_name=card["name"], city=card["city"], language=card["language"],
-                        language_code=card["language_code"], joined_at=now_iso(), label=clean_label(label))
+                        language_code=card["language_code"], joined_at=now_iso(), label=clean_label(label),
+                        client_ip=client_ip)
         self._devices[device.device_id] = device
         log.info("device %s joined as %s", device.device_id, device.retailer_id)
         self.bus.publish({"type": "device.joined", "device": self.view(device)})
@@ -708,9 +721,15 @@ class LiveHub:
     repo: RepoAccessor
     engine: EngineAccessor
     voice_runner: VoiceRunner | None = None
+    # Record checks scheduled from synchronous code on the loop (kept referenced until done, so none is collected).
+    _background: set[asyncio.Task[None]] = field(default_factory=set, repr=False)
 
     def publish_call_event(self, event: dict[str, Any], *, threadsafe: bool = False) -> None:
         """Publish an event, then a ``records.changed`` notice when the call created new records.
+
+        From a worker thread (``threadsafe``, console text calls) the record check runs right here. On the event
+        loop it never does: the check is scheduled in a worker thread and its notice follows when it is done
+        (voice calls use :meth:`publish_call_event_async`, which awaits it so the notice keeps its place).
 
         Args:
             event: Any bus event (call events are also checked for new records).
@@ -718,11 +737,65 @@ class LiveHub:
         """
         publish = self.bus.publish_threadsafe if threadsafe else self.bus.publish
         publish(event)
+        if event.get("type") not in SNAPSHOT_EVENTS:
+            return
         try:
-            kinds = self.watcher.changes(self.repo(), event)
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if threadsafe or loop is None:
+            self._announce_records(event, self._record_changes(event), publish)
+            return
+        task = loop.create_task(self._announce_records_async(event))
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
+
+    async def publish_call_event_async(self, event: dict[str, Any]) -> None:
+        """Publish an event from the event loop, then its ``records.changed`` notice, without blocking the loop.
+
+        Decision: run the record check (an SQL query) in a worker thread and await it, over running it on the loop,
+        because every live call's audio shares this loop; awaiting keeps each notice right after its own event.
+
+        Args:
+            event: Any bus event.
+        """
+        self.bus.publish(event)
+        if event.get("type") in SNAPSHOT_EVENTS:
+            await self._announce_records_async(event)
+
+    async def _announce_records_async(self, event: dict[str, Any]) -> None:
+        """Check the event's call for new records in a worker thread, then publish the notice on the loop.
+
+        Args:
+            event: A call snapshot event.
+        """
+        self._announce_records(event, await asyncio.to_thread(self._record_changes, event), self.bus.publish)
+
+    def _record_changes(self, event: dict[str, Any]) -> list[str] | None:
+        """The record kinds the event's call created since the last check (blocking: runs SQL).
+
+        Args:
+            event: A call event.
+
+        Returns:
+            New kinds, or None when the check failed (logged; a notice must never break a call).
+        """
+        try:
+            return self.watcher.changes(self.repo(), event)
         except Exception:  # noqa: BLE001 - a notice must never break a call
             log.exception("could not check new records for %s", event.get("call_id"))
-            return
+            return None
+
+    @staticmethod
+    def _announce_records(event: dict[str, Any], kinds: list[str] | None,
+                          publish: Callable[[dict[str, Any]], None]) -> None:
+        """Publish ``records.changed`` when the check found new kinds.
+
+        Args:
+            event: The call event that was checked.
+            kinds: New kinds (None or empty: nothing to announce).
+            publish: The bus publisher for the current thread.
+        """
         if kinds:
             publish({"type": "records.changed", "kinds": kinds, "call_id": event.get("call_id")})
 
@@ -750,7 +823,7 @@ class LiveHub:
                 event = {**event}
                 event.setdefault("device_id", call.device_id)
                 self.calls.record_event(call.call_id, event)
-                self.publish_call_event(event)
+                await self.publish_call_event_async(event)
                 if event["type"] == "call.ended":
                     self.devices.send(call.device_id, {"type": "call_event", "event": event})
             except Exception:  # noqa: BLE001 - see the docstring
@@ -833,7 +906,7 @@ def build_hub(settings: Settings, repo: RepoAccessor, engine: EngineAccessor,
         The hub.
     """
     bus = EventBus()
-    devices = DeviceRegistry(bus, repo)
+    devices = DeviceRegistry(bus, repo, max_devices_per_ip=settings.web.max_devices_per_ip)
     calls = CallRegistry(bus, devices, repo, settings)
     return LiveHub(settings=settings, bus=bus, devices=devices, calls=calls, watcher=RecordWatcher(), repo=repo,
                    engine=engine, voice_runner=voice_runner)

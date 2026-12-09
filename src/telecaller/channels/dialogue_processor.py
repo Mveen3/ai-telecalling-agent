@@ -17,7 +17,15 @@ What this module owns:
   ``endpointing.no_response_s`` of silence (E31), and the TTS watchdog that moves the call to Gemini TTS when
   Sarvam sends no audio or reports an error, then says the line again (E45); the STT backup is a
   ``ServiceSwitcher`` built by :func:`build_stt_stage` (see ``speech/failover.py``);
-* an opt-out heard while the opening plays stops the opening at once (C-1); any other speech then is ignored;
+* a total speech outage (no voice left that the retailer can hear, or no speech-to-text left that can hear the
+  retailer) ends the call through ``DialogueEngine.close_failed``: outcome ``SYSTEM_FAILURE``, a ``system_failure``
+  escalation with a callback owned by a person, never the silence ladder's ``NO_RESPONSE`` and automatic retry (E45);
+* an engine error during a turn gets a spoken repeat request at once, with the pending question kept (E53); a few
+  failed turns in a row end the call as a system failure instead of looping;
+* a short answer ("haan") said over the last words of the agent's question is held and run as the retailer's turn
+  as soon as the agent stops speaking, instead of being dropped as a backchannel (E33, E34);
+* an opt-out heard while the opening plays stops the opening at once (C-1); any other speech then is ignored, except
+  a short answer overlapping the opening's closing identity question (held as above);
 * a call cut off before the agent closed it goes to ``DialogueEngine.close_dropped`` (draft kept, retry booked: E44);
 * live events for the Marico console (``call.started``, ``call.caption``, ``call.agent_speaking``, ``call.turn``,
   ``call.failover``) and, when enabled, caption/state/end messages for the phone; the per-turn log
@@ -26,7 +34,7 @@ What this module owns:
 It must never decide a business outcome (the engine does), change or invent the words it speaks, log secrets, or let
 an event-publishing failure end a live call.
 Decision: one processor over Pipecat Flows (D02), so the phase machine, rails and tools stay testable offline.
-REQ: FR-02, FR-03, FC-04, S1, C-1, E31, E33, E34, E36, E44, E45.
+REQ: FR-02, FR-03, FC-04, S1, C-1, E31, E33, E34, E36, E44, E45, E53.
 """
 
 from __future__ import annotations
@@ -72,6 +80,7 @@ from rapidfuzz import fuzz
 from telecaller.config import Settings
 from telecaller.dialogue.engine import DialogueEngine, Reply, Session
 from telecaller.dialogue.snapshot import call_snapshot, cart_view
+from telecaller.dialogue.templates import say
 from telecaller.dialogue.understanding import (
     ALWAYS_INTERRUPT,
     BACKCHANNELS,
@@ -79,7 +88,7 @@ from telecaller.dialogue.understanding import (
     maybe_do_not_call,
     wants_do_not_call,
 )
-from telecaller.speech.failover import SpeechFailoverStrategy
+from telecaller.speech.failover import SpeechFailoverStrategy, warrants_failover
 from telecaller.speech.gemini_stt import GeminiSTTService
 from telecaller.speech.gemini_tts import GeminiTTSService
 
@@ -117,9 +126,31 @@ TTS_FALLBACK_LANGUAGE = {"as-IN": "bn-IN"}
 NO_RETRY_REASONS = frozenset({"console_hung_up"})
 #: Review flags raised when a backup speech provider took over during the call (E45).
 STT_FAILOVER_FLAG, TTS_FAILOVER_FLAG = "speech_failover:stt", "speech_failover:tts"
-#: With no backup left (or Gemini already speaking), a line with no audio after this many TTS timeouts is given up
-#: and the no-response timer takes over, so a call never hangs on a line nobody hears.
+#: With no backup left (or Gemini already speaking), a line with no audio after this many TTS timeouts is given up,
+#: so a call never hangs on a line nobody hears (see :meth:`DialogueProcessor._give_up_line` for what follows).
 TTS_GIVE_UP_FACTOR = 3
+#: A voice that has spoken earlier in the call gets one more line (through the no-response timer) after a line is
+#: given up; this many given-up lines in a row mean nobody can hear the agent any more.
+TTS_OUTAGE_LINES = 2
+#: Provider-health errors in a row from the backup STT (Gemini transcribes one utterance per request and never
+#: reconnects, so Pipecat never marks it unusable) with no transcript between them: the retailer can no longer be
+#: heard. Sarvam's realtime socket instead reconnects on its own; its loss is Pipecat's ``is_usable`` verdict.
+STT_BACKUP_ERRORS_IN_A_ROW = 2
+#: Engine turns failing in a row before the call is closed as a system failure (the first ones get a repeat request).
+ENGINE_FAILURES_IN_A_ROW = 3
+#: Review flags stored on the call log when it ends as a system failure (E45).
+TTS_OUTAGE_FLAG, STT_OUTAGE_FLAG, ENGINE_FAILURE_FLAG = "speech_outage:tts", "speech_outage:stt", "engine_failure"
+#: End reason sent to the phone and the console when our side failed (the console shows "Connection problem").
+FAILURE_END_REASON = "error"
+#: A short answer heard while the agent asks a question is held this long: if the agent stops speaking within it, the
+#: answer overlapped the question's last words and becomes a turn; if the agent is still speaking, it was a backchannel.
+ANSWER_HOLD_S = 1.5
+#: A held answer made only of words from the last few words of the agent's line is the line's tail leaking back.
+ANSWER_ECHO_TAIL_WORDS = 5
+#: Endings that make a line a question: question marks (Latin, full-width, Arabic script) ...
+QUESTION_MARKS = ("?", "？", "؟")
+#: ... or a closing tag word that turns a statement into a question in spoken Hindi/Hinglish and Indian English.
+QUESTION_TAGS = frozenset({"na", "naa", "kya", "ना", "न", "क्या", "right", "ok", "okay"})
 
 
 # ------------------------------------------------------------------------------------------------ pure helpers
@@ -233,6 +264,48 @@ def should_barge_in(text: str) -> bool:
     if any(w in ALWAYS_INTERRUPT or w.isdigit() for w in words):
         return True
     return sum(w not in BACKCHANNELS for w in words) >= 2
+
+
+def is_question_line(line: str) -> bool:
+    """Whether an agent line ends by asking the retailer something (so a quick "haan" may be its answer).
+
+    Rules: the line ends with a question mark (Latin "?", full-width "？" or Arabic-script "؟", ignoring closing
+    quotes and brackets), or its last word is a tag that makes a statement a question ("..., theek hai na",
+    "..., okay"). Every question template ends with "?"; the tags cover free LLM wording.
+
+    Args:
+        line: The agent's line as sent to TTS.
+
+    Returns:
+        True for a question. REQ: E33, E34.
+    """
+    tail = (line or "").rstrip().rstrip("\"'”’)]}»").rstrip()
+    if not tail:
+        return False
+    if tail.endswith(QUESTION_MARKS):
+        return True
+    words = normalise_for_echo(tail).split()
+    return bool(words) and words[-1] in QUESTION_TAGS
+
+
+def is_tail_echo(transcript: str, line: str, *, tail_words: int = ANSWER_ECHO_TAIL_WORDS) -> bool:
+    """Whether a short transcript is only words from the end of the agent's line (its last words leaking back).
+
+    :func:`is_probable_echo` never judges utterances under ``ECHO_MIN_TOKENS`` words, which is right for the
+    ordinary gate (short speech while the agent talks is ignored anyway); a held answer, however, becomes a turn, so
+    a one- or two-word echo of the question's ending ("... kar doon?" -> "kar doon") must not.
+
+    Args:
+        transcript: What the STT heard.
+        line: The agent's line being spoken.
+        tail_words: How many of the line's last words count as its tail.
+
+    Returns:
+        True when every heard word is among the line's last ``tail_words`` words. REQ: E33.
+    """
+    heard = normalise_for_echo(transcript).split()
+    tail = set(normalise_for_echo(line).split()[-tail_words:])
+    return bool(heard) and all(word in tail for word in heard)
 
 
 @dataclass(frozen=True)
@@ -443,8 +516,9 @@ class DialogueProcessor(FrameProcessor):
     turn; silence after the agent's line becomes a no-response turn (E31); the engine's closing line ends the
     pipeline gracefully (its audio is flushed first); a hang-up, disconnect, timeout or console hang-up calls
     :meth:`request_end`, which stores the call log (a drop keeps the draft and books a retry: E44) and sets
-    ``end_requested`` for the channel runner to stop the pipeline. REQ: FR-02, FR-03, S1, C-1, E31, E33, E34, E36,
-    E44, E45.
+    ``end_requested`` for the channel runner to stop the pipeline. A total speech outage or an engine that keeps
+    failing ends the call through ``DialogueEngine.close_failed`` (outcome ``SYSTEM_FAILURE``, reason ``error``).
+    REQ: FR-02, FR-03, S1, C-1, E31, E33, E34, E36, E44, E45, E53.
     """
 
     def __init__(self, engine: DialogueEngine, settings: Settings, *, retailer_id: str, channel: str = "voice_ws",
@@ -511,6 +585,19 @@ class DialogueProcessor(FrameProcessor):
         self._tts_failed_over = False
         self._stt_failed_over = False
         self._early_flags: list[str] = []  # review flags raised before the session existed
+        # Total outage detection (E45): which TTS services produced audio in this call (by id), how many lines in a
+        # row were given up with no audio, the STT services of the stage and the backup STT's error streak.
+        self._voices_heard: set[int] = set()
+        self._unheard_lines = 0
+        self._stt_services: list[FrameProcessor] = []
+        self._stt_backup: FrameProcessor | None = None
+        self._stt_backup_errors = 0
+        self._failing = False  # the call is being closed as a system failure
+        self._pending_failure: tuple[str, str] | None = None  # an outage seen before the session existed
+        self._engine_failures = 0  # engine turns failed in a row (E53)
+        # A short answer held while the agent finishes its question (E33, E34): the frame, its text and the timer.
+        self._held_answer: tuple[TranscriptionFrame, str] | None = None
+        self._hold_timer: asyncio.TimerHandle | None = None
 
     # ------------------------------------------------------------------ public API (channels and the runner)
     @property
@@ -583,6 +670,10 @@ class DialogueProcessor(FrameProcessor):
         self.session = sess
         for flag in self._early_flags:  # a provider that failed before the call opened
             self._add_review_flag(flag)
+        if self._pending_failure is not None:
+            # The STT was lost while the engine opened the call: end it now, before an opening nobody can answer.
+            await self._fail_call(*self._pending_failure)
+            return
         await self._apply_voice(sess.language)
         await self._emit(self._snapshot(reply, kind="call.started"))
         await self._send_state()
@@ -606,11 +697,25 @@ class DialogueProcessor(FrameProcessor):
         self.end_requested.set()
 
     def watch_stt(self, stt: STTBundle) -> None:
-        """Listen for the STT switcher failing over, so the call is flagged and the console told (E45).
+        """Watch the STT stage: a failover is flagged and reported; losing every STT ends the call (E45).
+
+        A total STT outage is either Pipecat's verdict that every STT service can no longer work (``is_usable``
+        turns False after a permanent error, or when Sarvam's socket gave up reconnecting), or
+        ``STT_BACKUP_ERRORS_IN_A_ROW`` provider-health errors in a row from the backup with no transcript between.
+
+        Decision: STT errors are read from each service's own ``on_error`` / ``on_usable_changed`` events, over the
+        error frames, because errors travel upstream from the STT and never pass through this processor (it sits
+        downstream of the STT).
 
         Args:
-            stt: The STT stage of this call's pipeline (nothing to watch without a backup).
+            stt: The STT stage of this call's pipeline.
         """
+        self._stt_services = [s for s in (stt.sarvam, stt.backup) if s is not None]
+        self._stt_backup = stt.backup
+        for service in self._stt_services:
+            service.add_event_handler("on_usable_changed", self._on_stt_usable_changed)
+        if stt.backup is not None:
+            stt.backup.add_event_handler("on_error", self._on_stt_backup_error)
         if stt.backup is None or not isinstance(stt.processor, ServiceSwitcher):
             return
 
@@ -638,6 +743,120 @@ class DialogueProcessor(FrameProcessor):
         self._add_review_flag(STT_FAILOVER_FLAG)
         await self._emit({"type": "call.failover", "call_id": self.call_id, "service": "stt",
                           "provider": "gemini", "detail": "Sarvam speech-to-text failed; Gemini took over"})
+
+    async def _on_stt_usable_changed(self, service: FrameProcessor, usable: bool) -> None:
+        """An STT service started or stopped being able to work: losing the last one is a total STT outage (E45).
+
+        Args:
+            service: The STT service whose usability changed.
+            usable: Its new state.
+        """
+        if usable or not self._stt_services or any(s.is_usable for s in self._stt_services):
+            return
+        await self._on_stt_outage(f"{service.name} can no longer work and no speech-to-text service is left")
+
+    async def _on_stt_backup_error(self, service: FrameProcessor, error: ErrorFrame) -> None:
+        """Count provider-health errors from the backup STT; ``STT_BACKUP_ERRORS_IN_A_ROW`` of them is an outage.
+
+        Called inline while the backup reports its error, so the call is closed in a separate task.
+
+        Args:
+            service: The backup STT service.
+            error: The error it reported.
+        """
+        if not warrants_failover(error, service) or not self._call_live() or self._failing:
+            return
+        self._stt_backup_errors += 1
+        if self._stt_backup_errors >= STT_BACKUP_ERRORS_IN_A_ROW:
+            cause = f"{service.name} failed {self._stt_backup_errors} times in a row ({error.error})"
+            self.create_task(self._on_stt_outage(cause), name="stt-outage")
+
+    async def _on_stt_outage(self, cause: str) -> None:
+        """No speech-to-text can hear the retailer any more: close the call as a system failure (E45).
+
+        Args:
+            cause: What failed (logged and written into the escalation).
+        """
+        await self._fail_call("stt_outage", cause)
+
+    async def _fail_call(self, code: str, cause: str) -> None:
+        """End a call our side can no longer carry: ``DialogueEngine.close_failed`` and a clean end (E45).
+
+        The engine records outcome ``SYSTEM_FAILURE`` with a ``system_failure`` escalation and a callback owned by a
+        person, keeps the cart as a draft and stores the call log; a review flag names the failure. When the agent can
+        still be heard (an STT outage or failing engine turns, after the opening was heard), it says one closing line
+        ("the line isn't clear; our sales representative will call you") and the pipeline ends after it, like any
+        closing; otherwise the call ends at once through :meth:`request_end` (reason ``error``), whose runner tells
+        the phone ("end") and the console (``call.ended``). An outage seen before the session exists is kept and
+        applied as soon as the engine has opened the call.
+
+        Decision: a system failure over the silence ladder's ``NO_RESPONSE`` and automatic retry, because the
+        retailer did not fail to answer: our side failed, so a person should look at it before the shop is called
+        again (the evidence was a call with no audio recorded as "no response").
+
+        Args:
+            code: ``tts_outage`` | ``stt_outage`` | ``engine_error``.
+            cause: What failed (logged and written into the escalation summary).
+        """
+        sess = self.session
+        if sess is None:
+            if self._pending_failure is None and not self._aborted:
+                self._pending_failure = (code, cause)
+            return
+        if self._failing or not self._call_live():
+            return
+        self._failing = True
+        self._stop_timers()
+        # Decision: speak only with a voice known to work and after the opening (with its AI disclosure) was heard;
+        # a TTS outage, or one before the retailer heard anything, ends the call without a word.
+        speak = code != "tts_outage" and self._voice_works()
+        logger.error(f"call {self.call_id}: {cause}; ending the call as a system failure ({code})")
+        flag = {"tts_outage": TTS_OUTAGE_FLAG, "stt_outage": STT_OUTAGE_FLAG}.get(code, ENGINE_FAILURE_FLAG)
+        try:
+            async with self._engine_lock:
+                if sess.ended:
+                    return  # the call ended meanwhile (a hang-up or the engine's own closing): nothing to record
+                self._add_review_flag(flag)
+                await asyncio.to_thread(self.engine.close_failed, sess, f"{code} ({cause})")
+        except Exception:  # noqa: BLE001 - the call is ending anyway; the error is logged
+            logger.exception(f"call {self.call_id}: system failure not recorded")
+        if speak and not self._aborted:
+            self.end_reason = self.end_reason or FAILURE_END_REASON
+            line = say(sess.language, "low_understanding", gender=sess.gender, agent=sess.agent_name)
+            await self._speak(Reply(line, sess.phase, sess.language, moves=["escalate", "close"], end=True))
+            return
+        await self.request_end(FAILURE_END_REASON)
+
+    def _active_voice_heard(self) -> bool:
+        """Whether the TTS service now in use has produced audio in this call.
+
+        Returns:
+            True once the retailer heard this voice at least once.
+        """
+        return id(self._active_tts) in self._voices_heard
+
+    def _voice_works(self) -> bool:
+        """Whether the agent can be heard right now: the active voice spoke before and no line is stuck.
+
+        Returns:
+            True when a closing line would most likely be heard.
+        """
+        return self._active_voice_heard() and self._unheard_lines == 0 and self._unspoken_line is None
+
+    def _tts_outage(self) -> bool:
+        """Whether a line just given up means nobody can hear the agent any more (E45).
+
+        True when the voice in use has never produced a sound in this call (Sarvam silent from the first line with no
+        backup, or Gemini silent right after taking over), or when ``TTS_OUTAGE_LINES`` lines in a row were given up.
+
+        Decision: a voice that worked earlier gets one more line (via the no-response timer) over ending at once,
+        because Sarvam's socket reconnects on its own and one lost line is recoverable; a voice that never worked
+        gets none, since the retailer has heard nothing at all.
+
+        Returns:
+            True for a total TTS outage.
+        """
+        return not self._active_voice_heard() or self._unheard_lines >= TTS_OUTAGE_LINES
 
     # ------------------------------------------------------------------ frame routing
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
@@ -740,10 +959,12 @@ class DialogueProcessor(FrameProcessor):
         if not text or self.session is None or self._agent_closed or self._aborted:
             return
         self._last_interim = ("", float("-inf"))
+        self._stt_backup_errors = 0  # a transcript arrived, so speech-to-text works (E45 outage streak resets)
         if self._in_echo_window() and self._is_echo(text):
             logger.info(f"call {self.call_id}: echo of the agent's line ignored: {text!r}")
             await self._caption("retailer", "", final=True)  # clear the live line
             return
+        short = is_backchannel(text) or not should_barge_in(text)
         if self._opening_playing:
             if wants_do_not_call(text) or maybe_do_not_call(text):
                 # C-1: the opening invites an opt-out "at any time", so an opt-out stops the opening at once.
@@ -752,13 +973,21 @@ class DialogueProcessor(FrameProcessor):
                 await self._barge_in()
                 await self._run_turn(frame, text)
                 return
+            if short and self._may_hold(text):
+                # The opening ends with the identity question: a quick "haan ji" over its last words is the answer,
+                # taken only if the opening ends within ANSWER_HOLD_S (else it was said during the disclosure).
+                await self._hold_answer(frame, text)
+                return
             # Decision: drop other speech heard during the opening, over queueing it as a turn, because the AI
             # disclosure is not interruptible and an early "haan ji" must never count as identity confirmation (CS15).
             logger.info(f"call {self.call_id}: speech during the opening ignored: {text!r}")
             await self._caption("retailer", "", final=True)
             return
         if self._bot_speaking and not self._barged_in:
-            if is_backchannel(text) or not should_barge_in(text):
+            if short:
+                if self._may_hold(text):
+                    await self._hold_answer(frame, text)  # E34: maybe a quick answer to the question being finished
+                    return
                 # E34: "haan", "hmm", "boliye" while the agent speaks: not an interruption, never a confirmation.
                 # Seen in live calls: Sarvam split "हाँ जी, बोलिए" at the comma; the tail "Boliye." arrived after
                 # the reply started and, treated as a turn, cut the reply off with a needless "please repeat".
@@ -769,12 +998,82 @@ class DialogueProcessor(FrameProcessor):
             await self._barge_in()
         await self._run_turn(frame, text)
 
+    # ------------------------------------------------------------------ quick answers over the end of a question
+    def _may_hold(self, text: str) -> bool:
+        """Whether a short utterance heard while the agent speaks may be an answer to the line being spoken.
+
+        Args:
+            text: The short final transcript.
+
+        Returns:
+            True when the agent's current line is a question and the words are not an echo of its last words.
+        """
+        line = self._agent_texts[-1] if self._agent_texts else ""
+        # Decision: drop a held utterance made only of the question's last words ("confirm" over "... Confirm kar
+        # doon?") over taking it, because text cannot tell it from the line's own echo, and an echo must never confirm
+        # an order; a real answer worded that way only falls back to the no-response re-prompt, as before.
+        return is_question_line(line) and not is_tail_echo(text, line)
+
+    async def _hold_answer(self, frame: TranscriptionFrame, text: str) -> None:
+        """Hold a short utterance heard while the agent finishes a question; the agent's next stop decides (E34).
+
+        If the agent stops speaking within ``ANSWER_HOLD_S``, the utterance overlapped the question's last words and
+        is run as the retailer's turn (:meth:`_release_held`); if the agent is still speaking then, the utterance
+        came mid-line and is dropped as a backchannel (:meth:`_expire_hold`), exactly as before.
+
+        Decision: decide when the agent stops (its real end) over estimating the line's audio length from its text,
+        because speaking rates differ by language and voice, while the stop event is exact. A second short final
+        while one is held is joined to it, because Sarvam can split one answer at a comma ("हाँ जी, बोलिए").
+
+        Args:
+            frame: The final transcript frame (language and payload for the turn).
+            text: Its text.
+        """
+        if self._held_answer is not None:
+            text = f"{self._held_answer[1]} {text}"
+        self._cancel_hold_timer()
+        self._held_answer = (frame, text)
+        self._hold_timer = asyncio.get_running_loop().call_later(ANSWER_HOLD_S, self._expire_hold)
+        logger.debug(f"call {self.call_id}: short answer held until the agent's question ends: {text!r}")
+
+    def _expire_hold(self) -> None:
+        """The agent is still speaking ``ANSWER_HOLD_S`` after the held utterance: it was a backchannel, drop it."""
+        self._hold_timer = None
+        held, self._held_answer = self._held_answer, None
+        if held is None:
+            return
+        logger.debug(f"call {self.call_id}: short utterance while the agent speaks ignored: {held[1]!r}")
+        if self._call_live():
+            self.create_task(self._caption("retailer", "", final=True), name="clear-caption")
+
+    def _release_held(self) -> None:
+        """The agent stopped speaking: run a held answer as the retailer's turn (in a task, off the system path)."""
+        self._cancel_hold_timer()
+        held, self._held_answer = self._held_answer, None
+        if held is None or self.session is None or not self._call_live():
+            return
+        logger.info(f"call {self.call_id}: answer said over the end of the agent's question taken: {held[1]!r}")
+        self.create_task(self._run_turn(*held), name="held-answer")
+
+    def _drop_held(self) -> None:
+        """Forget a held answer (a barge-in supersedes it, or the call is ending)."""
+        self._cancel_hold_timer()
+        self._held_answer = None
+
+    def _cancel_hold_timer(self) -> None:
+        """Stop the hold timer, if one runs."""
+        if self._hold_timer is not None:
+            self._hold_timer.cancel()
+            self._hold_timer = None
+
     async def _barge_in(self) -> None:
         """Stop the agent's audio at once (TTS contexts, the output queue and the phone's playback buffer).
 
         Decision: push ``InterruptionFrame`` downstream over ``broadcast_interruption()``, which would also reset this
-        processor's own task while it is handling the frame; downstream is all that must stop.
+        processor's own task while it is handling the frame; downstream is all that must stop. A held short answer is
+        dropped: the interruption's own turn carries what the retailer says now.
         """
+        self._drop_held()
         self._barged_in = True
         await self.push_frame(InterruptionFrame())
         if self._bot_speaking:
@@ -807,10 +1106,11 @@ class DialogueProcessor(FrameProcessor):
         except Exception as exc:  # noqa: BLE001 - one failed turn must not end a live call
             logger.exception(f"call {self.call_id}: engine turn failed: {type(exc).__name__}")
             self._turn_running = False
-            self._arm_silence()  # the retailer is re-prompted instead of waiting on a call that went quiet
+            await self._on_turn_failed(sess, text, stt_language, exc)
             return
         finally:
             self._turn_running = False
+        self._engine_failures = 0
         engine_s = self._clock() - t0
         if sess.language != before:
             await self._apply_voice(sess.language)
@@ -826,6 +1126,36 @@ class DialogueProcessor(FrameProcessor):
         await self._speak(reply)
         if not reply.text:
             self._arm_silence()  # nothing will be spoken, so no "agent stopped speaking" will start the timer
+
+    async def _on_turn_failed(self, sess: Session, text: str, stt_language: str | None, exc: Exception) -> None:
+        """The engine raised during a turn: ask the retailer to repeat at once, or end a call that keeps failing.
+
+        The repeat request is the engine's own "repeat" line in the call's language and voice; the session is left
+        as the engine left it, so the pending question (identity, quantity, confirmation ...) still stands and the
+        retailer's next answer is read against it. After ``ENGINE_FAILURES_IN_A_ROW`` failed turns the call is closed
+        as a system failure (:meth:`_fail_call`) instead of asking again.
+
+        Decision: speak the repeat request immediately over re-arming the no-response timer, because the retailer
+        just spoke and would otherwise hear ``endpointing.no_response_s`` of silence and then "hello?" (E53).
+
+        Args:
+            sess: The call.
+            text: The retailer's transcript that the engine failed on.
+            stt_language: The STT's language for it.
+            exc: The engine's exception (its type is logged; the message may hold call data, so it is not).
+        """
+        self._engine_failures += 1
+        self._write_turn_log({"call_id": sess.call_id, "text": text, "stt_language": stt_language,
+                              "error": type(exc).__name__, "engine_failures": self._engine_failures,
+                              "at": time.time()})
+        if self._engine_failures >= ENGINE_FAILURES_IN_A_ROW:
+            await self._fail_call("engine_error", f"{self._engine_failures} turns in a row failed in the engine "
+                                                  f"(last: {type(exc).__name__})")
+            return
+        if not self._call_live():
+            return
+        line = say(sess.language, "repeat", gender=sess.gender, agent=sess.agent_name)
+        await self._speak(Reply(line, sess.phase, sess.language, moves=["ask_repeat"]))
 
     # ------------------------------------------------------------------ speaking
     async def _speak(self, reply: Reply) -> None:
@@ -845,12 +1175,13 @@ class DialogueProcessor(FrameProcessor):
         if reply.end:
             self._agent_closed = True
             self._disarm_silence()
+            # A system failure's closing line (see _fail_call) has already set the reason to "error".
             self.end_reason = self.end_reason or "agent_closed"
             if self.client_messages:
                 # Decision: a queued (not urgent) OutputTransportMessageFrame for the end message, because queued
                 # frames leave after the audio before them, so the phone hears the whole goodbye before the summary.
-                await self.push_frame(OutputTransportMessageFrame(message=self.end_message("agent_closed")))
-            await self.push_frame(EndWorkerFrame(reason="agent_closed"))
+                await self.push_frame(OutputTransportMessageFrame(message=self.end_message(self.end_reason)))
+            await self.push_frame(EndWorkerFrame(reason=self.end_reason))
 
     async def _apply_voice(self, language: str) -> None:
         """Point TTS at the call's language: the preset's persona, or Gemini TTS for Sarvam-less languages.
@@ -901,6 +1232,8 @@ class DialogueProcessor(FrameProcessor):
             self._unspoken_line = None
             self._cancel_tts_watchdog()
             self._disarm_silence()
+            self._voices_heard.add(id(self._active_tts))
+            self._unheard_lines = 0
         if speaking == self._bot_speaking:
             return
         self._bot_speaking = speaking
@@ -911,6 +1244,7 @@ class DialogueProcessor(FrameProcessor):
             self._bot_stopped_at = self._clock()
             self._opening_playing = False
             self._arm_silence()
+            self._release_held()  # a quick answer said over the question's last words is the retailer's turn now
         await self._emit({"type": "call.agent_speaking", "call_id": self.call_id, "speaking": speaking})
         if speaking:
             await self._flush_turn(audio_started_wall=time.time())
@@ -946,9 +1280,10 @@ class DialogueProcessor(FrameProcessor):
             self._silence_timer = None
 
     def _stop_timers(self) -> None:
-        """Stop every timer of this call (it is ending)."""
+        """Stop every timer of this call (it is ending), including a held answer's."""
         self._disarm_silence()
         self._cancel_tts_watchdog()
+        self._drop_held()
 
     async def _on_silence(self) -> None:
         """The retailer said nothing after the agent's line: run the engine's no-response step and speak its line.
@@ -969,9 +1304,17 @@ class DialogueProcessor(FrameProcessor):
                 reply = await asyncio.to_thread(self.engine.handle_silence, sess)
         except Exception as exc:  # noqa: BLE001 - a failed re-prompt must not end a live call
             logger.exception(f"call {self.call_id}: no-response step failed: {type(exc).__name__}")
+            self._turn_running = False
+            self._engine_failures += 1
+            if self._engine_failures >= ENGINE_FAILURES_IN_A_ROW:
+                await self._fail_call("engine_error", f"the no-response step failed {self._engine_failures} times "
+                                                      f"in a row (last: {type(exc).__name__})")
+            else:
+                self._arm_silence()  # try again later rather than leave a call that went quiet for good
             return
         finally:
             self._turn_running = False
+        self._engine_failures = 0
         logger.info(f"call {self.call_id}: no response for {self.cfg.endpointing.no_response_s:.0f} s "
                     f"(silence {sess.silence_count}); moves {reply.moves}")
         record = {"call_id": sess.call_id, "text": "", "silence": sess.silence_count, "reply": reply.text,
@@ -1006,15 +1349,32 @@ class DialogueProcessor(FrameProcessor):
                                                                             name="tts-watchdog"))
 
     async def _on_tts_watchdog(self) -> None:
-        """No audio arrived for the last line in time: fail over to Gemini TTS, or stop waiting for that line."""
+        """No audio arrived for the last line in time: fail over to Gemini TTS, or give the line up (E45)."""
         self._tts_watchdog = None
         if self._unspoken_line is None or not self._call_live():
             return
         if self._failover_ready():
             await self._tts_failover("no audio from Sarvam TTS")
             return
-        logger.error(f"call {self.call_id}: no audio for the agent's line; waiting for the retailer instead")
+        name = self._active_tts.name if self._active_tts is not None else "the TTS service"
+        await self._give_up_line(f"no audio from {name} for the agent's line")
+
+    async def _give_up_line(self, cause: str) -> None:
+        """Stop waiting for the last line's audio; end the call when nobody can hear the agent any more (E45).
+
+        A total TTS outage (:meth:`_tts_outage`) closes the call as a system failure; otherwise the no-response timer
+        takes over, and its re-prompt is the one more line a voice that worked earlier gets.
+
+        Args:
+            cause: What happened to the line (logged and, for an outage, written into the escalation).
+        """
+        self._cancel_tts_watchdog()
         self._unspoken_line = None
+        self._unheard_lines += 1
+        if self._tts_outage():
+            await self._fail_call("tts_outage", cause)
+            return
+        logger.error(f"call {self.call_id}: {cause}; waiting for the retailer instead")
         self._arm_silence()
 
     def _cancel_tts_watchdog(self) -> None:
@@ -1024,15 +1384,44 @@ class DialogueProcessor(FrameProcessor):
             self._tts_watchdog = None
 
     async def _on_tts_error(self, frame: ErrorFrame) -> None:
-        """An error travelling upstream: when it comes from Sarvam TTS (or its switcher), move to Gemini TTS.
+        """An error travelling upstream from TTS: fail over from Sarvam to Gemini, or give up a line that is lost.
+
+        With Gemini ready, any Sarvam error (or one the switcher reports for it) moves the call to Gemini (E45). With
+        no failover left, an error that means the pending line can never be heard (:meth:`_line_lost`) gives it up
+        at once instead of waiting for the watchdog; other errors leave the decision to the watchdog.
 
         Args:
             frame: The error frame (it is passed on upstream by :meth:`process_frame` as usual).
         """
-        if self.tts is None or frame.processor not in (self.tts.sarvam, self.tts.processor):
+        source = frame.processor
+        if self.tts is None or source is None or not self._call_live():
             return
-        if self._failover_ready() and self._call_live():
-            await self._tts_failover(f"Sarvam TTS error: {frame.error}")
+        if source is not self.tts.gemini and source in (self.tts.sarvam, self.tts.processor):
+            if self._failover_ready():
+                await self._tts_failover(f"Sarvam TTS error: {frame.error}")
+                return
+        if self._unspoken_line is not None and self._line_lost(source):
+            await self._give_up_line(f"{source.name} failed: {frame.error}")
+
+    def _line_lost(self, source: FrameProcessor) -> bool:
+        """Whether a TTS error means the pending line will never be heard.
+
+        True for an error from the Gemini TTS (one HTTP request per line: an error replaces that line's audio), from
+        the TTS switcher (it reports a service's failure as its own only when that service can no longer work), or
+        from a Sarvam service Pipecat has marked unusable (a rejected key, or reconnection given up). A transient
+        Sarvam error is not: its socket reconnects, and the watchdog still decides.
+
+        Args:
+            source: The processor that reported the error.
+
+        Returns:
+            True when the line is lost.
+        """
+        if self.tts is None:
+            return False
+        switcher = self.tts.processor if self.tts.processor is not self.tts.sarvam else None
+        return (source is self.tts.gemini or (switcher is not None and source is switcher)
+                or (source is self.tts.sarvam and not source.is_usable))
 
     async def _tts_failover(self, cause: str) -> None:
         """Switch the call's TTS to Gemini for good and say the line that was not heard (E45).

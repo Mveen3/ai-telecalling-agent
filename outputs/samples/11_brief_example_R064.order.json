@@ -1,0 +1,56 @@
+{
+  "schema_version": "1.0",
+  "order_id": "df94bf29-2152-446a-bc8d-9728582e5f78",
+  "idempotency_key": "call-6786bc9ec5:2",
+  "call_id": "call-6786bc9ec5",
+  "retailer_id": "R064",
+  "retailer_name": "Mahalaxmi Agency",
+  "distributor_id": "D007",
+  "created_at": "2026-11-20T17:30:00",
+  "data_as_of": "2026-11-20",
+  "currency": "INR",
+  "lines": [
+    {
+      "sku_id": "P001",
+      "brand": "Parachute",
+      "product_name": "Parachute Coconut Oil",
+      "pack_size": "500 ml",
+      "selling_unit": "piece",
+      "quantity_units": 15,
+      "unit_price_inr": 176,
+      "mrp_inr": 220,
+      "line_value_inr": 2640,
+      "stock_checked_units": 26,
+      "stock_snapshot_date": "2026-11-20",
+      "source": "retailer"
+    },
+    {
+      "sku_id": "P003",
+      "brand": "Parachute",
+      "product_name": "Parachute Coconut Oil",
+      "pack_size": "1 litre",
+      "selling_unit": "piece",
+      "quantity_units": 10,
+      "unit_price_inr": 328,
+      "mrp_inr": 410,
+      "line_value_inr": 3280,
+      "stock_checked_units": 136,
+      "stock_snapshot_date": "2026-11-20",
+      "source": "retailer"
+    }
+  ],
+  "total_units": 25,
+  "order_value_inr": 5920,
+  "confirmation_status": "CONFIRMED",
+  "confirmation": {
+    "utterance": "Haan, bhej do",
+    "turn_index": 14,
+    "timestamp": "2026-11-20T17:30:00",
+    "read_back_version": 2
+  },
+  "language": "hi-IN",
+  "channel": "text_sim",
+  "agent_version": "0.1.0",
+  "notes": "",
+  "review_flags": []
+}

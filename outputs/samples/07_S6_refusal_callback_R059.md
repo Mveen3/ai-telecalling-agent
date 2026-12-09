@@ -6,7 +6,7 @@ Retailer R059 Sharma Agency, Patna (Hindi); outcome **CALLBACK_SCHEDULED**; gene
 **Retailer**: haan ji  
 **Agent** [hi-IN]: धन्यवाद! Livon Serum 50 ml शायद खत्म होने वाला होगा, पिछली बार 8 लिए थे, 38 दिन हो गए। दो मिनट बात कर सकते हैं?  
 **Retailer**: haan  
-**Agent** [hi-IN]: आज क्या भेजना है?  
+**Agent** [hi-IN]: Livon Serum 50 ml के 11 पीस भेज दूँ?  
 **Retailer**: aaj order nahi karna  
 **Agent** [hi-IN]: कोई बात नहीं। क्या मैं बाद में call करूँ? कब ठीक रहेगा?  
 **Retailer**: haan, kal shaam 6 baje call karna  

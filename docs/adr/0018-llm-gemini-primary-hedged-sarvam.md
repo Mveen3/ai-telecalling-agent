@@ -25,7 +25,7 @@ Measured on 2026-12-09 from the development laptop:
 
 1. **Primary:** `gemini-3.6-flash` with `thinking_level: minimal`, the best pass rate with a sub-second p95 in the paid-tier re-run. It is set in `llm.primary`; `LLM_PRIMARY_MODEL` overrides it without a rebuild.
    - Locally it is reached through the Gemini API key.
-   - On Cloud Run it is reached through **Vertex AI** with the service account's own credentials. Location defaults to `global`, because Google's model pages list pay-as-you-go Gemini Flash only on `global` and the `us`/`eu` multi-regions; `asia-south1` requires Provisioned Throughput.
+   - On Cloud Run it is reached through **Vertex AI** with the service account's own credentials. Location defaults to `global`, because Google's model pages list pay-as-you-go Gemini Flash only on `global` and the `us`/`eu` multi-regions. In `asia-south1` (Mumbai) the same pages list only some Flash models (Gemini 3.5 Flash, 3.5 Flash-Lite and 2.5 Flash, not `gemini-3.6-flash`), and only through Provisioned Throughput, a fixed commitment bought for a term.
 2. **Hedged fallback:** if Gemini has not answered within `llm.hedge_after_s` (1.2 s), `sarvam-105b-conversations` starts in parallel, and the first valid answer is used. If both fail, the engine speaks its scripted safe reply, offers a callback and raises a `system_failure` escalation.
 3. **Evaluation judge:** Gemini with `thinking_level: medium`, offline. It scores naturalness and compliance; deterministic tests still decide pass or fail.
 
@@ -48,13 +48,13 @@ Measured on 2026-12-09 from the development laptop:
 ## Consequences
 
 - **Two LLM vendors in the call path.** A losing hedged request still finishes in the background and is billed, at a few paise.
-- **The judge is from the same family as the agent's open turns.** Mitigations: most agent lines are code templates rather than LLM text, pass/fail never depends on the judge, and the judge is to be calibrated against about 20 human-labelled transcripts.
-- **Data handling.** On the paid tier and Vertex AI, prompts are not used to train Google models. The `global` endpoint does not guarantee processing in India; Provisioned Throughput in `asia-south1` does.
+- **The judge is from the same family as the agent's open turns.** Mitigations: most agent lines are code templates rather than LLM text, and pass/fail never depends on the judge. The planned calibration against about 20 human-labelled transcripts has not been done yet (ADR 0017).
+- **Data handling.** On the paid tier and Vertex AI, prompts are not used to train Google models. The `global` endpoint does not guarantee processing in India, so the hosted demo handles synthetic data only. Processing in India would need either a Flash model listed in `asia-south1` on a Provisioned Throughput commitment (after re-running the tool-calling test on that model) or Sarvam's India-hosted LLM as the primary (`docs/ROADMAP.md` section 2).
 
 ## Revisit if
 
 - Live calls show a tool-turn p95 above 1.5 s, or the full evaluation's pass rate drops: change the model id (`gemini-3.5-flash` is the runner-up), or make Sarvam the primary again.
-- Vertex pay-as-you-go becomes available in `asia-south1`.
+- Vertex AI offers the chosen model in `asia-south1` (pay-as-you-go or Provisioned Throughput), or real retailer data must be processed in India.
 
 ## Related
 

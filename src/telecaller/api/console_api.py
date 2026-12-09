@@ -8,9 +8,12 @@ The hosted demo serves this router inside ``telecaller.web.main`` (pages, sign-i
 layer. Importing this module opens (and, when new, seeds) the SQLite database named by ``paths.database`` (the
 ``TELECALLER_DB_PATH`` environment variable can move it, e.g. to ``/tmp`` on Cloud Run).
 
-Mock OMS (the integration contract, ``docs/order.schema.json``):
-* ``POST /oms/v1/orders`` validates the order, honours the ``Idempotency-Key`` header (a repeat returns the
-  first result, never a second order) and answers ``ACCEPTED`` with its own ``oms_order_id``;
+Mock OMS (the integration contract, ``docs/order.schema.json``; rules in ``telecaller.domain.oms``, which the cart
+also calls for every confirmed call order):
+* ``POST /oms/v1/orders`` validates the order's shape and meaning (422), honours the ``Idempotency-Key`` header (the
+  same key and body return the first acknowledgement with ``duplicate`` true, never a second order; the same key
+  with another body, or a known ``order_id`` under a new key, is 409), checks a new order against the stock
+  available at the mapped distributor (409 when short) and answers ``ACCEPTED`` with its own ``oms_order_id``;
 * ``GET /oms/v1/orders/{order_id}``.
 
 Ops console (read-mostly JSON endpoints behind a static page, no build step):
@@ -39,7 +42,6 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
-import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -52,6 +54,7 @@ from telecaller.config import load_settings
 from telecaller.data.repository import SQLiteRepository
 from telecaller.dialogue.engine import DialogueEngine, Session
 from telecaller.dialogue.snapshot import call_snapshot
+from telecaller.domain.oms import OMSRejected, submit_order
 from telecaller.domain.outcomes import Order
 from telecaller.domain.planner import override_flags, plan_window, precall_check
 from telecaller.web.auth import require_marico
@@ -121,30 +124,30 @@ def _publish(request: Request, event: dict[str, Any]) -> None:
 # ------------------------------------------------------------------------------------------ mock OMS
 @router.post("/oms/v1/orders", status_code=201)
 def create_order(order: Order, idempotency_key: str = Header(...)) -> dict[str, Any]:
-    """Accept a confirmed order once per idempotency key (I6, D17).
+    """Accept a confirmed order once per idempotency key (I2, I6, I7, D17).
+
+    Decision: the route delegates to ``submit_order``, the function the cart already calls, over its own copy of
+    the rules, because an order posted from outside must meet exactly the checks a call order meets.
 
     Args:
         order: The order JSON, validated against the public schema.
         idempotency_key: ``Idempotency-Key`` header; must equal the order's ``idempotency_key``.
 
     Returns:
-        The acknowledgement with ``oms_order_id`` and status ``ACCEPTED`` (the same one for a repeat).
+        The acknowledgement ``{oms_order_id, order_id, idempotency_key, status: "ACCEPTED", received_at,
+        duplicate}``; a replay returns the first acknowledgement with ``duplicate`` true.
 
     Raises:
-        HTTPException: 422 when the header and body keys differ, or the order is not CONFIRMED.
+        HTTPException: 422 when the header and body keys differ or the order's content is wrong (unknown or
+            unmapped distributor, prices not from the master, totals that do not add up, not CONFIRMED); 409 for
+            a reused key with a different body, a reused ``order_id`` or a new order above the available stock.
     """
     if idempotency_key != order.idempotency_key:
         raise HTTPException(422, "Idempotency-Key header must equal order.idempotency_key")
-    if order.confirmation_status != "CONFIRMED" or order.confirmation is None:
-        raise HTTPException(422, "only CONFIRMED orders with a read-back confirmation are accepted")
-    stored, created = REPO.save_confirmed_order(order.model_dump())
-    prior = [r for r in REPO.records("OMSAck") if r.get("idempotency_key") == idempotency_key]
-    if prior:
-        return {**prior[0], "duplicate": True}
-    ack = {"oms_order_id": f"OMS-{uuid.uuid4().hex[:8].upper()}", "order_id": stored["order_id"],
-           "idempotency_key": idempotency_key, "status": "ACCEPTED", "received_at": datetime.now().isoformat()}
-    REPO.add_record("OMSAck", ack, retailer_id=order.retailer_id, call_id=order.call_id)
-    return {**ack, "duplicate": not created}
+    try:
+        return submit_order(REPO, order.model_dump())
+    except OMSRejected as exc:
+        raise HTTPException(exc.status, detail=exc.as_detail()) from exc
 
 
 @router.get("/oms/v1/orders/{order_id}")
@@ -170,20 +173,24 @@ def get_order(order_id: str) -> dict[str, Any]:
 # The pages themselves (/, /console, /retailer) are served by telecaller.web.main, not by this API.
 @router.get("/api/plan")
 def plan() -> dict[str, Any]:
-    """Call plan for every window on the as-of date, with "why now" reasons and suppressed retailers.
+    """Call plan for every window on the demo day, with "why now" reasons and suppressed retailers.
+
+    The plan is made at the engine's demo clock, so today's calls count: a retailer with a completed call is
+    suppressed (``RECENTLY_CALLED``) unless an agent callback is due, and due callbacks join their window.
 
     Returns:
-        Plans keyed by window.
+        Plans keyed by window, plus ``as_of`` (data date) and ``planned_at`` (demo clock).
     """
     windows = sorted({p.preferred_calling_window for p in (REPO.preference(r.retailer_id) for r in REPO.retailers())})
+    now = ENGINE.clock()
     out = {}
     for w in windows:
-        p = plan_window(REPO, w, SETTINGS.business)
+        p = plan_window(REPO, w, SETTINGS.business, now=now)
         for row in p["plan"]:
             r = REPO.retailer(row["retailer"])
             row.update({"name": r.retailer_name, "city": r.city, "language": r.preferred_language})
         out[w] = p
-    return {"as_of": SETTINGS.as_of_date.isoformat(), "windows": out}
+    return {"as_of": SETTINGS.as_of_date.isoformat(), "planned_at": now.isoformat(), "windows": out}
 
 
 @router.get("/api/records")
@@ -226,12 +233,23 @@ def escalations() -> list[dict[str, Any]]:
     return sorted(items, key=lambda e: (e["status"] not in ("OPEN", "ASSIGNED"), rank[e["urgency"]], e["due_at"]))
 
 
+#: Longest reviewer name and note an escalation action may carry (longer bodies get 422).
+MAX_ACTOR_CHARS = 200
+MAX_NOTE_CHARS = 2000
+#: Escalation states that are finished: such an item can no longer be assigned (409).
+FINISHED_STATES = ("RESOLVED", "CLOSED_NO_ACTION")
+
+
 class ReviewAction(BaseModel):
-    """A sales-ops action on an escalation (E62): assign, resolve or close."""
+    """A sales-ops action on an escalation (E62): assign, resolve or close.
+
+    Decision: bounded lengths over free-size strings, because every action is appended to the packet's history and
+    pushed to every console; an unbounded field let one request store a 1 MB "actor".
+    """
 
     action: str  # assign | resolve | close
-    actor: str
-    note: str | None = None
+    actor: str = Field(min_length=1, max_length=MAX_ACTOR_CHARS)
+    note: str | None = Field(default=None, max_length=MAX_NOTE_CHARS)
 
 
 @router.post("/api/escalations/{record_id}")
@@ -250,7 +268,8 @@ def act(record_id: int, body: ReviewAction, request: Request) -> dict[str, Any]:
         The updated packet.
 
     Raises:
-        HTTPException: 404 for an unknown item, 422 for an unknown action.
+        HTTPException: 404 for an unknown item; 422 for an unknown action or an actor/note above
+            ``MAX_ACTOR_CHARS``/``MAX_NOTE_CHARS``; 409 for "assign" on a RESOLVED or CLOSED_NO_ACTION item.
     """
     item = next((e for e in REPO.records("Escalation") if e["_id"] == record_id), None)
     if item is None:
@@ -258,6 +277,10 @@ def act(record_id: int, body: ReviewAction, request: Request) -> dict[str, Any]:
     status = {"assign": "ASSIGNED", "resolve": "RESOLVED", "close": "CLOSED_NO_ACTION"}.get(body.action)
     if status is None:
         raise HTTPException(422, "action must be assign, resolve or close")
+    if body.action == "assign" and item["status"] in FINISHED_STATES:
+        # Decision: refuse to re-open a finished item by assigning it (409), over a silent re-open, because a
+        # resolved packet re-entering the queue would look like a new problem to the next reviewer.
+        raise HTTPException(409, detail={"reason": "escalation_finished", "status": item["status"]})
     item["status"] = status
     if body.action == "assign":
         item["assigned_to"] = body.actor

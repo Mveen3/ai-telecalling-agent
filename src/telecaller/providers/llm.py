@@ -45,15 +45,13 @@ from collections.abc import Callable, Mapping
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, Literal, Protocol, TypeVar
+from typing import Any, Literal, Protocol
 
 import httpx
 
 from telecaller.config import LLMSettings, ModelRef
 
 log = logging.getLogger(__name__)
-
-T = TypeVar("T")
 
 # ----------------------------------------------------------------------------------------------------------- constants
 #: Gemini API ("AI Studio") REST base. The key travels in the ``x-goog-api-key`` header, never in the URL, so URLs
@@ -376,9 +374,9 @@ def error_info(exc: BaseException) -> ProviderErrorInfo:
     return ProviderErrorInfo(None, type(exc).__name__, _short(str(exc)))
 
 
-def call_with_retries(fn: Callable[[], T], *, max_attempts: int = 3, max_delay_s: float = 60.0,
-                      default_delay_s: float = 2.0, sleep: Callable[[float], None] = time.sleep,
-                      on_retry: Callable[[int, float, ProviderErrorInfo], None] | None = None) -> T:
+def call_with_retries[T](fn: Callable[[], T], *, max_attempts: int = 3, max_delay_s: float = 60.0,
+                         default_delay_s: float = 2.0, sleep: Callable[[float], None] = time.sleep,
+                         on_retry: Callable[[int, float, ProviderErrorInfo], None] | None = None) -> T:
     """Run ``fn`` with polite retries on transient provider errors. For OFFLINE tools only (judge, spike, preflight).
 
     Rules: retry HTTP 429/500/503/504 and transport errors; wait the server's ``RetryInfo``/``Retry-After`` delay,

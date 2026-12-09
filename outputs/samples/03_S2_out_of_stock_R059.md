@@ -6,15 +6,13 @@ Retailer R059 Sharma Agency, Patna (Hindi); outcome **ORDER_PLACED**; generated 
 **Retailer**: haan ji  
 **Agent** [hi-IN]: धन्यवाद! Livon Serum 50 ml शायद खत्म होने वाला होगा, पिछली बार 8 लिए थे, 38 दिन हो गए। दो मिनट बात कर सकते हैं?  
 **Retailer**: haan  
-**Agent** [hi-IN]: आज क्या भेजना है?  
+**Agent** [hi-IN]: Livon Serum 50 ml के 11 पीस भेज दूँ?  
 **Retailer**: Parachute 500 ml ke 10 bhej do  
 **Agent** [hi-IN]: Parachute Coconut Oil 500 ml अभी stock में नहीं है। Parachute Coconut Oil 200 ml लेंगे? उसके 14 पीस हैं।  
 **Retailer**: haan 200 ml wala  
 **Agent** [hi-IN]: Parachute Coconut Oil 200 ml कितने पीस चाहिए?  
 **Retailer**: 8  
-**Agent** [hi-IN]: Parachute Coconut Oil 200 ml, 8 पीस, ठीक है। और कुछ?  
-**Retailer**: bas  
-**Agent** [hi-IN]: Livon Serum 50 ml आपके यहाँ जाता है; MRP 105, आपका rate 84, 21 रुपये margin। 11 भेज दूँ?  
+**Agent** [hi-IN]: Parachute Coconut Oil 200 ml, 8 पीस, ठीक है। एक छोटा suggestion: Set Wet Hair Gel 250 g आपके यहाँ जाता है; MRP 125, आपका rate 100, 25 रुपये margin। 7 भेज दूँ?  
 **Retailer**: nahi  
 **Agent** [hi-IN]: कोई बात नहीं। Order एक बार confirm कर लूँ: Parachute Coconut Oil 200 ml, 8 पीस. Total 672 रुपये। Confirm कर दूँ?  
 **Retailer**: haan  

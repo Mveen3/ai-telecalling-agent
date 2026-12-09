@@ -8,6 +8,11 @@ the read-back version just played, no pending line and at least one line, under 
 (call_id + version) so a repeated "haan, confirm" never duplicates it; I7 prices only from the product master;
 I8 out-of-stock SKUs never enter the cart; I10 ``set`` and ``add`` are distinct and the last value wins.
 
+Stock is enforced twice, each time as one atomic check-and-write in the repository: when a line changes
+(``try_hold`` checks and holds together) and at confirmation (``place_order`` re-checks every line and stores the
+order together; ``STOCK_CHANGED`` when a hold expired and the units went to another call). A stored order is then
+handed to the OMS (``telecaller.domain.oms.submit_order``) and its acknowledgement returned with the order.
+
 Decision: an explicit state machine over letting the LLM "remember" the order, because order state is the
 one thing that must be exactly right; the LLM only ever sees the cart through tool results.
 REQ: FR-09, FR-10, FR-11, FC-08, FC-09, CS04, CS13, CS17, E23-E30, I1-I10.
@@ -15,6 +20,7 @@ REQ: FR-09, FR-10, FR-11, FC-08, FC-09, CS04, CS13, CS17, E23-E30, I1-I10.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -24,10 +30,16 @@ from telecaller import __version__
 from telecaller.config import Settings
 from telecaller.data.repository import SQLiteRepository
 from telecaller.domain.features import order_total_limit, sanity_limit
+from telecaller.domain.oms import submit_order
 from telecaller.domain.outcomes import Order, OrderConfirmation, OrderLine
 
 #: Version stamped on every order record (``agent_version``); defined once in ``telecaller.__version__``.
 AGENT_VERSION = __version__
+#: Review flag added to the call when a stored order could not be handed to the OMS (never expected for orders the
+#: cart builds; the order itself stays stored and confirmed).
+OMS_SUBMIT_FAILED = "oms_submit_failed"
+
+log = logging.getLogger("telecaller.domain.order")
 
 
 @dataclass
@@ -55,7 +67,9 @@ class CartResult:
 
     Attributes:
         ok: Whether the cart changed as asked.
-        code: ``OK``, ``OUT_OF_STOCK``, ``STOCK_LIMIT``, ``SANITY_CONFIRM``, ``INVALID_QTY``, ``NOT_IN_CART``.
+        code: ``OK``, ``OUT_OF_STOCK``, ``STOCK_LIMIT``, ``SANITY_CONFIRM``, ``INVALID_QTY``, ``NOT_IN_CART``;
+            from ``summary`` also ``PENDING_LINES`` and ``EMPTY``; from ``confirm`` also ``STALE_READBACK`` and
+            ``STOCK_CHANGED`` (``data["lines"]``: the short lines as ``{"sku_id", "quantity", "available"}``).
         data: Numbers the reply may quote (all from code, never from the LLM).
     """
 
@@ -87,6 +101,7 @@ class Cart:
         self.readback_version: int | None = None
         self.status = "OPEN"
         self.order: dict[str, Any] | None = None
+        self.oms_ack: dict[str, Any] | None = None
         self.review_flags: list[str] = []
 
     # ------------------------------------------------------------------ helpers
@@ -106,21 +121,37 @@ class Cart:
         """
         return self.repo.available_now(self.distributor_id, sku_id, self.call_id)
 
-    def _changed(self, sku_id: str) -> None:
-        """Bump the version, invalidate any read-back (CS17, E25) and refresh the stock hold.
+    def _hold(self, sku_id: str, quantity: int) -> int:
+        """Check stock and hold ``quantity`` units of one SKU for this call, atomically (I2, I2b).
+
+        Args:
+            sku_id: SKU ID.
+            quantity: The line's whole new quantity (0 releases the hold).
+
+        Returns:
+            Units available to this call; the hold was written only when ``quantity`` fits.
+        """
+        return self.repo.try_hold(self.call_id, self.distributor_id, sku_id, quantity,
+                                  self.settings.business.stock_hold_ttl_seconds)
+
+    def _changed(self, sku_id: str, *, hold_written: bool = False) -> None:
+        """Bump the version, invalidate any read-back (CS17, E25) and keep the stock hold in step with the line.
 
         Args:
             sku_id: The SKU whose line changed.
+            hold_written: True when ``apply`` already wrote the hold together with its stock check.
         """
         self.version += 1
         self.readback_version = None
-        line = self.lines.get(sku_id)
-        self.repo.set_hold(self.call_id, self.distributor_id, sku_id, line.quantity if line else 0,
-                           self.settings.business.stock_hold_ttl_seconds)
+        if not hold_written:
+            # A removal releases the hold; a refresh re-checks, and when the units have gone meanwhile the old hold
+            # stays as it was and ``confirm`` reports STOCK_CHANGED instead of over-holding here.
+            line = self.lines.get(sku_id)
+            self._hold(sku_id, line.quantity if line else 0)
 
     # ------------------------------------------------------------------ operations
     def apply(self, sku_id: str, qty: int, action: str = "set", source: str = "retailer", utterance: str = "",
-              sanity_confirmed: bool = False) -> CartResult:
+              sanity_confirmed: bool = False, stated: bool | None = None) -> CartResult:
         """Add to, set or remove a line, enforcing I1, I2, I5, I8 and I10.
 
         Args:
@@ -130,6 +161,9 @@ class Cart:
             source: retailer, recommendation or cross_sell.
             utterance: The retailer's words (kept with the line).
             sanity_confirmed: True when the retailer has just re-confirmed a high quantity.
+            stated: True when the number came from the retailer's own words, whatever the line's origin (a counter
+                quantity to a suggestion: "nahi, 15 bhejo"); None means "the retailer stated it" only for
+                ``source == "retailer"``.
 
         Returns:
             The result; on ``SANITY_CONFIRM`` the line is held as PENDING with the stated quantity.
@@ -145,20 +179,26 @@ class Cart:
             return CartResult(False, "INVALID_QTY", {"sku_id": sku_id, "moq": product.moq_units})  # I1
         current = self.lines[sku_id].quantity if sku_id in self.lines else 0
         new_qty = current + qty if action == "add" else qty  # I10: set and add are distinct
-        avail = self.available(sku_id)
+        # Decision: one atomic check-and-hold (try_hold) over available() followed by a separate hold write, because
+        # concurrent calls could all pass the check before any of them held the units (oversell under load).
+        avail = self._hold(sku_id, new_qty)
         if avail <= 0:
             return CartResult(False, "OUT_OF_STOCK", {"sku_id": sku_id, "available": 0})  # I8
         if new_qty > avail:
             return CartResult(False, "STOCK_LIMIT", {"sku_id": sku_id, "available": avail, "requested": new_qty})  # I2
         limit = sanity_limit(self.repo, self.retailer.retailer_id, sku_id, self.settings.business)
-        if source == "retailer" and new_qty > limit and not sanity_confirmed:
+        # Decision: the sanity check follows who said the number, over the line's origin, because a counter quantity
+        # to a cross-sell is the retailer's number and can be misheard like any other (I5); the origin stays on the
+        # line for attribution.
+        retailer_stated = (source == "retailer") if stated is None else stated
+        if retailer_stated and new_qty > limit and not sanity_confirmed:
             # I5 (D19): hold the stated number until the retailer confirms it ("pachaas bola ya pandrah?").
             self.lines[sku_id] = CartLine(sku_id, new_qty, source, "PENDING", utterance)
-            self._changed(sku_id)
+            self._changed(sku_id, hold_written=True)
             return CartResult(False, "SANITY_CONFIRM", {"sku_id": sku_id, "quantity": new_qty,
                                                         "limit": float(limit)})
         self.lines[sku_id] = CartLine(sku_id, new_qty, source, "OK", utterance)
-        self._changed(sku_id)
+        self._changed(sku_id, hold_written=True)
         return CartResult(True, "OK", {"sku_id": sku_id, "quantity": new_qty, "previous": current,
                                        "available": avail, "line_value_inr": new_qty * product.billing_price_inr})
 
@@ -220,11 +260,14 @@ class Cart:
             now: Demo-clock time.
 
         Returns:
-            ``OK`` with the order (``created`` False for a duplicate), or ``STALE_READBACK`` / ``EMPTY``.
+            ``OK`` with ``order``, ``created`` (False for a duplicate) and ``oms`` (the OMS acknowledgement, or None
+            with the review flag ``oms_submit_failed``); ``STOCK_CHANGED`` with ``lines`` (each short line's
+            ``sku_id``, ``quantity`` and ``available``) when stock went to another call after the read-back, in
+            which case nothing is stored and the read-back is invalidated; or ``STALE_READBACK`` / ``EMPTY``.
         """
         if self.status == "CONFIRMED" and self.order is not None:
             stored, _ = self.repo.save_confirmed_order(self.order)
-            return CartResult(True, "OK", {"order": stored, "created": False})
+            return CartResult(True, "OK", {"order": stored, "created": False, "oms": self._submit(stored, now)})
         if not self.lines:
             return CartResult(False, "EMPTY", {})
         if self.readback_version is None or version != self.readback_version or version != self.version:
@@ -233,11 +276,13 @@ class Cart:
         lines = []
         for k, ln in sorted(self.lines.items()):
             p = self.repo.product(k)
+            # stock_checked_units is a placeholder: place_order writes the availability it measures in the same
+            # transaction that stores the order, so the record shows what the confirmation was checked against.
             lines.append(OrderLine(sku_id=k, brand=p.brand, product_name=p.product_name, pack_size=p.pack_size,
                                    selling_unit=p.selling_unit, quantity_units=ln.quantity,
                                    unit_price_inr=p.billing_price_inr, mrp_inr=p.mrp_inr,
                                    line_value_inr=ln.quantity * p.billing_price_inr,
-                                   stock_checked_units=self.available(k), stock_snapshot_date=snapshot_date,
+                                   stock_checked_units=0, stock_snapshot_date=snapshot_date,
                                    source=ln.source))
         order = Order(order_id=str(uuid.uuid4()), idempotency_key=f"{self.call_id}:{version}", call_id=self.call_id,
                       retailer_id=self.retailer.retailer_id, retailer_name=self.retailer.retailer_name,
@@ -248,10 +293,41 @@ class Cart:
                                                      timestamp=now.isoformat(), read_back_version=version),
                       language=self.language, channel=self.channel, agent_version=AGENT_VERSION,
                       review_flags=list(self.review_flags))
-        stored, created = self.repo.save_confirmed_order(order.model_dump())
-        self.repo.release_holds(self.call_id)
+        # Decision: re-check every line inside the insert transaction over trusting the holds, because a hold can
+        # expire in a long call and the units go to another call; the retailer must then hear a corrected read-back.
+        written = self.repo.place_order(order.model_dump(), call_id=self.call_id, check_stock=True, stamp_stock=True)
+        if written.short_lines:
+            self.readback_version = None
+            return CartResult(False, "STOCK_CHANGED", {"lines": written.short_lines})
+        if written.order is None:
+            raise RuntimeError(f"order {order.order_id} collides with a stored order ID")  # a fresh UUID4 never does
+        stored, created = written.order, written.created  # place_order released this call's holds with the insert
         self.status, self.order = "CONFIRMED", stored
-        return CartResult(True, "OK", {"order": stored, "created": created})
+        return CartResult(True, "OK", {"order": stored, "created": created, "oms": self._submit(stored, now)})
+
+    def _submit(self, order: dict[str, Any], now: datetime) -> dict[str, Any] | None:
+        """Hand a stored order to the OMS and keep its acknowledgement (a repeat returns the same ack).
+
+        Decision: a failed hand-off flags the call for review and still confirms the order, over failing the
+        confirmation, because the order is already stored and the retailer was told it is placed; a person
+        re-submits it from the review queue.
+
+        Args:
+            order: The stored order.
+            now: Demo-clock time (the acknowledgement's ``received_at`` for a new ack).
+
+        Returns:
+            The acknowledgement (``oms_order_id``, ``order_id``, ``idempotency_key``, ``status``, ``received_at``,
+            ``duplicate``), or None when the OMS refused or failed.
+        """
+        try:
+            self.oms_ack = submit_order(self.repo, order, now=now)
+        except Exception:  # noqa: BLE001 - any OMS failure must leave the confirmed order intact
+            log.exception("OMS hand-off failed for order %s", order.get("order_id"))
+            if OMS_SUBMIT_FAILED not in self.review_flags:
+                self.review_flags.append(OMS_SUBMIT_FAILED)
+            return None
+        return self.oms_ack
 
     def cancel(self) -> CartResult:
         """Cancel before confirmation: nothing is sent to the OMS (E24).

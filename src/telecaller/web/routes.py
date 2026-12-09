@@ -386,6 +386,7 @@ async def device_socket(websocket: WebSocket, retailer_id: str = "", label: str 
     """A phone's presence: join as a retailer, wait for rings, decline, receive the call summary.
 
     No sign-in: the phone page is public and shows synthetic retailer data only. Unknown retailer: close 4404.
+    A full registry, or a client address already holding ``web.max_devices_per_ip`` phones: close 1013.
 
     Args:
         websocket: The socket.
@@ -395,7 +396,7 @@ async def device_socket(websocket: WebSocket, retailer_id: str = "", label: str 
     h = _hub(websocket)
     await websocket.accept()
     try:
-        device = h.devices.join(retailer_id.strip().upper(), label)
+        device = h.devices.join(retailer_id.strip().upper(), label, client_ip=auth.client_ip(websocket))
     except KeyError:
         await _close(websocket, 4404, "unknown retailer")
         return

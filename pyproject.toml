@@ -11,7 +11,8 @@ name = "telecaller"
 dynamic = ["version"]
 description = "AI voice telecalling agent for Marico General Trade retailers (prototype)"
 readme = "README.md"
-requires-python = ">=3.11"
+# Floor set by the pinned dependencies: numpy 2.5.5, av 19.0.2 and pyee 16.1.0 declare Requires-Python >=3.12.
+requires-python = ">=3.12"
 
 [tool.setuptools.dynamic]
 # One version source: telecaller.__version__ (also stamped on every order record as agent_version).
@@ -30,7 +31,7 @@ addopts = "-q -m 'not online'"
 
 [tool.ruff]
 line-length = 120
-target-version = "py311"
+target-version = "py312"
 src = ["src", "tests", "scripts", "eval"]
 
 [tool.ruff.lint]

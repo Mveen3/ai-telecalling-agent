@@ -6,11 +6,9 @@ Retailer R050 Gupta Traders, Chennai (Tamil); outcome **ORDER_PLACED**; generate
 **Retailer**: ஆமா  
 **Agent** [ta-IN]: நன்றி! Parachute Coconut Oil 500 ml தீர்ந்திருக்கலாம்; போன முறை 7 வாங்கினீர்கள், 32 நாள் ஆகிறது. இரண்டு நிமிடம் பேசலாமா?  
 **Retailer**: சரி  
-**Agent** [ta-IN]: இன்று என்ன அனுப்பட்டும்?  
+**Agent** [ta-IN]: Parachute Coconut Oil 500 ml 10 பீஸ் அனுப்பட்டுமா?  
 **Retailer**: Parachute 500 ml பத்து pieces வேணும்  
-**Agent** [ta-IN]: Parachute Coconut Oil 500 ml, 10 பீஸ், சரி. வேறு ஏதாவது?  
-**Retailer**: போதும்  
-**Agent** [ta-IN]: Saffola Oats 500 g உங்கள் கடையில் விற்கிறது; MRP 190, உங்கள் விலை 152, 38 ரூபாய் margin. 13 அனுப்பட்டுமா?  
+**Agent** [ta-IN]: Parachute Coconut Oil 500 ml, 10 பீஸ், சரி. ஒரு சின்ன suggestion: Saffola Oats 500 g உங்கள் கடையில் விற்கிறது; MRP 190, உங்கள் விலை 152, 38 ரூபாய் margin. 13 அனுப்பட்டுமா?  
 **Retailer**: வேண்டாம்  
 **Agent** [ta-IN]: பரவாயில்லை. Order-ஐ ஒருமுறை சரிபார்க்கிறேன்: Parachute Coconut Oil 500 ml, 10 பீஸ். மொத்தம் 1760 ரூபாய். Confirm செய்யட்டுமா?  
 **Retailer**: ஆமா  

@@ -303,13 +303,17 @@ def test_E45_sarvam_tts_error_triggers_the_same_failover(repo: Any, settings: An
     assert TTS_FAILOVER_FLAG in proc.session.cart.review_flags
 
 
-def test_E45_without_a_backup_a_silent_tts_hands_over_to_the_silence_ladder(repo: Any, settings: Any) -> None:
-    """No Gemini: a line that never plays is given up after 3 TTS timeouts and the no-response timer takes over."""
+def test_E45_without_a_backup_a_silent_tts_never_hangs_the_call(repo: Any, settings: Any) -> None:
+    """No Gemini: a line that never plays is given up after 3 TTS timeouts, so the call does not hang.
+
+    The retailer never heard the agent at all, so it ends as a system failure, not as "no response" with a retry.
+    """
     events: list[dict[str, Any]] = []
     proc = _processor(repo, _fast(settings, tts_timeout_s=0.1, no_response_s=0.3), events)
     down, _ = asyncio.run(run_test(proc, frames_to_send=[ClientConnectedFrame(), SleepFrame(sleep=1.2)]))
-    assert len(_spoken(down)) >= 2  # the opening, then a re-prompt instead of a call that hangs
-    assert proc.session.silence_count >= 1
+    assert len(_spoken(down)) == 1  # the opening; no re-prompt into a line nobody hears
+    assert proc.session.ended and proc.session.outcome == "SYSTEM_FAILURE" and proc.session.silence_count == 0
+    assert proc.end_requested.is_set() and proc.end_reason == "error"
 
 
 def test_E45_stt_failover_flags_the_call_and_tells_the_console(repo: Any, settings: Any) -> None:

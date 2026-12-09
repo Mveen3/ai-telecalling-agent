@@ -15,11 +15,14 @@ from pydantic import BaseModel, Field
 
 SCHEMA_VERSION = "1.0"
 
+# Decision: ID patterns take "three or more digits" (R001 ... R58000001) over exactly three, because the contract
+# must outlive the 100-retailer sample: a national rollout has lakhs of outlets and thousands of distributors.
+
 
 class OrderLine(BaseModel):
     """One order line, priced from the product master (I7)."""
 
-    sku_id: str = Field(pattern=r"^P\d{3}$")
+    sku_id: str = Field(pattern=r"^P\d{3,}$")
     brand: str
     product_name: str
     pack_size: str
@@ -49,9 +52,9 @@ class Order(BaseModel):
     order_id: str
     idempotency_key: str = Field(description="call_id + ':' + read-back version (D17)")
     call_id: str
-    retailer_id: str = Field(pattern=r"^R\d{3}$")
+    retailer_id: str = Field(pattern=r"^R\d{3,}$")
     retailer_name: str
-    distributor_id: str = Field(pattern=r"^D\d{3}$")
+    distributor_id: str = Field(pattern=r"^D\d{3,}$")
     created_at: str = Field(description="Demo-clock timestamp")
     data_as_of: str
     currency: Literal["INR"] = "INR"

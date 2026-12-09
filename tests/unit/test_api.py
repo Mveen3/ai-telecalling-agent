@@ -36,7 +36,14 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
 
 
 def _confirmed_order(client: TestClient) -> dict:
-    """Run a short text call through the API and return the confirmed order.
+    """Run a short text call through the API and return the confirmed order (10 x Livon Serum 50 ml = Rs 840).
+
+    The retailer orders one line, then says "bas" to every suggestion until the agent reads the order back, and
+    confirms the read-back.
+
+    Decision: answer by phase over a fixed list of replies, because the number of turns between the order line and
+    the read-back (a cross-sell offer, an "anything else?") belongs to the dialogue policy, not to the OMS contract
+    these tests check.
 
     Args:
         client: Test client of the standalone console app.
@@ -45,8 +52,13 @@ def _confirmed_order(client: TestClient) -> dict:
         The confirmed order record (the call's last API response carries it).
     """
     c = client.post("/api/text-call/R059").json()
-    for line in ["haan ji", "haan", "Livon serum 50 ml ke 10", "bas", "nahi", "haan"]:
+    for line in ["haan ji", "haan", "Livon serum 50 ml ke 10"]:
         r = client.post(f"/api/text-call/R059/{c['call_id']}", json={"text": line}).json()
+    for _ in range(4):  # a few turns at most: decline every suggestion, then confirm the read-back
+        line = "haan" if r["phase"] == "READ_BACK" else "bas"
+        r = client.post(f"/api/text-call/R059/{c['call_id']}", json={"text": line}).json()
+        if r.get("order"):
+            break
     return r["order"]
 
 

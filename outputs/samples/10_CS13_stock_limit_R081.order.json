@@ -1,8 +1,8 @@
 {
   "schema_version": "1.0",
-  "order_id": "7c914e16-5612-4e96-b098-f7d13353a39e",
-  "idempotency_key": "call-4f48c78074:1",
-  "call_id": "call-4f48c78074",
+  "order_id": "eb597612-01db-478a-9b2f-1eeba7d37d0f",
+  "idempotency_key": "call-ad7ea83448:1",
+  "call_id": "call-ad7ea83448",
   "retailer_id": "R081",
   "retailer_name": "Om Daily Needs",
   "distributor_id": "D009",
@@ -30,7 +30,7 @@
   "confirmation_status": "CONFIRMED",
   "confirmation": {
     "utterance": "haan",
-    "turn_index": 14,
+    "turn_index": 12,
     "timestamp": "2026-11-20T17:30:00",
     "read_back_version": 1
   },

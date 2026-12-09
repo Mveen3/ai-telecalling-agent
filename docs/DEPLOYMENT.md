@@ -28,20 +28,24 @@ Phone browser (/retailer)                Laptop browser (/console)
 Design decisions:
 - **WebSocket audio instead of WebRTC.** Cloud Run accepts HTTPS and WebSockets but no inbound UDP, which WebRTC media needs. Audio over a secure WebSocket works without a TURN relay. Phone browsers apply their own echo cancellation to the microphone.
 - **One instance.** The list of online phones, ringing calls and live call state live in memory, so every socket must reach the same process (`--max-instances 1`, session affinity). Scaling out would move this state to Memorystore (Redis) and Pub/Sub.
+- **At most 3 calls at once** (`web.max_concurrent_calls: 3` in `config/settings.yaml`). Every live call holds a speech-to-text stream and a text-to-speech stream and runs its engine turns and hedged LLM requests on thread pools sized for a demo, and every call spends API credit on a public URL. A fourth call is refused (`409 too_many_calls`, explained in the console) until one ends.
+- **`--concurrency 250`.** Cloud Run counts every open WebSocket (each phone's presence socket, each voice call, each console's live feed) as a request in progress on the instance. Its default of 80 would start refusing sockets, the console's included, during a busy demo; the app is asynchronous, so 250 open sockets on one instance are fine. The 3-call cap above still limits live calls.
+- **Nothing dials automatically.** Every call starts from a click in the console. The planner view ranks retailers per window, and callbacks and retries are stored as `CallbackTask` records and shown in the console, but no scheduler dials them; that is roadmap work (`docs/ROADMAP.md` section 2).
 - **Shared passcode for the Marico console.** The URL is public and every call spends API credit. Retailers need no password, but only a signed-in Marico user can start a call. Production would use Google Identity-Aware Proxy or the company SSO.
-- **Gemini through Vertex AI** with the service account's credentials, so there is no API key in production. Google's model pages (read 2026-12-09) list pay-as-you-go Gemini Flash only on the `global` endpoint and the `us`/`eu` multi-regions. Processing pinned to `asia-south1` requires Provisioned Throughput, so `VERTEX_LOCATION` defaults to `global`. Speech (Sarvam) is hosted in India either way.
+- **Gemini through Vertex AI** with the service account's credentials, so there is no API key in production. Google's model pages (read 2026-12-09) list pay-as-you-go Gemini Flash only on the `global` endpoint and the `us`/`eu` multi-regions, so `VERTEX_LOCATION` defaults to `global`. In `asia-south1` they list only some Flash models (not `gemini-3.6-flash`), and only through Provisioned Throughput, a fixed commitment; the `global` endpoint does not guarantee processing in India, so the demo handles synthetic data only. Speech (Sarvam) is hosted in India either way.
 
 ## 2. Prerequisites (one time)
 
 1. **A Google Cloud project with billing linked.** Note its project ID.
-2. **The gcloud CLI.** It installs without sudo, in your home folder:
+2. **Python 3.12 or newer with the project's virtual environment** (`.venv`, see `README.md`). The deploy script uses it to read `.env` without printing values; the container image brings its own Python.
+3. **The gcloud CLI.** It installs without sudo, in your home folder:
    ```bash
    curl -sSL https://sdk.cloud.google.com | bash     # accept the defaults, then open a new terminal
    gcloud auth login
    ```
-3. **`.env` in the repository root** (copy `.env.example`):
+4. **`.env` in the repository root** (copy `.env.example`):
    - `SARVAM_API_KEY`: required (speech-to-text, text-to-speech, LLM fallback).
-   - `CONSOLE_PASSCODE`: required. This is the passcode you type at `/console`; choose a long one.
+   - `CONSOLE_PASSCODE`: required. This is the passcode you type at `/console`; choose a long one. It lives only in `.env` (git-ignored) and Secret Manager. Give it to the panel outside the repository (for example in the submission message), never in a committed file.
    - `GEMINI_API_KEY`: optional, recommended. Used for Assamese text-to-speech (Sarvam's `as-IN` voice is still in beta) and as the backup speech-to-text and voice when Sarvam fails during a call (`docs/adr/0021-speech-failover.md`). Without it, a Sarvam outage ends the call politely with a retry booked. The LLM on Cloud Run uses Vertex AI and does not need this key.
    - `SESSION_SECRET`: optional. If empty, a random one is generated into Secret Manager.
 
@@ -86,6 +90,7 @@ Settings are passed as environment variables. Every one has a safe default.
 - Keep one instance warm (`MIN_INSTANCES=1`, the default), so there is no cold start. Place one warm-up call 10 minutes before the demo.
 - **Phone:** keep it unlocked with the page open, because a locked screen pauses the browser. Use earphones for clean barge-in. Close other apps that use the microphone.
 - **Remote interview:** the panel cannot hear your phone over a video call. Join as the retailer in a second laptop browser window with a headset, or send the panel the `/retailer` link so they can play the retailer themselves.
+- **Console access for the panel:** share the URL and the console passcode outside the repository. One retailer can be in one call at a time, and at most 3 calls run at once.
 - **Fallback:** the console's **Text simulator** runs the same engine without audio.
 
 ## 6. Costs and teardown
@@ -93,7 +98,7 @@ Settings are passed as environment variables. Every one has a safe default.
 - **Cloud Run:** one warm instance (2 vCPU, 2 GiB) is billed while it exists. Check the Cloud Run pricing page for your region.
 - **Cloud Build:** includes a daily free allowance of build minutes.
 - **Secret Manager:** costs cents.
-- **Gemini and Sarvam:** billed per use. A three-minute call costs a few rupees in speech and well under one rupee in LLM tokens.
+- **Gemini and Sarvam:** billed per use. A three-minute call costs about Rs 5 in speech and at most about Rs 2.3 in LLM tokens at the price in force through 2026-12-31 (`docs/MODEL_SELECTION.md` section 5); most turns use no LLM.
 
 After the demo, stop idle charges, or delete the service:
 
@@ -106,11 +111,13 @@ gcloud run services delete marico-gt-voice-agent --region asia-south1   # remove
 
 | Here (demo) | Production |
 |---|---|
-| One instance; presence and live calls in memory | Several instances; state in Memorystore (Redis), events on Pub/Sub |
+| One instance; presence and live calls in memory | Sticky per-call workers; shared state in Memorystore (Redis), events on Pub/Sub |
+| At most 3 concurrent calls (thread pools sized for a demo) | A per-worker call cap set by load tests; capacity planned for the 17:00-19:00 peak (`docs/ROADMAP.md` section 3) |
+| Every call starts from a console click; the plan and callback tasks are not dialled | A dialer and scheduler with call pacing and a pre-dial DND and consent gate (`docs/ROADMAP.md` section 2) |
 | SQLite in `/tmp`, re-seeded on each start (records are lost on restart) | Cloud SQL (PostgreSQL) behind the same repository interface |
 | Browser ring over WebSocket | Telephony provider (PSTN) through the telephony adapter, with TRAI-compliant A2P calling |
 | Shared console passcode | Identity-Aware Proxy or SSO with per-user roles and audit |
-| Gemini on the `global` Vertex endpoint | Provisioned Throughput in `asia-south1` if data must be processed in India |
+| Gemini on the `global` Vertex endpoint (synthetic data only) | If data must be processed in India: a Flash model listed in `asia-south1` on a Provisioned Throughput commitment, or Sarvam's India-hosted LLM (`docs/ROADMAP.md` section 2) |
 
 ## 8. Troubleshooting
 

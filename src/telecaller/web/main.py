@@ -299,7 +299,10 @@ def create_app(*, voice_runner: VoiceRunner | None = None, use_llm: bool | None 
     configure_logging()
     settings = console_api.SETTINGS
     console_api.ENGINE = build_engine(console_api.REPO, settings, use_llm=use_llm)
-    app = FastAPI(title="Marico GT telecalling: hosted demo", version=__version__, lifespan=lifespan)
+    # Decision: no /docs, /redoc or /openapi.json while sign-in is on, over FastAPI's defaults, because they list
+    # every route (reset, OMS, live calls) to anyone with the public URL; local runs without a passcode keep them.
+    docs: dict[str, Any] = {"docs_url": None, "redoc_url": None, "openapi_url": None} if auth.auth_required() else {}
+    app = FastAPI(title="Marico GT telecalling: hosted demo", version=__version__, lifespan=lifespan, **docs)
     # Decision: accessors over the objects themselves, because console_api owns them and tests (and the reset)
     # swap or re-seed them; voice calls must always see what text calls see.
     app.state.live = build_hub(settings, current_repo, current_engine, voice_runner)

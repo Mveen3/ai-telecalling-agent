@@ -7,11 +7,16 @@ Decision (D12a): opportunity = best cross-sell value / typical order, over the c
 The pre-call check (``precall_check``) applies the same rules to a call started by hand from the console or the text
 simulator: do-not-call and permitted hours block; the preferred window and the two-day gap warn, and the operator may
 override a warning, which is then recorded on the call log as an audit flag (E03).
+Call history (``call_history``) feeds the plan when a plan time is given: a completed call within
+``business.min_days_between_calls`` days suppresses the retailer (``RECENTLY_CALLED``) unless an agent callback is
+due; a due agent callback or an open complaint follow-up makes the retailer eligible and sets relationship = 1;
+recency counts days since the last completed call.
 REQ: FR-01, FC-02, DL-C, E02, E03, C-2.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
 from typing import Any
 
@@ -103,37 +108,169 @@ def in_window(window: str, clock: time) -> bool:
     return start <= clock < end
 
 
-def plan_window(repo: SQLiteRepository, window: str, s: BusinessSettings) -> dict[str, Any]:
-    """The ordered call plan for one calling window on the as-of date.
+def window_bounds(window: str, day: datetime) -> tuple[datetime, datetime]:
+    """The start and end of an ``HH:MM-HH:MM`` window on a given day.
 
-    Hard filters: not do-not-call (sheet or runtime); the retailer's window matches; at least one due SKU in
-    stock at its own distributor. Suppressed retailers are listed with the reason (E02: never silently dropped).
+    Args:
+        window: Window text.
+        day: Any time on the day.
+
+    Returns:
+        (start, end) as naive demo-clock datetimes.
+    """
+    start, end = (datetime.strptime(t, "%H:%M").time() for t in window.split("-"))
+    return datetime.combine(day.date(), start), datetime.combine(day.date(), end)
+
+
+#: Outcomes of calls that never really reached the retailer; they do not count as a recent completed call (E03).
+NOT_COMPLETED_OUTCOMES = frozenset({"DROPPED", "NO_RESPONSE"})
+#: Escalation states in which a complaint still needs a follow-up.
+OPEN_ESCALATION_STATES = frozenset({"OPEN", "ASSIGNED"})
+
+
+@dataclass(frozen=True)
+class CallHistory:
+    """What the planner needs from the runtime records, read once per plan.
+
+    Attributes:
+        last_completed: Retailer -> end of its latest completed call (dropped and unanswered calls excluded).
+        callbacks: Retailer -> due times of its OPEN agent-owned callback tasks (retailer requests and retries).
+        open_complaints: Retailers with a complaint escalation still OPEN or ASSIGNED.
+    """
+
+    last_completed: dict[str, datetime] = field(default_factory=dict)
+    callbacks: dict[str, list[datetime]] = field(default_factory=dict)
+    open_complaints: frozenset[str] = frozenset()
+
+
+def _stamp(value: Any) -> datetime | None:
+    """Parse a record timestamp (records are written on the naive demo clock).
+
+    Args:
+        value: ISO text from a record.
+
+    Returns:
+        A naive datetime, or None when missing or malformed (a bad record must not break the plan).
+    """
+    try:
+        stamp = datetime.fromisoformat(str(value))
+    except (TypeError, ValueError):
+        return None
+    return stamp.replace(tzinfo=None)
+
+
+def call_history(repo: SQLiteRepository) -> CallHistory:
+    """Collect completed calls, open agent callbacks and open complaint follow-ups for the planner.
+
+    Decision: only agent-owned callbacks bring a retailer into the agent's plan, over every open callback, because
+    an escalation's callback (``owner="human"``) is a person's task; the agent dialling the same retailer for it
+    would duplicate the follow-up.
+
+    Args:
+        repo: Repository (``CallLog``, ``CallbackTask`` and ``Escalation`` records).
+
+    Returns:
+        The history.
+    """
+    last: dict[str, datetime] = {}
+    for log in repo.records("CallLog"):
+        ended, rid = _stamp(log.get("ended_at")), log.get("retailer_id")
+        if log.get("outcome") in NOT_COMPLETED_OUTCOMES or ended is None or not rid:
+            continue
+        if rid not in last or ended > last[rid]:
+            last[rid] = ended
+    callbacks: dict[str, list[datetime]] = {}
+    for task in repo.records("CallbackTask"):
+        due, rid = _stamp(task.get("due_at")), task.get("retailer_id")
+        if task.get("status", "OPEN") == "OPEN" and task.get("owner", "agent") == "agent" and due and rid:
+            callbacks.setdefault(rid, []).append(due)
+    complaints = frozenset(e["retailer_id"] for e in repo.records("Escalation")
+                           if e.get("reason") == "complaint" and e.get("status") in OPEN_ESCALATION_STATES
+                           and e.get("retailer_id"))
+    return CallHistory(last, callbacks, complaints)
+
+
+def _callback_due(history: CallHistory, retailer_id: str, own_window: bool, start: datetime,
+                  end: datetime) -> datetime | None:
+    """The earliest open agent callback that this window should serve.
+
+    A callback is served by the window it falls due in (whatever the retailer's preferred window: a requested
+    time overrides the preferred window, C-2) and, once overdue, by the retailer's own window.
+
+    Args:
+        history: Call history.
+        retailer_id: Retailer.
+        own_window: Whether the planned window is the retailer's preferred window.
+        start: Window start on the plan day.
+        end: Window end on the plan day.
+
+    Returns:
+        The due time, or None.
+    """
+    dues = [d for d in history.callbacks.get(retailer_id, []) if d < end and (d >= start or own_window)]
+    return min(dues) if dues else None
+
+
+def plan_window(repo: SQLiteRepository, window: str, s: BusinessSettings,
+                now: datetime | None = None) -> dict[str, Any]:
+    """The ordered call plan for one calling window.
+
+    Hard filters: not do-not-call (sheet or runtime); the retailer's window matches (or an agent callback falls
+    due in it); no completed call within ``s.min_days_between_calls`` days of ``now`` unless an agent callback is
+    due (``RECENTLY_CALLED``); at least one due SKU in stock at its own distributor, or a due agent callback or an
+    open complaint follow-up. Suppressed retailers are listed with the reason (E02: never silently dropped).
+
+    Decision: history is applied only when a plan time is given, over guessing "now" from the wall clock, because
+    the demo runs on a fixed demo clock; with no records the plan equals the as-of-date plan either way.
 
     Args:
         repo: Repository.
         window: e.g. ``"17:00-19:00"``.
         s: Business settings.
+        now: The demo-clock time the plan is made at (the console passes the engine clock); None plans the as-of
+            date without call history (the golden fixture).
 
     Returns:
         Dict with eligible count, the ranked plan and the suppressed retailers.
     """
-    members = [r.retailer_id for r in repo.retailers()
-               if repo.preference(r.retailer_id).preferred_calling_window == window]
-    suppressed = [{"retailer": r, "reason": "DO_NOT_CALL"} for r in sorted(members) if repo.is_do_not_call(r)]
+    history = call_history(repo) if now is not None else CallHistory()
+    # Without a plan time there is no history, so the window bounds are never compared with anything.
+    start, end = window_bounds(window, now) if now is not None else (datetime.min, datetime.min)
+    windows = {r.retailer_id: repo.preference(r.retailer_id).preferred_calling_window for r in repo.retailers()}
+    members = [r for r, w in windows.items() if w == window]
+    members += sorted(r for r in history.callbacks if windows.get(r) not in (None, window)
+                      and _callback_due(history, r, False, start, end) is not None)
+    dnc = {r for r in members if repo.is_do_not_call(r)}
+    suppressed: list[dict[str, Any]] = [{"retailer": r, "reason": "DO_NOT_CALL"} for r in sorted(dnc)]
+    gap = timedelta(days=s.min_days_between_calls)
     ranked = []
     for r in members:
-        if repo.is_do_not_call(r):
+        if r in dnc:
             continue
-        if not any(st.is_due(s) and st.stock > 0 for st in sku_states(repo, r)):
+        callback = _callback_due(history, r, windows[r] == window, start, end)
+        complaint = r in history.open_complaints
+        last = history.last_completed.get(r)
+        if now is not None and last is not None and now - last < gap and callback is None:
+            suppressed.append({"retailer": r, "reason": "RECENTLY_CALLED", "last_call": last.isoformat(),
+                               "detail": f"completed call within {s.min_days_between_calls} days and no callback due"})
+            continue
+        if callback is None and not complaint and not any(st.is_due(s) and st.stock > 0 for st in sku_states(repo, r)):
             suppressed.append({"retailer": r, "reason": "NO_DUE_SKU_IN_STOCK"})
             continue
-        ranked.append(priority(repo, r, window, s))
+        days = None if now is None or last is None else max((now.date() - last.date()).days, 0)
+        row = priority(repo, r, window, s, days_since_last_call=days,
+                       relationship=1.0 if callback is not None or complaint else 0.0)
+        why = []
+        if callback is not None:
+            why.append(f"callback due {callback:%Y-%m-%d %H:%M}")
+        if complaint:
+            why.append("open complaint: follow up")
+        if last is not None:
+            why.append(f"last completed call {last:%Y-%m-%d}")
+        row["reasons"] = why + row["reasons"]
+        ranked.append(row)
     ranked.sort(key=lambda p: (-p["score"], p["retailer"]))
     return {"window": window, "eligible": len(ranked), "plan": ranked, "suppressed": suppressed}
-
-
-#: Outcomes of calls that never really reached the retailer; they do not count as a recent completed call (E03).
-NOT_COMPLETED_OUTCOMES = frozenset({"DROPPED", "NO_RESPONSE"})
 
 
 def precall_check(repo: SQLiteRepository, settings: Settings, retailer_id: str, now: datetime) -> dict[str, Any]:

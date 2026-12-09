@@ -1,6 +1,6 @@
 # Model and provider selection
 
-Stage-by-stage choice of providers for the voice agent, with a weighted scoring matrix, the measurements taken on 2026-12-08 and 2026-12-09, and the cost per call. Decisions are recorded in `docs/ARCHITECTURE.md` (decision table D01-D26). **Update 2026-12-09:** the project owner chose Gemini as the main LLM (D24), Bulbul v4 Flash personas as the voices (D25) and a Cloud Run hosted demo (D26); section 9 has the new measurements. The tables below keep the 2026-12-08 evaluation as the record of how the first choice was made.
+Stage-by-stage choice of providers for the voice agent, with a weighted scoring matrix, the measurements taken on 2026-12-08 and 2026-12-09, and the cost per call. Decisions are recorded in `docs/ARCHITECTURE.md` (decision table D01-D28). **Update 2026-12-09:** the project owner chose Gemini as the main LLM (D24), Bulbul v4 Flash personas as the voices (D25) and a Cloud Run hosted demo (D26); section 9 has the new measurements. The tables below keep the 2026-12-08 evaluation as the record of how the first choice was made.
 
 ## 1. Summary
 
@@ -136,11 +136,12 @@ The Gemini rows below were run on a free-tier key; the paid-tier re-run of 2026-
 
 ## 5. Cost per 3-minute call (stack of 2026-12-09)
 
-Assumptions (labelled; unchanged from the 2026-12-08 estimate except where marked): STT streams the whole call (the socket closes after 60 s without audio, so audio keeps flowing during agent speech); 12 LLM requests per call, each with 2,000 cached + 500 fresh input tokens and 60 output tokens; 1,500 characters of conversation synthesised live; Rs 93 per USD. **Changed:** the opening and closing are also synthesised live, because pre-rendered lines are not implemented. They add about 190 characters: the opening's median is 161 characters over the 97 callable retailers (131-189), and the closing is about 30.
+Assumptions (labelled; unchanged from the 2026-12-08 estimate except where marked): a connected call lasts 3 minutes; STT streams the whole call (the socket closes after 60 s without audio, so audio keeps flowing during agent speech); 12 LLM requests per call, each with 2,000 repeated (cacheable) and 500 new input tokens and 60 output tokens; 1,500 characters of conversation synthesised live; Rs 93 per USD. **Changed:** the opening and closing are also synthesised live, because pre-rendered lines are not implemented. They add about 190 characters, so 1,690 characters in all: the opening's median is 161 characters over the 97 callable retailers (131-189), and the closing is about 30. These are the usage figures of `docs/IMPACT.md` section 4.1 and assumptions A14 and A24 in `docs/ASSUMPTIONS.md`.
 
-Two checks on the LLM assumption:
-- **Per request.** The paid-tier spike measured a median of 1,744 input and 35 output tokens per request, with 0 thinking tokens at `minimal` and 0 cached tokens (`eval/spikes/results/llm_paid-gemini-3.6-flash-minimal.json`). So 2,500 input and 60 output tokens are an upper bound.
-- **Per call.** With rules first (D23), most turns make no LLM request, so 12 requests per call is also an upper bound. The share of LLM turns in live calls has not been measured.
+Three checks on the usage assumptions:
+- **LLM, per request.** The paid-tier spike measured a median of 1,744 input and 35 output tokens per request, with 0 thinking tokens at `minimal` and 0 cached tokens (`eval/spikes/results/llm_paid-gemini-3.6-flash-minimal.json`). So 2,500 input and 60 output tokens are an upper bound, and the no-caching figure is the realistic one until caching is set up.
+- **LLM, per call.** With rules first (D23), most turns make no LLM request, so 12 requests per call is also an upper bound. The share of LLM turns in live calls has not been measured.
+- **TTS characters.** The ten scripted sample calls in `outputs/samples/` synthesise 423-878 characters of agent speech each (median 687), below the 1,690 assumed. Live calls add repeats, clarifications and LLM answers, which have not been measured, so 1,690 is kept as a generous figure.
 
 | Item | Gemini price through 2026-12-31 | Gemini price from 2027-01-01 |
 |---|---|---|
@@ -155,11 +156,14 @@ Two checks on the LLM assumption:
 **Prices and sources.**
 - **Gemini 3.6 Flash**, Standard paid tier, per 1M tokens: USD 0.75 input, 0.075 cached input and 3.75 output (thinking included) through 2026-12-31; 1.50 / 0.15 / 7.50 from 2027-01-01 (https://ai.google.dev/gemini-api/docs/pricing, read 2026-12-09). The page also lists a context-cache storage price per token-hour. Vertex AI's page for the same model could not be read on 2026-12-09, so its price is assumed equal.
 - **Sarvam:** Bulbul v4 Flash Rs 20 per 10K characters (Bulbul v3 was Rs 30), STT Rs 0.49 per minute (https://docs.sarvam.ai/api/pricing).
+- **Sarvam LLM** (`sarvam-105b-conversations`, the hedge), per 1M tokens: Rs 10 input, 0.25 cached input and 25 output at the introductory price through 2026-12-31 (same page). The price after that date is not published, so the "list price" figures assume Sarvam's August 2026 list price, Rs 29.28 / 10.98 / 73.2.
 - **Measured tokens.** With the spike's median token counts (1,744 in, 35 out, no caching), the LLM share is Rs 1.61 per call, or Rs 3.21 from 2027-01-01.
 - **The hedge.** It starts Sarvam only when Gemini has not answered within 1.2 s. Gemini's p95 in the paid-tier test was 0.90 s, so the worst-case row above is an upper bound.
 - **Hosting.** Cloud Run bills instance time per second. `scripts/deploy_gcp.sh` keeps one instance up (`--min-instances 1`, 2 vCPU, 2 GiB), so hosting is a fixed cost of keeping the demo online, not a cost per call; `MIN_INSTANCES=0` stops idle charges after the demo.
 
-TTS is still the largest item. History: the 2026-12-08 estimate, with `sarvam-105b-conversations` as the LLM and Bulbul v3, was Rs 6.05-6.29 per call at Sarvam's introductory LLM price. With Sarvam as the LLM again, the LLM share would be Rs 0.08-0.32 per call. Cost per order and the scale model are in `docs/IMPACT.md` and `docs/ROADMAP.md`.
+TTS is still the largest item. History: the 2026-12-08 estimate, with `sarvam-105b-conversations` as the LLM and Bulbul v3, was Rs 6.05-6.29 per call at Sarvam's introductory LLM price. With Sarvam as the LLM again, the LLM share would be Rs 0.08-0.32 per call at the introductory price, or Rs 0.49-0.93 at the August 2026 list price.
+
+**From prototype cost to cost per connected call.** `docs/IMPACT.md` section 4.1 starts from these rows: its base column uses exactly the speech and LLM figures above without caching at the 2026 price (Rs 7.19), then adds telephony, other infrastructure and an escalation desk, for Rs 10.3 per connected call. Its low column assumes cached tokens and volume prices for speech, and its high column the 2027 Gemini price without caching. Cost per order and the scale model are in `docs/IMPACT.md` sections 4.2-4.3 and `docs/ROADMAP.md` section 3.
 
 ## 6. Not run (no key)
 
@@ -196,7 +200,7 @@ Hosted demo: `CONSOLE_PASSCODE` and `SESSION_SECRET` protect the Marico console.
 | Real audio is harder than synthetic clips | Phonetic resolver, homophone sets, confirm before commit; keyterms available through `STT_KEYTERMS` but off by default after a live failure (section 9.4) | Entity accuracy on real audio < 85% |
 | The LLM misbehaves on unseen cases | Rules first (D23), so most turns never reach the LLM; code rails; scripted LLM in tests; pass^k evaluation | Pass rate < 90% on the full evaluation |
 | Gemini's price doubles on 2027-01-01 | The LLM share becomes Rs 1.67-4.69 per 3-minute call at 12 requests (section 5); rules first keeps the real request count lower; Sarvam (Rs 0.08-0.32 at its introductory price) remains a drop-in alternative | A pilot measures an LLM cost above Rs 2 per call (per-call cost is not logged yet) |
-| Gemini on Vertex AI `global` is not guaranteed to process in India | Synthetic data only in the demo; Provisioned Throughput in `asia-south1` for production (ADR 0018) | Real retailer data enters the system |
+| Gemini on Vertex AI `global` is not guaranteed to process in India | Synthetic data only in the demo. Before real data, one of two routes (`docs/ROADMAP.md` section 2, ADR 0018): a Flash model that Google lists in `asia-south1` (Gemini 3.5 Flash, 3.5 Flash-Lite or 2.5 Flash; `gemini-3.6-flash` is not listed there) on Provisioned Throughput, a fixed commitment for a term billed whether or not it is used, after re-running the tool-calling test on that model; or Sarvam's India-hosted LLM, today's hedge, as the main LLM | Real retailer data enters the system |
 
 ## 9. Update 2026-12-09: Gemini as the main LLM, Bulbul v4 Flash voices
 
@@ -230,7 +234,7 @@ Every model failed the two "language" cases of this harness (an English switch a
 
 **Decision:** `gemini-3.6-flash` with `thinkingLevel: minimal` is the primary (`llm.primary`). Its p95 of 0.90 s sits under the 1.2 s hedge, so Sarvam is only started when Gemini is unusually slow.
 
-**Vertex AI region.** Google's model pages (read 2026-12-09) list Standard pay-as-you-go Gemini Flash on the `global` endpoint and the `us`/`eu` multi-regions only. `asia-south1` (Mumbai) is listed for Provisioned Throughput and ML processing. The Cloud Run service therefore runs in Mumbai and calls Vertex AI at `global` by default (`VERTEX_LOCATION`).
+**Vertex AI region.** Google's model-location pages (read 2026-12-09) list Standard pay-as-you-go Gemini Flash only on the `global` endpoint and the `us`/`eu` multi-regions. In `asia-south1` (Mumbai) they list only some Flash models (Gemini 3.5 Flash, 3.5 Flash-Lite and 2.5 Flash, not `gemini-3.6-flash`), and only through Provisioned Throughput, a fixed commitment bought for a term and billed whether or not it is used (`docs/IMPACT.md` section 4.4). The Cloud Run service therefore runs in Mumbai and calls Vertex AI at `global` by default (`VERTEX_LOCATION`). `global` does not guarantee processing in India, so the hosted demo handles synthetic data only; the routes to processing in India are in `docs/ROADMAP.md` section 2.
 
 ### 9.2 Bulbul v4 Flash audition (`scripts/tts_audition.py`)
 

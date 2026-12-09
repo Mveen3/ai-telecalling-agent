@@ -34,8 +34,6 @@ business:
 understanding:
   max_clarifications_per_slot: 2
   max_unclear_streak: 3
-  low_language_confidence: 0.8
-  weak_sku_match_score: 80
   max_silence_reprompts: 2    # "hello, can you hear me?" twice, then a retry callback and a polite close (E31)
 
 language_switch:
@@ -97,6 +95,7 @@ web:
   max_call_seconds: 600
   max_concurrent_calls: 3
   session_hours: 12
+  max_devices_per_ip: 20      # joined phones per client address (the phone page is public)
 
 escalation:
   sla_hours: {high: 2, normal: 24, low: 48}

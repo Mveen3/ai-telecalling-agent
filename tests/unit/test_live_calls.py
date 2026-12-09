@@ -523,8 +523,17 @@ def test_FC11_text_call_returns_and_publishes_snapshots(client: TestClient) -> N
         assert (snap["type"], snap["channel"], snap["voice"]) == ("call.started", "text_sim", "aditya")
         assert snap["agent"]["text"] == start["agent"] and start["voice"] == "aditya"
         assert next_event(console, "call.started")["call_id"] == start["call_id"]
-        turn = {}
-        for line in ["haan ji", "haan", "Livon serum 50 ml ke 10", "bas", "nahi", "haan"]:
+        turn: dict = {}
+        script = ["haan ji", "haan", "Livon serum 50 ml ke 10"]
+        # After the order line: "bas" to every suggestion until the read-back, then "haan" (the number of turns in
+        # between is dialogue policy, not what this test checks).
+        for step in range(len(script) + 4):
+            if step < len(script):
+                line = script[step]
+            elif turn.get("order"):
+                break
+            else:
+                line = "haan" if turn["phase"] == "READ_BACK" else "bas"
             turn = client.post(f"/api/text-call/R059/{start['call_id']}", json={"text": line}).json()
             assert turn["snapshot"]["type"] == "call.turn" and turn["snapshot"]["user"]["text"] == line
         assert turn["end"] and turn["order"]

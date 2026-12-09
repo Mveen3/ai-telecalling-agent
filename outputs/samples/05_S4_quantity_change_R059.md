@@ -6,14 +6,12 @@ Retailer R059 Sharma Agency, Patna (Hindi); outcome **ORDER_PLACED**; generated 
 **Retailer**: haan ji  
 **Agent** [hi-IN]: धन्यवाद! Livon Serum 50 ml शायद खत्म होने वाला होगा, पिछली बार 8 लिए थे, 38 दिन हो गए। दो मिनट बात कर सकते हैं?  
 **Retailer**: haan  
-**Agent** [hi-IN]: आज क्या भेजना है?  
+**Agent** [hi-IN]: Livon Serum 50 ml के 11 पीस भेज दूँ?  
 **Retailer**: Livon serum 50 ml ke 10  
-**Agent** [hi-IN]: Livon Serum 50 ml, 10 पीस, ठीक है। और कुछ?  
+**Agent** [hi-IN]: Livon Serum 50 ml, 10 पीस, ठीक है। एक छोटा suggestion: Saffola Active 1 litre आपके यहाँ जाता है; MRP 195, आपका rate 156, 39 रुपये margin। 2 भेज दूँ?  
 **Retailer**: 10 nahi, 15 kar do  
 **Agent** [hi-IN]: ठीक है, Livon Serum 50 ml अब 15 पीस। और कुछ?  
 **Retailer**: bas  
-**Agent** [hi-IN]: Saffola Active 1 litre आपके यहाँ जाता है; MRP 195, आपका rate 156, 39 रुपये margin। 2 भेज दूँ?  
-**Retailer**: nahi  
-**Agent** [hi-IN]: कोई बात नहीं। Order एक बार confirm कर लूँ: Livon Serum 50 ml, 15 पीस. Total 1260 रुपये। Confirm कर दूँ?  
+**Agent** [hi-IN]: Order एक बार confirm कर लूँ: Livon Serum 50 ml, 15 पीस. Total 1260 रुपये। Confirm कर दूँ?  
 **Retailer**: haan  
 **Agent** [hi-IN]: Order confirm हो गया। धन्यवाद!  

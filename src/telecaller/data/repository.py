@@ -13,6 +13,10 @@ Storage layout:
 * confirmed orders go to ``orders`` with a UNIQUE idempotency key, so a repeated "haan, confirm" can never
   create a second order (invariant I6, decision D17);
 * ``stock_holds`` keeps short-lived in-cart holds per call (invariant I2b).
+
+Stock writes are check-and-act in ONE transaction: :meth:`SQLiteRepository.try_hold` measures availability and
+writes the hold together, and :meth:`SQLiteRepository.place_order` re-checks every line and inserts the order
+together (``BEGIN IMMEDIATE`` under the connection lock), so two calls can never both sell the last units.
 """
 
 from __future__ import annotations
@@ -20,7 +24,9 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
@@ -120,6 +126,31 @@ class Repository(Protocol):
         """
 
 
+@dataclass(frozen=True)
+class OrderWrite:
+    """Outcome of :meth:`SQLiteRepository.place_order`, one atomic stock check plus insert.
+
+    Attributes:
+        order: The stored order: the new one, or the one already stored under the same idempotency key (a repeat).
+            None when nothing was stored (short stock or an order-ID conflict).
+        created: True only when this call inserted the order.
+        short_lines: Lines above ``available_now`` (then nothing is stored), each ``{"sku_id", "quantity",
+            "available"}``; quantities of repeated SKU lines are summed.
+        conflict: ``"order_id_exists"`` when the order ID is already stored under another idempotency key.
+    """
+
+    order: dict[str, Any] | None
+    created: bool
+    short_lines: list[dict[str, Any]] = field(default_factory=list)
+    conflict: str | None = None
+
+
+#: The OMS acknowledgement lookup. The literal ``kind = 'OMSAck'`` must stay in the SQL text: it is what lets SQLite
+#: use the partial expression index ``records_oms_key`` (a bound parameter for the kind would force a table scan).
+_OMS_ACK_BY_KEY = ("SELECT payload FROM records WHERE kind = 'OMSAck' "
+                   "AND json_extract(payload, '$.idempotency_key') = ? ORDER BY id LIMIT 1")
+
+
 class SQLiteRepository:
     """SQLite-backed repository seeded from the workbook.
 
@@ -154,7 +185,16 @@ class SQLiteRepository:
 
     # ------------------------------------------------------------------ setup
     def _create_tables(self) -> None:
-        """Create the four tables if they do not exist."""
+        """Create the five tables and their indexes if they do not exist.
+
+        ``CREATE INDEX IF NOT EXISTS`` also upgrades a database created before an index was added. The indexes
+        serve the hot paths: the stock sum per distributor and SKU (``available_now``, run several times per
+        turn), the order-line join, records of one call (the live console snapshot), holds per SKU, and the OMS
+        acknowledgement lookup by idempotency key.
+
+        Decision: a partial expression index on the ``OMSAck`` payload over a dedicated acknowledgement table,
+        because acks stay ordinary records (the console lists them) while the lookup stops scanning every ack.
+        """
         with self._lock, self._db:
             self._db.executescript("""
                 CREATE TABLE IF NOT EXISTS master (
@@ -163,6 +203,9 @@ class SQLiteRepository:
                     id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, retailer_id TEXT, call_id TEXT,
                     created_at TEXT NOT NULL, payload TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS records_kind ON records(kind, retailer_id);
+                CREATE INDEX IF NOT EXISTS records_call ON records(call_id);
+                CREATE INDEX IF NOT EXISTS records_oms_key ON records(json_extract(payload, '$.idempotency_key'))
+                    WHERE kind = 'OMSAck';
                 CREATE TABLE IF NOT EXISTS orders (
                     order_id TEXT PRIMARY KEY, idempotency_key TEXT NOT NULL UNIQUE, retailer_id TEXT NOT NULL,
                     distributor_id TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL,
@@ -170,11 +213,34 @@ class SQLiteRepository:
                 CREATE TABLE IF NOT EXISTS order_lines (
                     order_id TEXT NOT NULL REFERENCES orders(order_id), distributor_id TEXT NOT NULL,
                     sku_id TEXT NOT NULL, quantity INTEGER NOT NULL CHECK (quantity > 0));
+                CREATE INDEX IF NOT EXISTS order_lines_stock ON order_lines(distributor_id, sku_id);
+                CREATE INDEX IF NOT EXISTS order_lines_order ON order_lines(order_id);
                 CREATE TABLE IF NOT EXISTS stock_holds (
                     call_id TEXT NOT NULL, distributor_id TEXT NOT NULL, sku_id TEXT NOT NULL,
                     quantity INTEGER NOT NULL, expires_at TEXT NOT NULL,
                     PRIMARY KEY (call_id, distributor_id, sku_id));
+                CREATE INDEX IF NOT EXISTS stock_holds_stock ON stock_holds(distributor_id, sku_id);
             """)
+
+    @contextmanager
+    def _immediate(self) -> Iterator[sqlite3.Connection]:
+        """Run a check-then-write as one transaction that holds SQLite's write lock from its first statement.
+
+        Decision: ``BEGIN IMMEDIATE`` under the re-entrant lock, over the module's implicit deferred transaction,
+        because a stock or idempotency check must not interleave with another writer: the lock serialises this
+        process's threads, and the immediate write lock serialises other processes on the same file.
+
+        Yields:
+            The connection, inside the open transaction (committed on exit, rolled back on any exception).
+        """
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                yield self._db
+            except BaseException:
+                self._db.rollback()
+                raise
+            self._db.commit()
 
     def reseed(self, ds: Dataset) -> None:
         """Replace master data with the workbook's and clear all runtime state.
@@ -284,6 +350,14 @@ class SQLiteRepository:
         """
         return [self._products[k] for k in sorted(self._products)]
 
+    def distributor_ids(self) -> set[str]:
+        """Return every distributor in the stock snapshot (the OMS rejects any other ID).
+
+        Returns:
+            Distributor IDs, e.g. ``{"D001", ..., "D010"}``.
+        """
+        return {key.split(":", 1)[0] for key in self._inventory}
+
     def history(self, retailer_id: str) -> list[PurchaseRecord]:
         """Return the retailer's per-SKU history (10 rows, sorted by SKU).
 
@@ -372,12 +446,53 @@ class SQLiteRepository:
             ttl_seconds: Hold lifetime; a dropped call's holds expire on their own.
         """
         with self._lock, self._db:
-            self._db.execute("DELETE FROM stock_holds WHERE call_id = ? AND distributor_id = ? AND sku_id = ?",
-                             (call_id, distributor_id, sku_id))
-            if quantity > 0:
-                expires = (datetime.now(UTC) + timedelta(seconds=ttl_seconds)).isoformat()
-                self._db.execute("INSERT INTO stock_holds VALUES (?, ?, ?, ?, ?)",
-                                 (call_id, distributor_id, sku_id, quantity, expires))
+            self._write_hold(call_id, distributor_id, sku_id, quantity, ttl_seconds)
+
+    def _write_hold(self, call_id: str, distributor_id: str, sku_id: str, quantity: int, ttl_seconds: int) -> None:
+        """Replace one hold row inside the caller's transaction (no stock check here).
+
+        Args:
+            call_id: The live call.
+            distributor_id: Mapped distributor.
+            sku_id: SKU ID.
+            quantity: Units to hold; 0 or less deletes the hold.
+            ttl_seconds: Hold lifetime from now.
+        """
+        self._db.execute("DELETE FROM stock_holds WHERE call_id = ? AND distributor_id = ? AND sku_id = ?",
+                         (call_id, distributor_id, sku_id))
+        if quantity > 0:
+            expires = (datetime.now(UTC) + timedelta(seconds=ttl_seconds)).isoformat()
+            self._db.execute("INSERT INTO stock_holds VALUES (?, ?, ?, ?, ?)",
+                             (call_id, distributor_id, sku_id, quantity, expires))
+
+    def try_hold(self, call_id: str, distributor_id: str, sku_id: str, quantity: int, ttl_seconds: int) -> int:
+        """Check stock and write this call's hold for one SKU in one transaction (invariants I2, I2b).
+
+        The cart calls this for every line it adds or changes. The hold is the line's whole quantity (not an
+        increment), so the check compares ``quantity`` with the units available to this call, i.e. excluding the
+        call's own current hold, which the new hold replaces.
+
+        Decision: measure and write in ONE ``BEGIN IMMEDIATE`` transaction over ``available_now`` followed by
+        ``set_hold``, because two calls could both pass the separate check before either wrote its hold (measured
+        oversell: 80 units confirmed against 8 in stock with 10 concurrent carts).
+
+        Args:
+            call_id: The live call.
+            distributor_id: The retailer's mapped distributor.
+            sku_id: SKU ID.
+            quantity: The cart line's new total; 0 or less releases the hold.
+            ttl_seconds: Hold lifetime (a dropped call's holds expire on their own).
+
+        Returns:
+            Units available to this call, measured inside the transaction. The hold is written only when
+            ``0 < quantity <= available``; otherwise the call's previous hold for the SKU is left unchanged, so a
+            refused change never shrinks or grows what the cart already holds.
+        """
+        with self._immediate():
+            available = self.available_now(distributor_id, sku_id, call_id)
+            if quantity <= 0 or quantity <= available:
+                self._write_hold(call_id, distributor_id, sku_id, quantity, ttl_seconds)
+        return available
 
     def release_holds(self, call_id: str) -> None:
         """Drop every hold of a call (after confirmation, cancellation or hang-up).
@@ -389,8 +504,70 @@ class SQLiteRepository:
             self._db.execute("DELETE FROM stock_holds WHERE call_id = ?", (call_id,))
 
     # ------------------------------------------------------------------ orders (I6, D17)
+    def place_order(self, order: dict[str, Any], *, call_id: str | None = None, check_stock: bool = True,
+                    stamp_stock: bool = False) -> OrderWrite:
+        """Store a confirmed order once, after re-checking its stock, all in one transaction (I2, I2b, I6).
+
+        Inside one ``BEGIN IMMEDIATE`` transaction: a stored order with the same idempotency key is returned as a
+        repeat; an order ID already used by another key is refused; with ``check_stock`` every SKU's total
+        quantity is compared with ``available_now`` at the order's distributor (excluding ``call_id``'s own
+        holds, which this order consumes) and nothing is stored when any line is short; otherwise the order and
+        its lines are inserted and ``call_id``'s holds are released.
+
+        Decision: re-check at insert time over trusting the in-cart holds, because a hold can expire during a long
+        call (900 s TTL) and another call may then take the units; the old code confirmed 16 units against 14.
+        Decision: release the call's holds in the same transaction over a separate release afterwards, because in
+        between the units count twice (order + hold) and a concurrent confirmation was refused for stock it had.
+
+        Args:
+            order: Order JSON (``docs/order.schema.json``) with ``order_id``, ``idempotency_key``, ``retailer_id``,
+                ``distributor_id``, ``confirmation_status``, ``created_at`` and ``lines`` (``sku_id``,
+                ``quantity_units``).
+            call_id: The confirming call: its holds are not subtracted, and are released once the order is stored.
+            check_stock: Refuse the order when a line exceeds ``available_now``.
+            stamp_stock: Write each line's ``stock_checked_units`` as the availability measured here (the cart's
+                own orders); False keeps an externally posted body byte-for-byte, so its replay still matches.
+
+        Returns:
+            What happened (:class:`OrderWrite`).
+        """
+        lines = order["lines"]
+        with self._immediate() as db:
+            row = db.execute("SELECT payload FROM orders WHERE idempotency_key = ?",
+                             (order["idempotency_key"],)).fetchone()
+            if row:
+                return OrderWrite(json.loads(row[0]), False)
+            if db.execute("SELECT 1 FROM orders WHERE order_id = ?", (order["order_id"],)).fetchone():
+                return OrderWrite(None, False, conflict="order_id_exists")
+            stored = order
+            if check_stock:
+                wanted: dict[str, int] = {}
+                for ln in lines:
+                    wanted[ln["sku_id"]] = wanted.get(ln["sku_id"], 0) + int(ln["quantity_units"])
+                available = {sku: self.available_now(order["distributor_id"], sku, call_id) for sku in wanted}
+                short = [{"sku_id": sku, "quantity": qty, "available": available[sku]}
+                         for sku, qty in wanted.items() if qty > available[sku]]
+                if short:
+                    return OrderWrite(None, False, short)
+                if stamp_stock:
+                    stored = {**order, "lines": [{**ln, "stock_checked_units": available[ln["sku_id"]]}
+                                                 for ln in lines]}
+            db.execute("INSERT INTO orders VALUES (?, ?, ?, ?, ?, ?, ?)",
+                       (stored["order_id"], stored["idempotency_key"], stored["retailer_id"],
+                        stored["distributor_id"], stored["confirmation_status"], stored["created_at"],
+                        json.dumps(stored, ensure_ascii=False)))
+            db.executemany("INSERT INTO order_lines VALUES (?, ?, ?, ?)",
+                           [(stored["order_id"], stored["distributor_id"], ln["sku_id"], ln["quantity_units"])
+                            for ln in stored["lines"]])
+            if call_id is not None:
+                db.execute("DELETE FROM stock_holds WHERE call_id = ?", (call_id,))
+        return OrderWrite(stored, True)
+
     def save_confirmed_order(self, order: dict[str, Any]) -> tuple[dict[str, Any], bool]:
-        """Persist a confirmed order once; a repeat with the same idempotency key returns the stored one.
+        """Persist a confirmed order once, without a stock check; a repeat key returns the stored one.
+
+        Used for replays of an order already stored (the cart's duplicate "haan, confirm") and by tests that seed
+        orders directly. New orders from a call or the OMS go through :meth:`place_order`, which re-checks stock.
 
         Args:
             order: Order JSON (``docs/order.schema.json``) with ``order_id``, ``idempotency_key``,
@@ -398,21 +575,59 @@ class SQLiteRepository:
 
         Returns:
             (stored order, created) where ``created`` is False for a duplicate confirmation.
+
+        Raises:
+            sqlite3.IntegrityError: The order ID is already stored under another idempotency key.
         """
-        with self._lock:
-            row = self._db.execute("SELECT payload FROM orders WHERE idempotency_key = ?",
-                                   (order["idempotency_key"],)).fetchone()
+        written = self.place_order(order, check_stock=False)
+        if written.order is None:
+            raise sqlite3.IntegrityError(f"order_id {order['order_id']} is stored under another idempotency key")
+        return written.order, written.created
+
+    def order_by_key(self, idempotency_key: str) -> dict[str, Any] | None:
+        """Return the stored order with this idempotency key (the OMS compares a replayed body with it).
+
+        Args:
+            idempotency_key: ``call_id:version``.
+
+        Returns:
+            The order JSON, or None.
+        """
+        rows = self._fetchall("SELECT payload FROM orders WHERE idempotency_key = ?", (idempotency_key,))
+        return json.loads(rows[0][0]) if rows else None
+
+    # ------------------------------------------------------------------ OMS acknowledgements (I6)
+    def oms_ack(self, idempotency_key: str) -> dict[str, Any] | None:
+        """Return the OMS acknowledgement recorded for an idempotency key (one indexed lookup, no scan).
+
+        Args:
+            idempotency_key: ``call_id:version``.
+
+        Returns:
+            The ack payload (no internal ``_id``/``_kind`` fields), or None.
+        """
+        rows = self._fetchall(_OMS_ACK_BY_KEY, (idempotency_key,))
+        return json.loads(rows[0][0]) if rows else None
+
+    def add_oms_ack(self, ack: dict[str, Any], *, retailer_id: str | None = None,
+                    call_id: str | None = None) -> tuple[dict[str, Any], bool]:
+        """Record an OMS acknowledgement once per idempotency key (lookup and insert in one transaction).
+
+        Args:
+            ack: ``{oms_order_id, order_id, idempotency_key, status, received_at}``.
+            retailer_id: For filtering.
+            call_id: For filtering.
+
+        Returns:
+            (the ack on record, created): the earlier ack and False when the key was acknowledged before.
+        """
+        with self._immediate() as db:
+            row = db.execute(_OMS_ACK_BY_KEY, (ack["idempotency_key"],)).fetchone()
             if row:
                 return json.loads(row[0]), False
-            with self._db:
-                self._db.execute("INSERT INTO orders VALUES (?, ?, ?, ?, ?, ?, ?)",
-                                 (order["order_id"], order["idempotency_key"], order["retailer_id"],
-                                  order["distributor_id"], order["confirmation_status"], order["created_at"],
-                                  json.dumps(order, ensure_ascii=False)))
-                self._db.executemany("INSERT INTO order_lines VALUES (?, ?, ?, ?)",
-                                     [(order["order_id"], order["distributor_id"], ln["sku_id"],
-                                       ln["quantity_units"]) for ln in order["lines"]])
-        return order, True
+            db.execute("INSERT INTO records(kind, retailer_id, call_id, created_at, payload) VALUES (?, ?, ?, ?, ?)",
+                       ("OMSAck", retailer_id, call_id, _now_iso(), json.dumps(ack, ensure_ascii=False, default=str)))
+        return ack, True
 
     def get_order(self, order_id: str) -> dict[str, Any] | None:
         """Return a stored order by ID.

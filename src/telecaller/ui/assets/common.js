@@ -508,6 +508,8 @@ export const OUTCOMES = {
   WRONG_PARTY: { label: "Wrong number", tone: "ended", icon: "user", phone: "Sorry for the trouble" },
   DROPPED: { label: "Call dropped", tone: "ended", icon: "hangup", phone: "The call dropped" },
   NO_RESPONSE: { label: "No response", tone: "ended", icon: "phone", phone: "We will try again later" },
+  // A speech or engine outage with no backup: the engine logs a system_failure escalation and a person calls back.
+  SYSTEM_FAILURE: { label: "Technical problem", tone: "saffron", icon: "headset", phone: "A Marico person will call you back" },
 };
 
 /**

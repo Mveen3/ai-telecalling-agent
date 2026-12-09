@@ -22,7 +22,11 @@
 #   must reach the same process. A multi-instance deployment would move that state to Memorystore (Redis).
 # * Secrets in Secret Manager, never in the image or in plain environment variables of the service.
 # * Gemini through Vertex AI with the service account (no API key in production). Pay-as-you-go Gemini Flash is
-#   served from the "global" location; asia-south1 needs Provisioned Throughput (per Google's model pages).
+#   served from the "global" location; asia-south1 lists only some Flash models (not gemini-3.6-flash), and only
+#   through Provisioned Throughput, a fixed commitment (per Google's model-location pages).
+# * --concurrency 250 over Cloud Run's default 80: with one instance, every open WebSocket (phone presence, voice
+#   calls, consoles) is a request that counts against the limit, so 80 would refuse sockets during a busy demo.
+#   The app is asynchronous; live calls stay capped at web.max_concurrent_calls (3) in config/settings.yaml.
 set -euo pipefail
 
 PROJECT_ID="${PROJECT_ID:?Set PROJECT_ID, e.g. PROJECT_ID=my-project ./scripts/deploy_gcp.sh}"
@@ -99,6 +103,7 @@ trap 'rm -rf "$STAGE"' EXIT
 "$ROOT/scripts/stage_build_context.sh" "$STAGE"
 
 echo "==> Building and deploying (Cloud Build; the first build takes several minutes)"
+# Concurrency 250 because every open WebSocket counts as one request on the single instance (see Decisions above).
 gcloud run deploy "$SERVICE" \
   --source "$STAGE" \
   --region "$REGION" \
@@ -107,7 +112,7 @@ gcloud run deploy "$SERVICE" \
   --execution-environment gen2 \
   --cpu 2 --memory 2Gi --cpu-boost \
   --min-instances "$MIN_INSTANCES" --max-instances 1 \
-  --concurrency 80 --timeout 3600 --session-affinity \
+  --concurrency 250 --timeout 3600 --session-affinity \
   --port 8080 \
   --set-env-vars "GEMINI_BACKEND=vertex,GOOGLE_CLOUD_PROJECT=$PROJECT_ID,VERTEX_LOCATION=$VERTEX_LOCATION,TELECALLER_DB_PATH=/tmp/telecaller.db,TELECALLER_OUTPUTS=/tmp/outputs" \
   --set-secrets "$SECRETS" \

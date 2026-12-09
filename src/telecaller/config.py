@@ -63,8 +63,6 @@ class UnderstandingSettings(BaseModel):
 
     max_clarifications_per_slot: int = 2
     max_unclear_streak: int = 3
-    low_language_confidence: float = 0.8
-    weak_sku_match_score: int = 80
     # Re-prompts after silence before the agent books a retry and ends the call (E31).
     max_silence_reprompts: int = Field(2, ge=0)
 
@@ -239,6 +237,9 @@ class WebSettings(BaseModel):
     max_call_seconds: int = 600
     max_concurrent_calls: int = 3
     session_hours: int = 12
+    # The phone page is public, so one client address may hold at most this many of the device slots (the rest
+    # stay free for other phones); a shop testing on several phones behind one NAT stays far below it.
+    max_devices_per_ip: int = 20
 
 
 class Paths(BaseModel):

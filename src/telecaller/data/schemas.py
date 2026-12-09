@@ -26,14 +26,16 @@ class Retailer(BaseModel):
     """
 
     model_config = _FROZEN
-    retailer_id: str = Field(alias="Retailer_ID", pattern=r"^R\d{3}$")
+    # Decision: IDs accept three or more digits (R, D, P, T prefixes) over exactly three, so master data for a
+    # national rollout (lakhs of outlets, thousands of distributors) loads without a schema change.
+    retailer_id: str = Field(alias="Retailer_ID", pattern=r"^R\d{3,}$")
     retailer_name: str = Field(alias="Retailer_Name")
     city: str = Field(alias="City")
     state: str = Field(alias="State")
     preferred_language: str = Field(alias="Preferred_Language")
     outlet_type: str = Field(alias="Outlet_Type")
     retailer_segment: str = Field(alias="Retailer_Segment")
-    distributor_id: str = Field(alias="Distributor_ID", pattern=r"^D\d{3}$")
+    distributor_id: str = Field(alias="Distributor_ID", pattern=r"^D\d{3,}$")
     synthetic_contact_id: str = Field(alias="Synthetic_Contact_ID", pattern=r"^TEST-\d{4}$")
     estimated_monthly_sales_inr: int = Field(alias="Estimated_Monthly_Sales_INR", ge=0)
 
@@ -42,7 +44,7 @@ class Product(BaseModel):
     """One row of ``Product_Master``: a SKU with its prices and selling unit."""
 
     model_config = _FROZEN
-    sku_id: str = Field(alias="SKU_ID", pattern=r"^P\d{3}$")
+    sku_id: str = Field(alias="SKU_ID", pattern=r"^P\d{3,}$")
     brand: str = Field(alias="Brand")
     product_name: str = Field(alias="Product_Name")
     pack_size: str = Field(alias="Pack_Size")
@@ -79,9 +81,9 @@ class PurchaseRecord(BaseModel):
     """
 
     model_config = _FROZEN
-    transaction_id: str = Field(alias="Transaction_ID", pattern=r"^T\d{5}$")
-    retailer_id: str = Field(alias="Retailer_ID", pattern=r"^R\d{3}$")
-    sku_id: str = Field(alias="SKU_ID", pattern=r"^P\d{3}$")
+    transaction_id: str = Field(alias="Transaction_ID", pattern=r"^T\d{5,}$")
+    retailer_id: str = Field(alias="Retailer_ID", pattern=r"^R\d{3,}$")
+    sku_id: str = Field(alias="SKU_ID", pattern=r"^P\d{3,}$")
     order_date: date = Field(alias="Order_Date")
     last_qty: int = Field(alias="Last_Order_Quantity_Units", ge=1)
     previous_qty: int = Field(alias="Previous_Order_Quantity_Units", ge=0)
@@ -108,8 +110,8 @@ class InventoryRow(BaseModel):
     """One row of ``Distributor_Inventory``: the stock snapshot of one SKU at one distributor."""
 
     model_config = _FROZEN
-    distributor_id: str = Field(alias="Distributor_ID", pattern=r"^D\d{3}$")
-    sku_id: str = Field(alias="SKU_ID", pattern=r"^P\d{3}$")
+    distributor_id: str = Field(alias="Distributor_ID", pattern=r"^D\d{3,}$")
+    sku_id: str = Field(alias="SKU_ID", pattern=r"^P\d{3,}$")
     available_stock_units: int = Field(alias="Available_Stock_Units", ge=0)
     stock_status: str = Field(alias="Stock_Status")
     last_updated: date = Field(alias="Last_Updated")
@@ -134,7 +136,7 @@ class RetailerPreference(BaseModel):
     """One row of ``Retailer_Preferences``: window, language, brands, value and do-not-call flag."""
 
     model_config = _FROZEN
-    retailer_id: str = Field(alias="Retailer_ID", pattern=r"^R\d{3}$")
+    retailer_id: str = Field(alias="Retailer_ID", pattern=r"^R\d{3,}$")
     preferred_calling_window: str = Field(alias="Preferred_Calling_Window")
     preferred_language: str = Field(alias="Preferred_Language")
     preferred_brands: tuple[str, ...] = Field(alias="Preferred_Brands")

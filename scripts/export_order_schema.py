@@ -12,10 +12,13 @@ from pathlib import Path
 
 from telecaller.domain.outcomes import Order
 
+#: Pydantic v2 emits JSON Schema draft 2020-12; declaring it lets validators pick the right dialect.
+SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
+
 
 def main() -> None:
-    """Write the JSON Schema with a title and description."""
-    schema = Order.model_json_schema()
+    """Write the JSON Schema with its dialect, a title and a description."""
+    schema = {"$schema": SCHEMA_DIALECT, **Order.model_json_schema()}
     schema["title"] = "Marico GT telecalling order"
     schema["description"] = ("A confirmed order captured by the AI telecalling agent after a versioned read-back. "
                              "Sent to the order-management system with Idempotency-Key = idempotency_key.")
