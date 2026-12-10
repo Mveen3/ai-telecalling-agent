@@ -2,7 +2,7 @@
 
 A voice AI agent that phones kirana retailers in their own language, says it is an AI, checks it is speaking to the right shop, recommends Marico products from that shop's own purchase history, checks stock at the shop's mapped distributor, and captures a read-back-confirmed order as structured JSON for an order-management system. It handles complaints, callbacks, do-not-call requests and hand-offs to a human. The same assistant also works by text message: it messages a shop when a product is due and answers each reply at once, whenever it comes. One dialogue engine drives the hosted phone call, the text messages, a local browser call, a command-line text simulator and the test suite.
 
-**Try it live:** [marico-gt-voice-agent.cloud.run](https://marico-gt-voice-agent.cloud.run) (retailer phone: `/retailer`; Marico console: `/console`, whose passcode is sent with the submission, never stored in this repository) · **Sample calls without any API key:** [`outputs/samples/`](outputs/samples) (Hindi, English, Tamil; transcripts and order JSON) and a 43-second [audio clip](outputs/samples/audio) of the agent in a live call
+**Try it live:** [marico-gt-voice-agent.cloud.run](https://marico-gt-voice-agent.cloud.run) (retailer phone: `/retailer`; Marico console: `/console`, with the evaluation passcode on slide 1 of the [Solution deck](docs/slides/Solution_Presentation.pdf), which also has a QR code to the demo) · **Sample calls without any API key:** [`outputs/samples/`](outputs/samples) (Hindi, English, Tamil; transcripts and order JSON) and a 43-second [audio clip](outputs/samples/audio) of the agent in a live call
 
 ## How the live demo works
 
@@ -193,7 +193,7 @@ Makefile         shortcuts for the commands above (make help)
 
 ## Known limitations
 
-- The hosted demo runs on the owner's Google Cloud project (deployed 2026-12-10); the console needs the passcode shared with the submission. Redeploying elsewhere needs a Google Cloud project with billing and a `gcloud` sign-in ([docs/operations/DEPLOYMENT.md](docs/operations/DEPLOYMENT.md)).
+- The hosted demo runs on the owner's Google Cloud project (deployed 2026-12-10); the console passcode for the evaluation is on slide 1 of the Solution deck and is changed after the evaluation. Redeploying elsewhere needs a Google Cloud project with billing and a `gcloud` sign-in ([docs/operations/DEPLOYMENT.md](docs/operations/DEPLOYMENT.md)).
 - Capacity of the demo: one process takes at most 3 calls at once (`web.max_concurrent_calls`), and every call starts from a click in the console; nothing dials the call plan or the callback tasks automatically. The dialer, scheduler and multi-instance design are on the roadmap ([docs/business/ROADMAP.md](docs/business/ROADMAP.md) sections 2-3).
 - One Cloud Run instance: online phones, rings and live calls are held in memory. SQLite sits in `/tmp` and is re-seeded from the workbook on every start, so records are lost on a restart. The production path (Redis, Pub/Sub, Cloud SQL, SSO) is in [docs/operations/DEPLOYMENT.md](docs/operations/DEPLOYMENT.md) section 7.
 - Speech recognition was measured on synthetic voices, and the voices were checked by vendor audition and latency only. Native-speaker listen tests per language and real retailer audio are pending.

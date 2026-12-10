@@ -58,7 +58,7 @@ Design decisions:
    ```
 4. **`.env` in the repository root** (copy `.env.example`):
    - `SARVAM_API_KEY`: required (speech-to-text, text-to-speech, the hedged LLM fallback).
-   - `CONSOLE_PASSCODE`: required. This is the passcode you type at `/console`; choose a long one. It lives only in `.env` (git-ignored) and Secret Manager. Give it to the panel outside the repository (for example in the submission message), never in a committed file.
+   - `CONSOLE_PASSCODE`: required. This is the passcode you type at `/console`; choose a long one. It lives in `.env` (git-ignored) and Secret Manager. For the evaluation it is printed on slide 1 of the Solution deck, so change it after the evaluation (edit `.env`, then redeploy) and the published one stops working.
    - `GEMINI_API_KEY`: required with the default `GEMINI_BACKEND=ai_studio`, from a project with billing linked (the free tier allows only 20 requests per model per day). It serves the main LLM, Assamese text-to-speech (Sarvam's `as-IN` voice is still in beta) and the backup speech-to-text and voice when Sarvam fails during a call (`docs/adr/0021-speech-failover.md`). With `GEMINI_BACKEND=vertex` the LLM needs no key, but without one a Sarvam outage ends the call politely with a retry booked.
    - `SESSION_SECRET`: optional. If empty, a random one is generated into Secret Manager.
 
@@ -108,7 +108,7 @@ Settings are passed as environment variables. Every one has a safe default.
 
 - Keep one instance warm (`MIN_INSTANCES=1`, the default), so there is no cold start. Place one warm-up call a few minutes before a session.
 - **Phone:** keep it unlocked with the page open, because a locked screen pauses the browser. Use earphones for clean barge-in. Close other apps that use the microphone.
-- **Console access:** share the URL and the console passcode outside the repository. One retailer can be in one call at a time, and at most 3 calls run at once.
+- **Console access:** the evaluation passcode is on slide 1 of the Solution deck; change it after the evaluation. One retailer can be in one call at a time, and at most 3 calls run at once.
 - **Fallback:** the console's **Text messages** view runs the same engine in writing, without audio.
 - **Text-message outreach:** press **Run outreach now** in the **Text messages** view rather than waiting for the timer (see the CPU note in section 7).
 
