@@ -24,6 +24,7 @@ import contextlib
 import logging
 import threading
 from collections import Counter
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
@@ -35,8 +36,10 @@ log = logging.getLogger("telecaller.web.events")
 SNAPSHOT_EVENTS = frozenset({"call.started", "call.turn", "call.ended"})
 
 #: Every kind of runtime record the console lists, for the ``records.changed`` notice after a database reset.
+#: ``TextMessage`` is the text message channel's stored message (``telecaller.messaging.store``).
 RECORD_KINDS = ("Order", "CallLog", "CallbackTask", "ComplaintTicket", "ConsentRecord", "DemandGap", "DNCUpdate",
-                "Escalation", "MarketInsight", "OMSAck", "OrderDraft", "RecommendationEvent", "RetailerStockNote")
+                "Escalation", "MarketInsight", "OMSAck", "OrderDraft", "RecommendationEvent", "RetailerStockNote",
+                "TextMessage")
 
 
 class Subscription:
@@ -202,11 +205,26 @@ class EventBus:
         Returns:
             False when no loop is bound or the loop is already closed (the event is dropped).
         """
+        return self.call_threadsafe(self.publish, event)
+
+    def call_threadsafe(self, fn: Callable[..., Any], *args: Any) -> bool:
+        """Run a function on the bus's event loop from any thread (e.g. pushing a frame to a phone's outbox).
+
+        The text message channel answers in worker threads and must queue frames for a retailer's phone, whose
+        outbox is an ``asyncio.Queue`` owned by this loop; this is the same hand-off ``publish_threadsafe`` uses.
+
+        Args:
+            fn: The function (it runs on the loop thread, so it must not block).
+            *args: Its arguments.
+
+        Returns:
+            False when no loop is bound or the loop is already closed (the call is dropped).
+        """
         loop = self._loop
         if loop is None or loop.is_closed():
             return False
         try:
-            loop.call_soon_threadsafe(self.publish, event)
+            loop.call_soon_threadsafe(fn, *args)
         except RuntimeError:  # the loop closed between the check and the call (shutdown)
             return False
         return True

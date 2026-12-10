@@ -3,7 +3,7 @@
 
 Purpose
 -------
-Evidence for the STT and TTS choices (docs/MODEL_SELECTION.md). Two parts:
+Evidence for the STT and TTS choices (docs/design/MODEL_SELECTION.md). Two parts:
 
 1. **STT round trip.** Retailer-style order phrases (Hindi in Devanagari with Latin brand
    words, English, Tamil; numbers spoken as words, unit traps, a self-repair) are

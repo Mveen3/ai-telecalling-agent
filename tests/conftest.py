@@ -22,6 +22,7 @@ def offline_web_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
     * ``TELECALLER_DISABLE_LLM=1``: ``telecaller.web.main`` builds its dialogue engine without the LLM chain, so no
       test can reach a network model;
+    * ``LLM_BRIEF_MODEL=off``: no pre-call brief request reaches the strongest model during tests;
     * ``CONSOLE_PASSCODE`` and ``SESSION_SECRET`` are pinned to empty values, which ``telecaller.web.auth`` reads as
       "sign-in disabled" and "use the per-process signing key". Sign-in tests set a passcode explicitly.
 
@@ -35,6 +36,7 @@ def offline_web_env(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch: pytest's monkeypatch fixture.
     """
     monkeypatch.setenv("TELECALLER_DISABLE_LLM", "1")
+    monkeypatch.setenv("LLM_BRIEF_MODEL", "off")
     monkeypatch.setenv("CONSOLE_PASSCODE", "")
     monkeypatch.setenv("SESSION_SECRET", "")
 

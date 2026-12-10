@@ -32,7 +32,7 @@ Stock rule (invariants I2 and I2b): `available_now` is the distributor's stock m
 
 ## Consequences
 
-One writer process: `BEGIN IMMEDIATE` serialises stock writes, which is fine at demo volume (at most 3 concurrent calls). Each instance has its own SQLite file, so the deployment runs a single instance. Production moves records to Postgres with the same check-and-write rule as row-level stock reservations, plus shared state in Redis and an OMS outbox (`docs/ROADMAP.md` section 2).
+One writer process: `BEGIN IMMEDIATE` serialises stock writes, which is fine at demo volume (at most 3 concurrent calls). Each instance has its own SQLite file, so the deployment runs a single instance. Production moves records to Postgres with the same check-and-write rule as row-level stock reservations, plus shared state in Redis and an OMS outbox (`docs/business/ROADMAP.md` section 2).
 
 ## Revisit if
 

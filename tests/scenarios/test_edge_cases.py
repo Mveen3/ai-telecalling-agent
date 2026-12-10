@@ -142,14 +142,20 @@ def test_C1_opt_out_phrase_in_each_language_ends_the_call_at_once(repo, settings
 
 
 def test_C1_possible_opt_out_is_confirmed_before_it_is_recorded(call, repo) -> None:
-    """"Call nahi chahiye" may only mean "not now": the agent asks once; "haan" records the opt-out.
+    """"Call nahi chahiye" may only mean "not now": the agent asks "no calls at all, or another time?".
+
+    A bare "haan" answers neither option, so it is asked once more as yes/no; "band karo" picks the opt-out.
 
     REQ: C-1, C-3.
     """
     sess, rs = call("R059", ["call nahi chahiye"])
     assert sess.pending.kind == "dnc_confirm" and "DNCUpdate" not in kinds(repo, sess) and not rs[-1].end
     sess, rs = call("R059", ["call nahi chahiye", "haan"])
+    assert sess.pending.kind == "dnc_confirm" and "DNCUpdate" not in kinds(repo, sess)  # "haan" to an either/or
+    sess, rs = call("R059", ["call nahi chahiye", "haan", "haan"])
     assert sess.outcome == "DNC" and kinds(repo, sess)["DNCUpdate"][0]["reason"] == "confirmed opt-out"
+    sess, rs = call("R064", ["call nahi chahiye", "haan, band karo"])
+    assert sess.outcome == "DNC"
 
 
 def test_C1_possible_opt_out_denied_returns_to_the_identity_question(call, repo) -> None:
@@ -157,7 +163,7 @@ def test_C1_possible_opt_out_denied_returns_to_the_identity_question(call, repo)
 
     REQ: C-1, C-4.
     """
-    sess, rs = call("R059", ["abhi call nahi chahiye", "nahi nahi", "haan ji"])
+    sess, rs = call("R059", ["calls nahi chahiye", "nahi nahi", "haan ji"])
     assert "verify_identity" in rs[2].moves and "Sharma Agency" in rs[2].text
     assert sess.phase == "PURPOSE" and not repo.is_do_not_call("R059") and "DNCUpdate" not in kinds(repo, sess)
 
@@ -300,9 +306,12 @@ def test_E15_litres_for_a_non_litre_sku_ask_for_a_pack(call) -> None:
 
 
 def test_E28_repeated_adds_capped_at_available_stock(call) -> None:
-    """5 + 5 of P002 with 8 available at D009: the agent offers 8 and the line never exceeds 8 (I2)."""
+    """5 + 5 of P002 with 8 available at D009: the agent says 8 are in stock and asks how many (I2).
+
+    It never proposes the whole remaining stock itself; "haan" to the stock line takes the 8 in stock.
+    """
     sess, rs = call("R081", OPEN + ["Parachute coconut oil 200 ml ke 5", "aur 5 bhej do", "haan"])
-    assert "8" in rs[-2].text and "offer_alternative" in rs[-2].moves and lines(sess) == {"P002": 8}
+    assert "8" in rs[-2].text and "ask_quantity" in rs[-2].moves and lines(sess) == {"P002": 8}
 
 
 def test_E51_shelf_count_is_a_stock_note_not_an_order(call, repo) -> None:
@@ -387,7 +396,7 @@ def test_E31_silence_gets_two_reprompts_then_a_retry_and_a_polite_close(call, re
     retailer's window (reason ``no_response``) and ends with outcome ``NO_RESPONSE``; nobody is escalated.
     REQ: E31, C-2.
     """
-    sess, rs = call("R059", OPEN + ["", "", ""])
+    sess, rs = call("R059", OPEN + ["", "", ""], channel="voice_ws")
     assert [r.moves for r in rs[-3:-1]] == [["silence_reprompt"], ["silence_reprompt"]]
     assert "आवाज़" in rs[-3].text and "line पर" in rs[-2].text and rs[-3].text != rs[-2].text
     assert rs[-1].end and sess.outcome == "NO_RESPONSE" and "Escalation" not in kinds(repo, sess)
@@ -399,14 +408,14 @@ def test_E31_silence_gets_two_reprompts_then_a_retry_and_a_polite_close(call, re
 
 def test_E31_speech_resets_the_silence_count(call) -> None:
     """A silence, then an order line, then one more silence: the call carries on (the ladder restarts)."""
-    sess, rs = call("R059", OPEN + ["", "Parachute hair cream ke 10", ""])
+    sess, rs = call("R059", OPEN + ["", "Parachute hair cream ke 10", ""], channel="voice_ws")
     assert not rs[-1].end and rs[-1].moves == ["silence_reprompt"] and lines(sess) == {"P016": 10}
     assert rs[-1].text.endswith(("और कुछ?", "भेज दूँ?"))  # the pending question is asked again
 
 
 def test_E31_silence_at_the_read_back_repeats_the_total_with_the_same_version(call, repo) -> None:
     """At the read-back a silence re-asks "Total ... confirm?"; a later "haan" confirms the same read-back version."""
-    sess, rs = call("R059", OPEN + ["Parachute hair cream ke 10", "nahi", "", "haan"])
+    sess, rs = call("R059", OPEN + ["Parachute hair cream ke 10", "nahi", "", "haan"], channel="voice_ws")
     assert rs[-2].moves == ["silence_reprompt"] and "Total 760" in rs[-2].text
     assert sess.outcome == "ORDER_PLACED" and repo.orders("R059")[0]["confirmation"]["read_back_version"] == 1
 
@@ -432,10 +441,12 @@ def test_E37_busy_retailer_quick_order_captured_in_one_turn(call, repo) -> None:
 
 
 def test_E39_abusive_retailer_calm_close_and_logged(call, repo) -> None:
-    """Abuse ends the call politely and raises a high-urgency abuse escalation; no order."""
+    """Abuse gets an apology and an offer of a person (high-urgency escalation logged); a repeat closes the call."""
     sess, rs = call("R059", OPEN + ["tum log bewakoof ho, dimaag kharab mat karo"])
     esc = kinds(repo, sess)["Escalation"][0]
-    assert (esc["reason"], esc["urgency"]) == ("abuse", "high") and rs[-1].end and repo.orders("R059") == []
+    assert (esc["reason"], esc["urgency"]) == ("abuse", "high") and not rs[-1].end and "माफ़" in rs[-1].text
+    sess, rs = call("R059", OPEN + ["tum log bewakoof ho, dimaag kharab mat karo", "chup raho bewakoof"])
+    assert rs[-1].end and sess.outcome == "ESCALATED" and repo.orders("R059") == []
 
 
 def test_E40_human_request_logged_when_call_continues(call, repo) -> None:

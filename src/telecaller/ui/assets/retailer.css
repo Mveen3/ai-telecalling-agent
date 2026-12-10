@@ -94,12 +94,15 @@ body.retailer-page {
   height: 14px;
 }
 
+/* The search field sticks over the screen's 6px top padding too (top/margin -6px, padding +6px), so rows scrolled
+   underneath never peek out above it. */
 .join-search {
   position: sticky;
-  top: 0;
+  top: -6px;
   z-index: 2;
+  margin-top: -6px;
   background: var(--surface);
-  padding: 4px 0;
+  padding: 10px 0 4px;
 }
 
 .join-search .input {
@@ -149,10 +152,16 @@ body.retailer-page {
   min-width: 0;
 }
 
+/* Decision: shop names wrap instead of ending in an ellipsis, because the name is how a retailer recognises their
+   own shop; a truncated "Sri Lakshmi Provision St…" on a narrow phone could be mistaken for a different shop. */
 .shop-main b {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+
+.shop-count {
+  margin: -6px 2px 0;
+  font-size: 12.5px;
 }
 
 .shop-main .faint {
@@ -381,6 +390,29 @@ body.retailer-page {
 .ring-screen {
   justify-content: space-between;
   padding: max(20px, env(safe-area-inset-top)) 24px max(28px, env(safe-area-inset-bottom));
+}
+
+/* Shown only when the browser refused to play the ringtone (no tap since the page loaded). */
+.ring-hint {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.ring-hint svg.icon {
+  width: 16px;
+  height: 16px;
 }
 
 .ring-top {
@@ -932,13 +964,28 @@ body[data-screen="incall"] .phone {
     padding: 24px 0;
   }
 
+  /* Decision: on wide screens the phone frame has a fixed height that fits the viewport, and its screen scrolls
+     inside the frame (like a real phone), over a min/max-height frame with overflow hidden, which clipped the
+     shop list and the Join bar once the list was taller than the frame. */
   .phone {
-    min-height: min(880px, calc(100dvh - 48px));
-    max-height: 920px;
+    flex: 0 0 auto;
+    height: clamp(520px, calc(100dvh - 48px), 920px);
     border: 1px solid var(--line);
     border-radius: 30px;
     box-shadow: var(--shadow-3);
     overflow: hidden;
+  }
+
+  /* The mock-mode banner sits above the frame; keep banner + frame inside one viewport. */
+  .mock-banner + .phone {
+    height: clamp(520px, calc(100dvh - 92px), 920px);
+  }
+
+  /* Every screen except the in-call screen (which scrolls its captions itself) scrolls inside the frame; the
+     search field stays pinned at the top and the Join bar (a sibling footer) stays visible below. */
+  .screen:not(.call-screen) {
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 
   .mock-banner {

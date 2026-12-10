@@ -1,6 +1,6 @@
 """Marico General Trade telecalling agent (prototype).
 
-Package map (see docs/ARCHITECTURE.md section 2.14):
+Package map (see docs/design/ARCHITECTURE.md section 2.14):
 
 * ``telecaller.config`` - settings loader (``config/settings.yaml``), environment overrides and key-name checks.
 * ``telecaller.data`` - workbook loader, validated schemas and the SQLite repository.

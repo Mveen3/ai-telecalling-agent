@@ -44,7 +44,7 @@ reset:  ## Re-seed the demo database (before each rehearsal)
 e2e:  ## Ring-flow test with the real providers on a throwaway local server
 	$(PYTHON) scripts/e2e_live_demo.py
 
-eval:  ## Scenario pass^k, engine latency and sample transcripts (writes docs/EVAL_REPORT.md)
+eval:  ## Scenario pass^k, engine latency and sample transcripts (writes docs/evaluation/EVAL_REPORT.md)
 	$(PYTHON) eval/run_eval.py
 
 image:  ## Build the Cloud Run image locally from the same staged context a deploy uploads
@@ -52,5 +52,5 @@ image:  ## Build the Cloud Run image locally from the same staged context a depl
 	scripts/stage_build_context.sh build/context
 	docker build $(DOCKER_BUILD_FLAGS) -t $(IMAGE) build/context
 
-deploy:  ## Deploy to Cloud Run: make deploy PROJECT_ID=<id> (needs the gcloud CLI; see docs/DEPLOYMENT.md)
+deploy:  ## Deploy to Cloud Run: make deploy PROJECT_ID=<id> (needs the gcloud CLI; see docs/operations/DEPLOYMENT.md)
 	scripts/deploy_gcp.sh

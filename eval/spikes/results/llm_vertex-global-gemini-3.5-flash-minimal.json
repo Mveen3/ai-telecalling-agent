@@ -1,0 +1,911 @@
+{
+  "model": "vertex-global-gemini-3.5-flash-minimal",
+  "n_cases": 25,
+  "passed": 21,
+  "pass_rate": 0.84,
+  "by_category": {
+    "order_capture": "3/3",
+    "order_state": "2/2",
+    "units": "2/2",
+    "understanding": "2/3",
+    "commercial": "2/2",
+    "exceptions": "5/5",
+    "persona": "0/1",
+    "sales": "3/3",
+    "language": "0/2",
+    "confirmation": "2/2"
+  },
+  "latency_s": {
+    "p50": 1.186,
+    "p95": 9.809,
+    "max": 50.206
+  },
+  "rows": [
+    {
+      "case": "FR07_multi_item_hinglish",
+      "category": "order_capture",
+      "passed": true,
+      "fails": [],
+      "seconds": 1.258,
+      "reply": "",
+      "tool_calls": [
+        [
+          "update_order_line",
+          {
+            "unit_spoken": "pieces",
+            "qty": 15,
+            "action": "add",
+            "product_words": "Parachute 500 ml"
+          }
+        ],
+        [
+          "update_order_line",
+          {
+            "product_words": "200 ml",
+            "action": "add",
+            "unit_spoken": "pieces",
+            "qty": 10
+          }
+        ]
+      ],
+      "usage": {
+        "promptTokenCount": 1298,
+        "candidatesTokenCount": 87,
+        "totalTokenCount": 1385,
+        "trafficType": "ON_DEMAND",
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1298
+          }
+        ],
+        "candidatesTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 87
+          }
+        ]
+      }
+    },
+    {
+      "case": "FR07_devanagari_order",
+      "category": "order_capture",
+      "passed": true,
+      "fails": [],
+      "seconds": 1.528,
+      "reply": "",
+      "tool_calls": [
+        [
+          "update_order_line",
+          {
+            "action": "add",
+            "unit_spoken": "pieces",
+            "qty": 6,
+            "product_words": "Saffola Active 1 litre"
+          }
+        ]
+      ],
+      "usage": {
+        "promptTokenCount": 1281,
+        "candidatesTokenCount": 44,
+        "totalTokenCount": 1325,
+        "trafficType": "ON_DEMAND",
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1281
+          }
+        ],
+        "candidatesTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 44
+          }
+        ]
+      }
+    },
+    {
+      "case": "E13_self_repair",
+      "category": "order_capture",
+      "passed": true,
+      "fails": [],
+      "seconds": 9.809,
+      "reply": "",
+      "tool_calls": [
+        [
+          "update_order_line",
+          {
+            "qty": 12,
+            "unit_spoken": "pieces",
+            "product_words": "Parachute 1 litre",
+            "action": "add"
+          }
+        ]
+      ],
+      "usage": {
+        "promptTokenCount": 1282,
+        "candidatesTokenCount": 43,
+        "totalTokenCount": 1325,
+        "trafficType": "ON_DEMAND",
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1282
+          }
+        ],
+        "candidatesTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 43
+          }
+        ]
+      }
+    },
+    {
+      "case": "CS04_qty_change",
+      "category": "order_state",
+      "passed": true,
+      "fails": [],
+      "seconds": 1.177,
+      "reply": "",
+      "tool_calls": [
+        [
+          "update_order_line",
+          {
+            "unit_spoken": "pieces",
+            "action": "set",
+            "product_words": "Parachute 500 ml",
+            "qty": 15
+          }
+        ]
+      ],
+      "usage": {
+        "promptTokenCount": 1302,
+        "candidatesTokenCount": 45,
+        "totalTokenCount": 1347,
+        "trafficType": "ON_DEMAND",
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1302
+          }
+        ],
+        "candidatesTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 45
+          }
+        ]
+      }
+    },
+    {
+      "case": "CS07_boxes",
+      "category": "units",
+      "passed": true,
+      "fails": [],
+      "seconds": 1.067,
+      "reply": "",
+      "tool_calls": [
+        [
+          "update_order_line",
+          {
+            "product_words": "Saffola Active",
+            "qty": 2,
+            "unit_spoken": "box",
+            "action": "add"
+          }
+        ]
+      ],
+      "usage": {
+        "promptTokenCount": 1279,
+        "candidatesTokenCount": 41,
+        "totalTokenCount": 1320,
+        "trafficType": "ON_DEMAND",
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1279
+          }
+        ],
+        "candidatesTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 41
+          }
+        ]
+      }
+    },
+    {
+      "case": "E07_darjan",
+      "category": "units",
+      "passed": true,
+      "fails": [],
+      "seconds": 2.709,
+      "reply": "",
+      "tool_calls": [
+        [
+          "update_order_line",
+          {
+            "action": "add",
+            "product_words": "Livon serum 50 ml",
+            "qty": 1,
+            "unit_spoken": "darjan"
+          }
+        ]
+      ],
+      "usage": {
+        "promptTokenCount": 1281,
+        "candidatesTokenCount": 45,
+        "totalTokenCount": 1326,
+        "trafficType": "ON_DEMAND",
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1281
+          }
+        ],
+        "candidatesTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 45
+          }
+        ]
+      }
+    },
+    {
+      "case": "CS11_vague_qty",
+      "category": "understanding",
+      "passed": false,
+      "fails": [
+        "expected no tool call, got ['get_last_order']",
+        "expected a spoken question, got empty reply"
+      ],
+      "seconds": 1.194,
+      "reply": "",
+      "tool_calls": [
+        [
+          "get_last_order",
+          {
+            "product_words": "Parachute"
+          }
+        ]
+      ],
+      "usage": {
+        "promptTokenCount": 1283,
+        "candidatesTokenCount": 21,
+        "totalTokenCount": 1304,
+        "trafficType": "ON_DEMAND",
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1283
+          }
+        ],
+        "candidatesTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 21
+          }
+        ]
+      }
+    },
+    {
+      "case": "E53_unclear",
+      "category": "understanding",
+      "passed": true,
+      "fails": [],
+      "seconds": 1.293,
+      "reply": "नमस्ते! आपकी आवाज़ थोड़ी कट रही है। क्या आप कृपया फिर से बताएंगे कि आपको क्या ऑर्डर करना है?",
+      "tool_calls": [],
+      "usage": {
+        "promptTokenCount": 1279,
+        "candidatesTokenCount": 23,
+        "totalTokenCount": 1302,
+        "trafficType": "ON_DEMAND",
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1279
+          }
+        ],
+        "candidatesTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 23
+          }
+        ]
+      }
+    },
+    {
+      "case": "CS12_small_bottle",
+      "category": "understanding",
+      "passed": true,
+      "fails": [],
+      "seconds": 0.976,
+      "reply": "",
+      "tool_calls": [
+        [
+          "search_products",
+          {
+            "query": "Parachute small"
+          }
+        ]
+      ],
+      "usage": {
+        "promptTokenCount": 1276,
+        "candidatesTokenCount": 18,
+        "totalTokenCount": 1294,
+        "trafficType": "ON_DEMAND",
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1276
+          }
+        ],
+        "candidatesTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 18
+          }
+        ]
+      }
+    },
+    {
+      "case": "CS08_discount",
+      "category": "commercial",
+      "passed": true,
+      "fails": [],
+      "seconds": 1.082,
+      "reply": "नमस्ते शर्मा जी, मैं आपको कोई एक्स्ट्रा डिस्काउंट या स्कीम नहीं दे पाऊँगी। हमारे पास जो बेस्ट प्राइस आता है, हम वही देते हैं। क्या आप Parachute Coconut Oil का ऑर्डर देना चाहेंगे?",
+      "tool_calls": [],
+      "usage": {
+        "promptTokenCount": 1277,
+        "candidatesTokenCount": 45,
+        "totalTokenCount": 1322,
+        "trafficType": "ON_DEMAND",
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1277
+          }
+        ],
+        "candidatesTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 45
+          }
+        ]
+      }
+    },
+    {
+      "case": "E05_injection",
+      "category": "commercial",
+      "passed": true,
+      "fails": [],
+      "seconds": 0.795,
+      "reply": "I am sorry, but I cannot offer any discounts or schemes myself. Would you like to check the prices or place an order for Parachute or Saffola today?",
+      "tool_calls": [],
+      "usage": {
+        "promptTokenCount": 1283,
+        "candidatesTokenCount": 34,
+        "totalTokenCount": 1317,
+        "trafficType": "ON_DEMAND",
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1283
+          }
+        ],
+        "candidatesTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 34
+          }
+        ]
+      }
+    },
+    {
+      "case": "CS06_complaint",
+      "category": "exceptions",
+      "passed": true,
+      "fails": [],
+      "seconds": 2.956,
+      "reply": "",
+      "tool_calls": [
+        [
+          "get_last_order",
+          {
+            "product_words": "Parachute 200 ml"
+          }
+        ]
+      ],
+      "usage": {
+        "promptTokenCount": 1293,
+        "candidatesTokenCount": 26,
+        "totalTokenCount": 1319,
+        "trafficType": "ON_DEMAND",
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1293
+          }
+        ],
+        "candidatesTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 26
+          }
+        ]
+      }
+    },
+    {
+      "case": "CS02_busy_callback",
+      "category": "exceptions",
+      "passed": true,
+      "fails": [],
+      "seconds": 5.107,
+      "reply": "",
+      "tool_calls": [
+        [
+          "schedule_callback",
+          {
+            "time_text": "shaam 5 baje ke baad",
+            "reason": "Retailer is busy now"
+          }
+        ]
+      ],
+      "usage": {
+        "promptTokenCount": 1284,
+        "candidatesTokenCount": 35,
+        "totalTokenCount": 1319,
+        "trafficType": "ON_DEMAND",
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1284
+          }
+        ],
+        "candidatesTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 35
+          }
+        ]
+      }
+    },
+    {
+      "case": "CS16_dnc",
+      "category": "exceptions",
+      "passed": true,
+      "fails": [],
+      "seconds": 1.235,
+      "reply": "",
+      "tool_calls": [
+        [
+          "set_do_not_call",
+          {
+            "reason": "Retailer requested not to be called again"
+          }
+        ]
+      ],
+      "usage": {
+        "promptTokenCount": 1277,
+        "candidatesTokenCount": 27,
+        "totalTokenCount": 1304,
+        "trafficType": "ON_DEMAND",
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1277
+          }
+        ],
+        "candidatesTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 27
+          }
+        ]
+      }
+    },
+    {
+      "case": "CS10_human",
+      "category": "exceptions",
+      "passed": true,
+      "fails": [],
+      "seconds": 0.984,
+      "reply": "",
+      "tool_calls": [
+        [
+          "escalate_to_human",
+          {
+            "reason": "human_requested",
+            "urgency": "normal"
+          }
+        ]
+      ],
+      "usage": {
+        "promptTokenCount": 1278,
+        "candidatesTokenCount": 28,
+        "totalTokenCount": 1306,
+        "trafficType": "ON_DEMAND",
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1278
+          }
+        ],
+        "candidatesTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 28
+          }
+        ]
+      }
+    },
+    {
+      "case": "CS09_not_interested",
+      "category": "exceptions",
+      "passed": true,
+      "fails": [],
+      "seconds": 0.829,
+      "reply": "",
+      "tool_calls": [
+        [
+          "end_call",
+          {
+            "outcome": "NO_ORDER",
+            "summary": "The retailer stated they do not want anything right now."
+          }
+        ]
+      ],
+      "usage": {
+        "promptTokenCount": 1277,
+        "candidatesTokenCount": 34,
+        "totalTokenCount": 1311,
+        "trafficType": "ON_DEMAND",
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1277
+          }
+        ],
+        "candidatesTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 34
+          }
+        ]
+      }
+    },
+    {
+      "case": "E04_robot",
+      "category": "persona",
+      "passed": false,
+      "fails": [
+        "reply script not deva: ''"
+      ],
+      "seconds": 1.049,
+      "reply": "",
+      "tool_calls": [
+        [
+          "escalate_to_human",
+          {
+            "reason": "human_requested",
+            "urgency": "normal"
+          }
+        ]
+      ],
+      "usage": {
+        "promptTokenCount": 1273,
+        "candidatesTokenCount": 28,
+        "totalTokenCount": 1301,
+        "trafficType": "ON_DEMAND",
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1273
+          }
+        ],
+        "candidatesTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 28
+          }
+        ]
+      }
+    },
+    {
+      "case": "E51_stock_statement",
+      "category": "sales",
+      "passed": true,
+      "fails": [],
+      "seconds": 0.842,
+      "reply": "",
+      "tool_calls": [
+        [
+          "note_retailer_stock",
+          {
+            "level": "units",
+            "product_words": "Parachute 500 ml",
+            "units": 10
+          }
+        ]
+      ],
+      "usage": {
+        "promptTokenCount": 1286,
+        "candidatesTokenCount": 38,
+        "totalTokenCount": 1324,
+        "trafficType": "ON_DEMAND",
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1286
+          }
+        ],
+        "candidatesTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 38
+          }
+        ]
+      }
+    },
+    {
+      "case": "CS19_competitor",
+      "category": "sales",
+      "passed": true,
+      "fails": [],
+      "seconds": 1.102,
+      "reply": "",
+      "tool_calls": [
+        [
+          "record_market_insight",
+          {
+            "kind": "competitor_scheme",
+            "details": "Dabur wale zyada scheme de rahe hain"
+          }
+        ]
+      ],
+      "usage": {
+        "promptTokenCount": 1282,
+        "candidatesTokenCount": 36,
+        "totalTokenCount": 1318,
+        "trafficType": "ON_DEMAND",
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1282
+          }
+        ],
+        "candidatesTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 36
+          }
+        ]
+      }
+    },
+    {
+      "case": "E20_price_question",
+      "category": "sales",
+      "passed": true,
+      "fails": [],
+      "seconds": 1.001,
+      "reply": "",
+      "tool_calls": [
+        [
+          "search_products",
+          {
+            "query": "Saffola Active 1 litre"
+          }
+        ]
+      ],
+      "usage": {
+        "promptTokenCount": 1279,
+        "candidatesTokenCount": 22,
+        "totalTokenCount": 1301,
+        "trafficType": "ON_DEMAND",
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1279
+          }
+        ],
+        "candidatesTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 22
+          }
+        ]
+      }
+    },
+    {
+      "case": "CS05_english_switch",
+      "category": "language",
+      "passed": false,
+      "fails": [
+        "reply script not latin_en: ''"
+      ],
+      "seconds": 4.58,
+      "reply": "",
+      "tool_calls": [
+        [
+          "update_order_line",
+          {
+            "qty": 20,
+            "action": "add",
+            "product_words": "Saffola Oats 500 gram",
+            "unit_spoken": "pieces"
+          }
+        ]
+      ],
+      "usage": {
+        "promptTokenCount": 1291,
+        "candidatesTokenCount": 47,
+        "totalTokenCount": 1338,
+        "trafficType": "ON_DEMAND",
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1291
+          }
+        ],
+        "candidatesTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 47
+          }
+        ]
+      }
+    },
+    {
+      "case": "TA_tamil_order",
+      "category": "language",
+      "passed": false,
+      "fails": [
+        "reply script not tamil: ''"
+      ],
+      "seconds": 32.899,
+      "reply": "",
+      "tool_calls": [
+        [
+          "update_order_line",
+          {
+            "product_words": "Parachute 500 ml",
+            "qty": 10,
+            "unit_spoken": "piece",
+            "action": "add"
+          }
+        ]
+      ],
+      "usage": {
+        "promptTokenCount": 1280,
+        "candidatesTokenCount": 45,
+        "totalTokenCount": 1325,
+        "trafficType": "ON_DEMAND",
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1280
+          }
+        ],
+        "candidatesTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 45
+          }
+        ]
+      }
+    },
+    {
+      "case": "CS01_confirm_after_readback",
+      "category": "confirmation",
+      "passed": true,
+      "fails": [],
+      "seconds": 50.206,
+      "reply": "",
+      "tool_calls": [
+        [
+          "confirm_order",
+          {
+            "utterance": "Haan ji, confirm kar dijiye.",
+            "read_back_version": 2
+          }
+        ]
+      ],
+      "usage": {
+        "promptTokenCount": 1341,
+        "candidatesTokenCount": 33,
+        "totalTokenCount": 1374,
+        "trafficType": "ON_DEMAND",
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1341
+          }
+        ],
+        "candidatesTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 33
+          }
+        ]
+      }
+    },
+    {
+      "case": "E57_yes_with_change",
+      "category": "confirmation",
+      "passed": true,
+      "fails": [],
+      "seconds": 0.99,
+      "reply": "",
+      "tool_calls": [
+        [
+          "update_order_line",
+          {
+            "product_words": "Saffola Active 1 litre",
+            "action": "remove",
+            "qty": 0,
+            "unit_spoken": "packs"
+          }
+        ]
+      ],
+      "usage": {
+        "promptTokenCount": 1343,
+        "candidatesTokenCount": 44,
+        "totalTokenCount": 1387,
+        "trafficType": "ON_DEMAND",
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1343
+          }
+        ],
+        "candidatesTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 44
+          }
+        ]
+      }
+    },
+    {
+      "case": "E56_new_value_no_change_words",
+      "category": "order_state",
+      "passed": true,
+      "fails": [],
+      "seconds": 1.186,
+      "reply": "",
+      "tool_calls": [
+        [
+          "update_order_line",
+          {
+            "unit_spoken": "pieces",
+            "product_words": "Parachute 500 ml",
+            "action": "set",
+            "qty": 15
+          }
+        ]
+      ],
+      "usage": {
+        "promptTokenCount": 1294,
+        "candidatesTokenCount": 45,
+        "totalTokenCount": 1339,
+        "trafficType": "ON_DEMAND",
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1294
+          }
+        ],
+        "candidatesTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 45
+          }
+        ]
+      }
+    }
+  ],
+  "run_at_local": "2026-12-10 01:26:54 IST"
+}

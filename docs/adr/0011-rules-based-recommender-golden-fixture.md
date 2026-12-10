@@ -9,7 +9,7 @@ Recommendations must be explainable to a retailer in one sentence and reproducib
 
 ## Decision
 
-Rules with reason codes (`docs/BUSINESS_LOGIC.md`), with refinements found by an independent data check: value-based opportunity, trade-ups only when the smaller pack is due, tier-first cross-sell, volume-sized trade-ups, substitute groups, sanity limits calibrated to per-SKU history, exact arithmetic. A reference script writes a golden fixture that the domain engine must reproduce.
+Rules with reason codes (`docs/design/BUSINESS_LOGIC.md`), with refinements found by an independent data check: value-based opportunity, trade-ups only when the smaller pack is due, tier-first cross-sell, volume-sized trade-ups, substitute groups, sanity limits calibrated to per-SKU history, exact arithmetic. A reference script writes a golden fixture that the domain engine must reproduce.
 
 ## Why
 
@@ -25,7 +25,7 @@ Rules with reason codes (`docs/BUSINESS_LOGIC.md`), with refinements found by an
 
 ## Consequences
 
-Weights and thresholds are assumptions to tune in a pilot (`docs/ASSUMPTIONS.md`).
+Weights and thresholds are assumptions to tune in a pilot (`docs/business/ASSUMPTIONS.md`).
 
 ## Revisit if
 

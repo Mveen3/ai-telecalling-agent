@@ -13,7 +13,8 @@ What this module owns:
   ``TELECALLER_DISABLE_LLM=1``, and it is the one engine that console text calls and live voice calls share (the
   hub reads ``console_api.REPO`` / ``console_api.ENGINE`` through accessors);
 * the life cycle: the event bus is bound to the server's event loop at start-up (text calls publish from worker
-  threads), and running voice calls are ended gracefully at shutdown (each stores its call log).
+  threads), the text-message outreach scheduler runs while the server runs (``telecaller.web.messages``), and
+  running voice calls are ended gracefully at shutdown (each stores its call log).
 
 What it must never do: hold business logic, log secrets, or reach the network at import or construction time
 (``build_chain`` makes no network call; the database is local SQLite).
@@ -44,6 +45,7 @@ from telecaller.data.repository import SQLiteRepository
 from telecaller.dialogue.engine import DialogueEngine
 from telecaller.providers.llm import build_chain
 from telecaller.web import auth
+from telecaller.web import messages as text_messages
 from telecaller.web.presence import LiveHub, VoiceRunner, build_hub
 from telecaller.web.routes import RUNNER_CANCEL_WAIT_S
 from telecaller.web.routes import router as live_router
@@ -60,6 +62,13 @@ DISABLE_LLM_ENV = "TELECALLER_DISABLE_LLM"
 #: Decision: ``no-cache`` (revalidate every time) over long-lived caching for the pages, because a redeploy must
 #: reach phones and consoles that are already open at once; ETag revalidation keeps the repeat cost tiny.
 PAGE_HEADERS = {"Cache-Control": "no-cache"}
+#: URL prefix of the static UI assets (scripts, styles, icons).
+ASSETS_PREFIX = "/assets/"
+#: Cache policy for the static assets.
+#: Decision: ``no-cache`` (ETag revalidation) for the assets too, over fingerprinted file names with long-lived
+#: caching, because the UI has no build step to fingerprint files; without an explicit header browsers cache the
+#: ES modules heuristically for hours, so a redeploy could pair new HTML with stale scripts and styles.
+ASSET_CACHE_CONTROL = "no-cache"
 #: Security headers added to every HTTP response (WebSocket upgrades are left alone).
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -80,7 +89,7 @@ PLACEHOLDER_HTML = """<!doctype html>
 
 
 class SecurityHeadersMiddleware:
-    """Pure ASGI middleware that adds ``SECURITY_HEADERS`` to every HTTP response.
+    """Pure ASGI middleware that adds ``SECURITY_HEADERS`` to every HTTP response (and the asset cache policy).
 
     Decision: a pure ASGI middleware over ``@app.middleware("http")`` (``BaseHTTPMiddleware``), because that wraps
     every response body in an extra task and stream; this one edits only the response start and skips WebSockets.
@@ -116,6 +125,8 @@ class SecurityHeadersMiddleware:
                 headers = MutableHeaders(scope=message)
                 for name, value in SECURITY_HEADERS.items():
                     headers.setdefault(name, value)
+                if scope.get("path", "").startswith(ASSETS_PREFIX):
+                    headers.setdefault("Cache-Control", ASSET_CACHE_CONTROL)
             await send(message)
 
         await self.app(scope, receive, send_with_headers)
@@ -259,8 +270,9 @@ def ensure_database(repo: SQLiteRepository) -> int:
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Start-up and shutdown of the web app.
 
-    Start-up: check the database, bind the event bus to this event loop. Shutdown: cancel running voice calls (each
-    ends gracefully and stores its call log), wait briefly, unbind the bus.
+    Start-up: check the database, bind the event bus to this event loop, start the text-message outreach scheduler.
+    Shutdown: stop the scheduler, cancel running voice calls (each ends gracefully and stores its call log), wait
+    briefly, unbind the bus.
 
     Args:
         app: The app (``app.state.live`` holds the hub).
@@ -271,11 +283,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     hub: LiveHub = app.state.live
     retailers = await asyncio.to_thread(ensure_database, hub.repo())
     hub.bus.bind_loop(asyncio.get_running_loop())
-    log.info("web app ready: %d retailers, LLM %s, console sign-in %s", retailers,
-             "on" if hub.engine().llm is not None else "off", "on" if auth.auth_required() else "off")
+    # The text message channel's outreach scheduler: first round one interval after start-up, never at boot.
+    outreach = text_messages.start_outreach(app)
+    log.info("web app ready: %d retailers, LLM %s, console sign-in %s, message outreach %s", retailers,
+             "on" if hub.engine().llm is not None else "off", "on" if auth.auth_required() else "off",
+             "on" if outreach else "off")
     try:
         yield
     finally:
+        await text_messages.stop_outreach(app)
         tasks = hub.calls.shutdown()
         if tasks:
             await asyncio.wait(tasks, timeout=RUNNER_CANCEL_WAIT_S)
@@ -309,6 +325,9 @@ def create_app(*, voice_runner: VoiceRunner | None = None, use_llm: bool | None 
     app.add_middleware(SecurityHeadersMiddleware)
     app.include_router(console_api.router)
     app.include_router(live_router)
+    # Text messages: same repository and engine as calls; events go through the same hub (consoles and phones).
+    text_messages.build_messaging(app, settings, current_repo, current_engine, app.state.live)
+    app.include_router(text_messages.router)
     assets = UI_DIR / "assets"
     if assets.is_dir():
         app.mount("/assets", StaticFiles(directory=assets), name="assets")

@@ -1,4 +1,4 @@
-"""The workbook's 19 call scenarios (CS01-CS19), one test each, on the fixtures in docs/EDGE_CASES.md.
+"""The workbook's 19 call scenarios (CS01-CS19), one test each, on the fixtures in docs/design/EDGE_CASES.md.
 
 Each test asserts the sheet's pass criterion on the final state (orders, records, phase), not on wording.
 REQ: CS01-CS19, E01, E02, E53, E56, E57, I2, I4, I6, I7.

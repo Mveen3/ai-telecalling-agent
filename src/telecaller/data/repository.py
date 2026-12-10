@@ -116,13 +116,16 @@ class Repository(Protocol):
         """
 
     def is_do_not_call(self, retailer_id: str) -> bool:
-        """Return True when the sheet flag or a runtime request says do not call.
+        """Return True when the retailer's newest do-not-call decision is an opt-out.
+
+        The sheet flag is the first decision; a later opt-out on a call or a staff decision in the console
+        (an audited "allow calls again" or "mark do not call") overrides it.
 
         Args:
             retailer_id: Retailer ID.
 
         Returns:
-            Whether the retailer must not be called (E02, CS16).
+            Whether the retailer must not be called (E02, CS16, C-3).
         """
 
 
@@ -711,19 +714,111 @@ class SQLiteRepository:
             out.append(d)
         return out
 
-    # ------------------------------------------------------------------ do-not-call (CS16, E02)
+    # ------------------------------------------------------------------ do-not-call (CS16, E02, C-3)
+    # The do-not-call state is an append-only list of decisions per retailer: the workbook's Do_Not_Call_Flag is
+    # the initial opt-out, and every ``DNCUpdate`` record after it is a later decision ("added" when the retailer
+    # opts out on a call or staff mark the shop, "removed" when the retailer asks to be called again). The newest
+    # decision wins; no decision is ever deleted, so the full audit trail stays readable.
+    # Decision: "latest decision wins" over "any opt-out is permanent", because a retailer who asks to be called
+    # by an executive must be callable again, and an audited re-consent is the only way to get there; a removal
+    # never erases the opt-out it overrides.
     def is_do_not_call(self, retailer_id: str) -> bool:
-        """True when the sheet flag is Yes or a runtime ``DNCUpdate`` exists for the retailer.
+        """True when the retailer's newest do-not-call decision is an opt-out ("added").
+
+        The newest ``DNCUpdate`` record decides; with no record, the workbook's ``Do_Not_Call_Flag`` does. Records
+        written before decisions carried an ``action`` (call opt-outs) count as "added".
 
         Args:
             retailer_id: Retailer ID.
 
         Returns:
-            Whether the retailer must not be called.
+            Whether the retailer must not be called (E02, CS16, C-3).
+
+        Raises:
+            KeyError: For an unknown retailer.
         """
-        if self._prefs[retailer_id].do_not_call:
-            return True
-        return bool(self.records("DNCUpdate", retailer_id=retailer_id))
+        sheet_flag = self._prefs[retailer_id].do_not_call
+        recs = self.records("DNCUpdate", retailer_id=retailer_id)
+        if not recs:
+            return sheet_flag
+        return dnc_action(recs[-1]) == DNC_ADDED
+
+    def dnc_state(self, retailer_id: str) -> dict[str, Any]:
+        """The retailer's do-not-call state with its full decision history (for the console's admin dialog).
+
+        Args:
+            retailer_id: Retailer ID.
+
+        Returns:
+            ``{"retailer_id", "do_not_call", "sheet_flag", "latest", "history"}``: ``history`` lists every decision
+            oldest first (see :func:`dnc_decision`; the sheet flag, when set, is the first entry) and ``latest`` is
+            its last entry (None when the retailer was never on the list).
+
+        Raises:
+            KeyError: For an unknown retailer.
+        """
+        return self._dnc_state(retailer_id, self.records("DNCUpdate", retailer_id=retailer_id))
+
+    def dnc_states(self) -> dict[str, dict[str, Any]]:
+        """The do-not-call state of every retailer that has any decision (sheet flag or record), in one query.
+
+        Returns:
+            States keyed by retailer ID (see :meth:`dnc_state`); retailers never on the list are left out.
+        """
+        by_retailer: dict[str, list[dict[str, Any]]] = {}
+        for rec in self.records("DNCUpdate"):
+            by_retailer.setdefault(rec["retailer_id"], []).append(rec)
+        ids = sorted({rid for rid, p in self._prefs.items() if p.do_not_call} | set(by_retailer) & set(self._prefs))
+        return {rid: self._dnc_state(rid, by_retailer.get(rid, [])) for rid in ids}
+
+    def _dnc_state(self, retailer_id: str, recs: list[dict[str, Any]]) -> dict[str, Any]:
+        """Build one retailer's state from its ``DNCUpdate`` records (oldest first).
+
+        Args:
+            retailer_id: Retailer ID.
+            recs: The retailer's records, oldest first.
+
+        Returns:
+            The state dict described in :meth:`dnc_state`.
+        """
+        sheet_flag = self._prefs[retailer_id].do_not_call
+        history = ([_sheet_decision()] if sheet_flag else []) + [dnc_decision(r) for r in recs]
+        latest = history[-1] if history else None
+        return {"retailer_id": retailer_id, "do_not_call": bool(latest and latest["action"] == DNC_ADDED),
+                "sheet_flag": sheet_flag, "latest": latest, "history": history}
+
+    def set_do_not_call(self, retailer_id: str, do_not_call: bool, *, actor: str, reason: str,
+                        at: str | None = None) -> tuple[dict[str, Any], bool]:
+        """Record a staff decision: put the retailer on the do-not-call list, or take it off (re-consent).
+
+        A request that matches the current state writes nothing (the audit trail only holds real changes). The
+        check and the write run under the connection lock, so two consoles cannot both record the same change.
+
+        Decision: the decision time is the wall clock, over the demo clock, because it is an audit record of what
+        a person did and when; the demo clock only drives calling rules (windows, callbacks).
+
+        Args:
+            retailer_id: Retailer ID.
+            do_not_call: True to add the retailer to the list, False to allow calls again.
+            actor: Who decided (the console's "Acting as" name).
+            reason: Why (required by the API; e.g. "Retailer asked to be called by an executive").
+            at: ISO time of the decision (tests pin it); default now.
+
+        Returns:
+            ``(state, changed)``: the new state (see :meth:`dnc_state`) and whether a record was written.
+
+        Raises:
+            KeyError: For an unknown retailer.
+        """
+        with self._lock:
+            if self.is_do_not_call(retailer_id) == do_not_call:
+                return self.dnc_state(retailer_id), False
+            payload = {"retailer_id": retailer_id, "call_id": None,
+                       "action": DNC_ADDED if do_not_call else DNC_REMOVED, "reason": reason, "utterance": None,
+                       "actor": actor, "source": "console",
+                       "created_at": at or datetime.now().isoformat(timespec="seconds")}
+            self.add_record("DNCUpdate", payload, retailer_id=retailer_id)
+            return self.dnc_state(retailer_id), True
 
     def close(self) -> None:
         """Close the database connection, waiting for any query in flight on another thread."""
@@ -738,6 +833,51 @@ def _now_iso() -> str:
         ISO-8601 timestamp.
     """
     return datetime.now(UTC).isoformat()
+
+
+#: ``DNCUpdate.action`` values: "added" puts a retailer on the do-not-call list, "removed" takes it off.
+DNC_ADDED = "added"
+DNC_REMOVED = "removed"
+
+
+def dnc_action(record: dict[str, Any]) -> str:
+    """The action of a ``DNCUpdate`` record ("added" for records written before actions existed: call opt-outs).
+
+    Args:
+        record: A ``DNCUpdate`` payload.
+
+    Returns:
+        ``"added"`` or ``"removed"``.
+    """
+    return DNC_REMOVED if record.get("action") == DNC_REMOVED else DNC_ADDED
+
+
+def dnc_decision(record: dict[str, Any]) -> dict[str, Any]:
+    """One ``DNCUpdate`` record as a console-ready decision (who, when, why, from where).
+
+    Args:
+        record: A ``DNCUpdate`` payload with its ``_id``.
+
+    Returns:
+        ``{"action", "source", "actor", "reason", "utterance", "created_at", "call_id", "record_id"}``; ``source``
+        is ``"call"`` for an opt-out the retailer said on a call and ``"console"`` for a staff decision.
+    """
+    source = record.get("source") or ("call" if record.get("call_id") else "console")
+    actor = record.get("actor") or ("Retailer, on a call" if source == "call" else "Marico console")
+    return {"action": dnc_action(record), "source": source, "actor": actor, "reason": record.get("reason") or "",
+            "utterance": record.get("utterance"), "created_at": record.get("created_at"),
+            "call_id": record.get("call_id"), "record_id": record.get("_id")}
+
+
+def _sheet_decision() -> dict[str, Any]:
+    """The workbook's Do_Not_Call_Flag as the first decision of a flagged retailer (no time: it predates calls).
+
+    Returns:
+        A decision dict shaped like :func:`dnc_decision`'s.
+    """
+    return {"action": DNC_ADDED, "source": "sheet", "actor": "Retailer master (workbook)",
+            "reason": "Do_Not_Call_Flag is Yes in the retailer master", "utterance": None, "created_at": None,
+            "call_id": None, "record_id": None}
 
 
 def iter_ids(items: Iterable[Any], attr: str) -> list[str]:

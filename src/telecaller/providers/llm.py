@@ -600,6 +600,33 @@ def _strip_fences(text: str) -> str:
     return m.group(1) if m else text.strip()
 
 
+def parse_json_reply(text: str) -> dict[str, Any] | None:
+    """Parse a model's JSON object reply (fences and any prose around the object are tolerated).
+
+    Used by the engine's structured understanding call, which goes through the ordinary hedged ``chat`` with no
+    tools, so the Gemini primary and the Sarvam fallback both serve it. Decision: parse a JSON object from the text
+    over provider-specific JSON modes, because the hedged chain mixes providers and the engine validates every field
+    anyway (docs/adr/0023).
+
+    Args:
+        text: Model output.
+
+    Returns:
+        The object, or None when no JSON object can be read.
+    """
+    body = _strip_fences(text or "")
+    if not body.startswith("{"):
+        start, end = body.find("{"), body.rfind("}")
+        if start < 0 or end <= start:
+            return None
+        body = body[start:end + 1]
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
 # ---------------------------------------------------------------------------------------------- Vertex access tokens
 def _adc_token() -> tuple[str, float]:
     """Get an access token from Application Default Credentials (``gcloud auth application-default login`` locally).

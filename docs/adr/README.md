@@ -1,6 +1,6 @@
 # Architecture decision records
 
-Each record states the context, the decision, the evidence, the alternatives rejected, the consequences and when to revisit it. The decision IDs (D01-D28) match the decision table in `docs/ARCHITECTURE.md` section 2.15 (hosted demo: section 2.16).
+Each record states the context, the decision, the evidence, the alternatives rejected, the consequences and when to revisit it. The decision IDs (D01-D31) match the decision table in `docs/design/ARCHITECTURE.md` section 2.15 (hosted demo: section 2.16).
 
 | Number | Title | Status | Decision ID |
 |---|---|---|---|
@@ -10,7 +10,7 @@ Each record states the context, the decision, the evidence, the alternatives rej
 | [0004](0004-llm-sarvam-105b-with-fallback-chain.md) | LLM: sarvam-105b-conversations, with a fallback chain | Superseded by 0018 (Sarvam is now the hedged fallback) | D04, D05 |
 | [0005](0005-tts-sarvam-bulbul-v3.md) | Text-to-speech: Sarvam Bulbul v3, voice priya | Superseded by 0019 | D06 |
 | [0006](0006-assamese-voice.md) | Assamese voice through a second vendor | Revised by 0019 (Gemini TTS until Sarvam enables as-IN) | D07 |
-| [0007](0007-turn-taking-and-barge-in.md) | Turn-taking and barge-in | Accepted; amended 2026-12-09 (as built: barge-in gate, uninterruptible opening, echo guard, 450 ms on the hosted call) | D08 |
+| [0007](0007-turn-taking-and-barge-in.md) | Turn-taking and barge-in | Accepted; amended 2026-12-09 (as built: barge-in gate, uninterruptible opening, echo guard, 450 ms on the hosted call) and 2026-12-10 (barge-in on partial transcripts, `stream_type` fast: the agent stops in 0.55-0.61 s) | D08 |
 | [0008](0008-phase-state-machine.md) | A deterministic phase state machine | Accepted | D09 |
 | [0009](0009-code-rails-around-the-llm.md) | Code rails around the LLM; SKU and quantity rules | Accepted | D10, D21, D22 |
 | [0010](0010-sqlite-repository.md) | SQLite (WAL) behind a repository interface | Accepted | D11 |
@@ -26,3 +26,6 @@ Each record states the context, the decision, the evidence, the alternatives rej
 | [0020](0020-hosted-demo-cloud-run-websocket-ring.md) | Hosted demo: Cloud Run, a browser "ring" and voice over WebSocket | Accepted | D26 |
 | [0021](0021-speech-failover.md) | Speech failover: Gemini takes over when Sarvam speech fails during a call | Accepted | D27 |
 | [0022](0022-silence-drops-and-precall-checks.md) | Silence, dropped calls and pre-call checks | Accepted | D28 |
+| [0023](0023-llm-understanding-context-pack-and-brief.md) | LLM understanding for high-stakes turns, a context pack and a pre-call brief | Accepted | D29 |
+| [0024](0024-retailer-requested-callbacks-at-any-hour.md) | Callbacks at the hour the retailer asks for | Accepted | D30 |
+| [0025](0025-text-message-channel.md) | Text message channel: proactive messages, replies answered at any hour | Accepted | D31 |

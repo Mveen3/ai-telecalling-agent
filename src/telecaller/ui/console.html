@@ -2,9 +2,11 @@
 <!--
   Marico console ("/console"): the team's control room for the voice agent demo.
   - Sign-in card when the backend requires the shared passcode (GET /api/auth/me).
-  - Views (hash routes): #live (online phones, ring one, watch the call live), #planner (who to call and why now),
-    #orders (confirmed order JSON), #escalations (review queue), #records (callbacks, complaints, demand gaps, ...),
-    #insights (KPIs), #text (text simulator on the same engine).
+  - Views (hash routes, in sidebar order): #live (online phones, ring one, watch the call live, allow calls again
+    for a do-not-call shop), #messages (text conversations the agent runs on the same engine; the old #text link
+    redirects here), #planner (who to call and why now, do-not-call shops with their latest decision), #orders
+    (confirmed orders, Excel/CSV download), #escalations (review queue), #records (callbacks, complaints, demand
+    gaps, do-not-call decisions, ...), #insights (sales and operations insights, Excel/CSV download).
   - Live data arrives over the /ws/console WebSocket; everything else comes from the JSON API.
   No build step: plain HTML + CSS + ES modules (assets/console.js). Add ?mock=1 to preview without a backend.
   Decision: hash routes inside one page over separate HTML pages per view, because the console keeps one live
@@ -14,7 +16,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="light">
 <meta name="robots" content="noindex">
 <title>Marico console · GT Voice Agent</title>
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">

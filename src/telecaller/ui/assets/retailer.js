@@ -2,22 +2,27 @@
  * The retailer phone app ("/retailer"): join as a shop, wait online, take the AI agent's call, see the summary.
  *
  * What this module owns:
- * - The screen flow: join -> waiting -> ringing -> in call -> ended (one screen at a time, rebuilt on change).
+ * - The screen flow: join -> waiting -> ringing -> in call -> ended (one screen at a time, rebuilt on change), plus
+ *   the Messages screen (the shop's text chat with the AI assistant, assets/messages.js), reachable from the waiting
+ *   screen's card and the header. A ring takes over any screen; afterwards the phone returns to the screen it was on
+ *   (waiting or Messages).
  * - The presence socket /ws/device (reconnecting with backoff; answers "ping" with "pong"; handles welcome, ring,
- *   ring_cancelled and the call.ended call_event).
+ *   ring_cancelled, the call.ended call_event, and the text channel's "message" and "typing" frames).
  * - The voice socket /ws/voice/{call_id}?token=... (not reconnecting: a dropped socket ends the call): microphone
  *   frames out, agent audio in (PcmPlayer), captions, state (phase, language, cart), interrupt (barge-in) and end.
  * What it must never do: decide anything about the order (the server's engine does); keep the microphone open
  * outside a call or a user-started microphone test; insert untrusted text with innerHTML.
  *
- * Decision: the AudioContext is created/resumed inside the Join and Accept taps (never on page load), because
- * mobile browsers only allow audio to start from a user gesture; resuming at Join lets the ringtone sound later.
+ * Decision: the AudioContext is created/resumed and the ringtone primed inside the Join and Accept taps (and any
+ * later tap), never on page load, because mobile browsers only allow audio to start from a user gesture; priming
+ * at Join lets the ringtone sound when the call arrives.
  */
 import {
   $, END_REASONS, MOCK, ReconnectingSocket, api, avatar, brandMark, chip, errorReason, fmtDuration, fmtINR, h, humanize,
   icon, langBadge, langInfo, mount, normText, openSocket, outcomeInfo, pageHref, phaseStep, STEPS, themeToggle, toast,
 } from "./common.js";
 import { AudioEngine, MicCapture, PcmPlayer, Ringtone, WakeLock, micErrorMessage } from "./audio.js";
+import { Inbox } from "./messages.js";
 
 const app = $("#app");
 const params = new URLSearchParams(window.location.search);
@@ -25,7 +30,19 @@ const params = new URLSearchParams(window.location.search);
 const SCENE = MOCK ? params.get("scene") || "" : "";
 const audio = new AudioEngine();
 const ringtone = new Ringtone(audio);
+/** Seconds after the ring's own timeout before the phone gives up waiting for the server's ring_cancelled. */
+const RING_GRACE_S = 5;
 const wake = new WakeLock();
+// Decision: unlock audio on every tap anywhere (not only Join), so a phone that reloaded the page or joined from a
+// restored tab still rings: mobile browsers only play sound after a tap, and both calls below are idempotent.
+document.addEventListener("pointerdown", () => {
+  audio.unlock();
+  ringtone.prime();
+}, { capture: true, passive: true });
+// If the browser still refuses to ring (no tap since the page loaded), ask for one tap on the ringing screen.
+ringtone.onBlocked = () => {
+  if (dom.ringHint && state.screen === "ringing") dom.ringHint.classList.remove("hidden");
+};
 
 const state = {
   screen: "join",
@@ -42,8 +59,17 @@ const state = {
   micTest: null,
   joinError: null,
   wakeHeld: false,
+  // Device ID from the presence welcome frame: the phone's credential for its own shop's messages.
+  deviceId: null,
+  // The screen to return to after a ring or a call: "waiting" or "messages".
+  idleScreen: "waiting",
 };
 const dom = {};
+/** The shop's text chat with Marico; its state survives screen changes (rings, calls). See messages.js. */
+const inbox = new Inbox({
+  getDeviceId: () => state.deviceId,
+  getRetailerId: () => (state.retailer ? state.retailer.retailer_id : null),
+});
 let ringTimer = null;
 let levelLoop = null;
 
@@ -87,18 +113,23 @@ function setLevel(el, value) {
 }
 
 /**
- * The page header (brand, optional connection chip, theme toggle).
+ * The page header (brand, optional connection chip, Messages button with its unread badge, theme toggle).
  *
  * Args:
  *   withConn: Include the live connection chip.
+ *   withInbox: Include the Messages button (default: with the connection chip, i.e. once joined).
  * Returns:
  *   Element.
  */
-function topBar(withConn = false) {
+function topBar(withConn = false, withInbox = withConn) {
   dom.conn = withConn ? h("span.conn", { role: "status" }) : null;
+  const inboxBtn = withInbox && state.retailer
+    ? h("button.btn.btn-soft.btn-icon.msg-btn", { type: "button", onclick: renderMessages, "aria-label": "Messages from Marico",
+      title: "Messages" }, icon("message"), inbox.badge())
+    : null;
   return h("header.ph-top", null,
     h("a.brand", { href: pageHref("home") }, brandMark(), h("span.brand-name", null, "Marico", h("small", null, "Retailer phone"))),
-    h("div.ph-top-actions", null, dom.conn, themeToggle()));
+    h("div.ph-top-actions", null, dom.conn, inboxBtn, themeToggle()));
 }
 
 /**
@@ -138,6 +169,8 @@ function updateConn() {
 function renderJoin() {
   stopMicTest();
   dom.list = h("ul.shop-list", { role: "listbox", "aria-label": "Shops" });
+  // A live count makes it obvious that the whole list is there (and how many shops a search matched).
+  dom.count = h("p.shop-count.faint", { "aria-live": "polite" });
   dom.picked = h("div.picked");
   dom.joinBtn = h("button.btn.btn-primary.btn-lg.join-btn", { type: "button", onclick: join, disabled: true }, icon("phone"), "Join");
   const search = h("input.input", { type: "search", value: state.query, placeholder: "Search shop, city or ID (e.g. R059)",
@@ -154,6 +187,7 @@ function renderJoin() {
         h("h1", null, "Join as a retailer"),
         h("p.muted", null, "Pick your shop. Marico's AI sales assistant will call this phone and speak your language.")),
       h("div.search.join-search", null, icon("search"), search),
+      dom.count,
       dom.list,
       state.joinError ? h("p.join-error", { role: "alert" }, state.joinError) : null,
       h("p.fine.faint", null, "Every shop here is synthetic demo data. The microphone is used only during a call.")),
@@ -164,6 +198,7 @@ function renderJoin() {
 /** Render the shop list and the picked-shop bar. */
 function renderShopList() {
   if (!dom.list) return;
+  if (dom.count) dom.count.textContent = "";
   if (state.loadError) {
     mount(dom.list, h("li.shop-empty", null, h("p", null, state.loadError),
       h("button.btn.btn-soft.btn-sm", { type: "button", onclick: loadRetailers }, icon("refresh"), "Try again")));
@@ -173,6 +208,10 @@ function renderShopList() {
     const q = state.query.trim().toLowerCase();
     const rows = state.retailers.filter((r) => !q || [r.retailer_id, r.name, r.city, r.state, r.language, langInfo(r.language).native]
       .some((x) => String(x || "").toLowerCase().includes(q)));
+    if (dom.count) {
+      dom.count.textContent = q ? `${rows.length} of ${state.retailers.length} shops match`
+        : `${state.retailers.length} shops · scroll to see all`;
+    }
     mount(dom.list, rows.length ? rows.map((r) => {
       const sel = r.retailer_id === state.selected;
       // Select this retailer as the identity to join with.
@@ -225,6 +264,7 @@ function join() {
   const r = byId(state.selected);
   if (!r) return;
   audio.unlock();
+  ringtone.prime();
   state.retailer = { retailer_id: r.retailer_id, name: r.name, city: r.city, language: r.language,
     language_code: r.language_code, do_not_call: r.do_not_call };
   connectDevice(r.retailer_id);
@@ -243,6 +283,9 @@ function leave() {
   wake.release();
   ringtone.stop();
   state.ring = null;
+  state.deviceId = null;
+  state.idleScreen = "waiting";
+  inbox.reset();
   renderJoin();
 }
 
@@ -284,8 +327,22 @@ function onDeviceMessage(msg) {
   switch (msg.type) {
     case "welcome":
       if (msg.retailer) state.retailer = { ...state.retailer, ...msg.retailer };
+      // Every (re)connect issues a new device ID; reload the chat so messages sent meanwhile are not missed.
+      state.deviceId = msg.device_id || null;
+      inbox.load();
       if (state.screen === "waiting") renderWaiting();
       break;
+    case "message":
+    case "typing": {
+      const fresh = inbox.onFrame(msg);
+      // Decision: a toast only on calm screens (waiting, summary), over every screen, because a ring or a call must
+      // keep the whole screen; the unread badge still counts the message.
+      if (fresh && ["waiting", "ended", "error"].includes(state.screen)) {
+        toast({ kind: "info", icon: "message", title: "New message from Marico", body: fresh.text,
+          action: { label: "Open", onClick: renderMessages } });
+      }
+      break;
+    }
     case "ring":
       if (state.call || state.screen === "ringing") {
         // Already busy: tell the server at once instead of letting the second ring time out.
@@ -301,7 +358,7 @@ function onDeviceMessage(msg) {
       if (state.ring && state.ring.call_id === msg.call_id) {
         state.ring = null;
         ringtone.stop();
-        renderWaiting();
+        renderIdle();
         toast({ kind: "info", icon: "phone", title: msg.reason === "timeout" ? "Missed call from Marico" : "Marico cancelled the call",
           body: msg.reason === "timeout" ? "The call rang out. You will be called again later." : "Stay on this screen for the next call." });
       }
@@ -321,6 +378,7 @@ function onDeviceMessage(msg) {
 /** The waiting screen: online pulse, shop identity, microphone test, tips, leave. */
 function renderWaiting() {
   const r = state.retailer || {};
+  state.idleScreen = "waiting";
   dom.waitStatus = h("p.wait-status", { role: "status" });
   dom.testLevels = levels("test-levels");
   dom.testMsg = h("span.faint.test-msg");
@@ -336,18 +394,42 @@ function renderWaiting() {
         h("p.muted.wait-id", null, `${r.retailer_id || ""} · ${r.city || ""}`),
         langBadge(r.language_code || r.language, { withName: true }),
         dom.waitStatus),
+      inbox.card(renderMessages),
       h("section.card.wait-card", null,
         h("div.tip", null, h("span.tip-icon", null, icon("mic")),
           h("div.tip-text", null, h("b", null, "Microphone check"), h("div.test-row", null, dom.testLevels, dom.testMsg)),
           dom.testBtn),
         h("div.tip", null, h("span.tip-icon", null, icon("volume")),
-          h("div.tip-text", null, h("b", null, "Turn the volume up"), h("span.faint", null, "The assistant speaks through this phone's speaker or earphones."))),
+          h("div.tip-text", null, h("b", null, "Ringtone and volume"),
+            h("span.faint", null, "Turn the volume up. The phone rings here; the assistant speaks through the speaker or earphones.")),
+          h("button.btn.btn-soft.btn-sm", { type: "button", onclick: testRingtone }, icon("volume"), "Play ringtone")),
         dom.wakeRow),
       h("button.btn.btn-ghost.leave-btn", { type: "button", onclick: leave }, "Leave and pick another shop")));
   updateConn();
   renderWakeRow();
   renderWaitStatus();
   document.title = `${r.name || "Waiting"} · Marico retailer phone`;
+}
+
+// ============================================================================================ messages
+/** The Messages screen: the shop's text chat with Marico's AI assistant (built by the inbox, messages.js). */
+function renderMessages() {
+  if (state.ring || state.call) return; // a ring or a call keeps the screen
+  stopMicTest();
+  state.idleScreen = "messages";
+  show("messages", topBar(true, false), inbox.view({ onBack: renderWaiting }));
+  updateConn();
+  inbox.opened();
+  // The chat now shows what the "new message" toasts announced, so dismiss them instead of covering the header.
+  document.querySelectorAll(".toast-stack .toast").forEach((el) => el.remove());
+  const r = state.retailer || {};
+  document.title = `Messages · ${r.name || "Marico retailer phone"}`;
+}
+
+/** Back to the screen the retailer was on before a ring or a call (waiting or Messages). */
+function renderIdle() {
+  if (state.idleScreen === "messages") renderMessages();
+  else renderWaiting();
 }
 
 /** The status line under the shop name (online / connecting / do-not-call). */
@@ -370,6 +452,17 @@ function renderWakeRow() {
     h("div.tip-text", null, h("b", null, state.wakeHeld ? "Screen stays on" : "Keep the screen on"),
       h("span.faint", null, state.wakeHeld ? "This page keeps the screen awake while you wait."
         : wake.supported ? "Tap anywhere if the screen dims." : "This browser cannot keep the screen awake; keep it on yourself.")));
+}
+
+/** Play one ringtone loop (sound check, and it unlocks playback for the real ring on strict browsers). */
+function testRingtone() {
+  audio.unlock();
+  ringtone.prime();
+  if (ringtone.ringing) {
+    ringtone.stop();
+    return;
+  }
+  ringtone.start(3.2);
 }
 
 /** Start or stop the microphone test (level meter for 10 s). */
@@ -422,9 +515,16 @@ function renderRinging() {
   const ring = state.ring;
   const r = state.retailer || {};
   dom.ringCount = h("span.ring-count.num");
+  dom.ringHint = h("button.ring-hint.hidden", { type: "button", onclick: () => {
+    audio.unlock();
+    ringtone.retry();
+    dom.ringHint.classList.add("hidden");
+  } }, icon("volume"), "Tap to hear the ringtone");
+  ringtone.stop(); // a test ring may still be playing: the call ring starts from the beginning
   show("ringing",
     h("main.screen.ring-screen", { id: "main", role: "alertdialog", "aria-labelledby": "ring-title", "aria-describedby": "ring-sub" },
       h("div.ring-top", null, h("span.ring-label", null, h("span.ring-dot"), "Incoming call"), dom.ringCount),
+      dom.ringHint,
       h("div.ring-center", null,
         h("div.ring-logo.pulse", null, h("span.ring-wave"), h("span.ring-wave"), h("span.ring-wave"), h("span.ring-mark", null, brandMark())),
         h("h1", { id: "ring-title" }, "Marico"),
@@ -445,8 +545,19 @@ function renderRinging() {
       clearInterval(ringTimer);
       return;
     }
-    const left = Math.max(0, Math.round(Number(state.ring.expires_in || 30) - (Date.now() - state.ring.receivedAt) / 1000));
+    const elapsed = (Date.now() - state.ring.receivedAt) / 1000;
+    const expires = Number(state.ring.expires_in || 30);
+    const left = Math.max(0, Math.round(expires - elapsed));
     dom.ringCount.textContent = `${left} s`;
+    // Safety net: if the server's ring_cancelled never arrives (presence socket dropped), stop ringing on our own
+    // a few seconds after the ring time is up, so the phone never rings forever.
+    if (elapsed > expires + RING_GRACE_S) {
+      clearInterval(ringTimer);
+      ringtone.stop();
+      state.ring = null;
+      renderIdle();
+      toast({ kind: "info", icon: "phone", title: "Missed call from Marico", body: "The call rang out. You will be called again later." });
+    }
   };
   tick();
   ringTimer = setInterval(tick, 1000);
@@ -459,7 +570,7 @@ function decline() {
   ringtone.stop();
   state.ring = null;
   if (ring && state.device) state.device.send({ type: "decline", call_id: ring.call_id, reason: "declined" });
-  renderWaiting();
+  renderIdle();
   toast({ kind: "info", icon: "hangup", title: "Call declined", body: "Marico can call you again later.", timeout: 3000 });
 }
 
@@ -508,7 +619,8 @@ async function accept() {
       return;
     }
     try {
-      call.player = new PcmPlayer(audio, { sampleRate: 24000, onSpeaking: (on) => {
+      // The microphone lets the player lower the agent's voice as soon as the retailer talks over it (barge-in).
+      call.player = new PcmPlayer(audio, { sampleRate: 24000, mic: call.mic, onSpeaking: (on) => {
         call.agentSpeaking = on;
         renderSpeaking();
       } });
@@ -857,7 +969,7 @@ function renderEnded() {
         placed ? h("p.fine.faint", null, "Your distributor delivers as usual. Prices are the distributor billing rates.") : null),
       h("button.btn.btn-primary.btn-lg", { type: "button", onclick: () => {
         state.summary = null;
-        renderWaiting();
+        renderIdle();
       } }, "Done")));
   updateConn();
   document.title = "Call ended · Marico";
@@ -868,10 +980,11 @@ function renderEnded() {
 async function boot() {
   renderJoin();
   await loadRetailers();
-  if (SCENE && ["waiting", "ringing", "incall", "ended"].includes(SCENE)) {
+  if (SCENE && ["waiting", "ringing", "incall", "ended", "messages"].includes(SCENE)) {
     state.selected = state.selected || "R059";
     renderShopList();
     join();
+    if (SCENE === "messages") renderMessages();
   }
 }
 

@@ -301,6 +301,24 @@ class DeviceRegistry:
         device.push(message)
         return True
 
+    def send_to_retailer(self, retailer_id: str, message: dict[str, Any]) -> int:
+        """Queue a message for every phone joined as one retailer (text messages reach each of them).
+
+        Must run on the event loop (the outboxes are ``asyncio.Queue`` objects); from a worker thread use
+        :meth:`LiveHub.notify_retailer` with ``threadsafe=True``.
+
+        Args:
+            retailer_id: The retailer.
+            message: JSON-serialisable message, e.g. ``{"type": "message", "message": ..., "thread": ...}``.
+
+        Returns:
+            How many phones received it (0 when none is joined: the message waits in the database).
+        """
+        devices = [d for d in self._devices.values() if d.retailer_id == retailer_id]
+        for device in devices:
+            device.push(message)
+        return len(devices)
+
     def set_status(self, device_id: str, status: str, call_id: str | None = None) -> None:
         """Change a phone's status (idle, ringing, in_call) and announce it (``device.status``).
 
@@ -723,6 +741,32 @@ class LiveHub:
     voice_runner: VoiceRunner | None = None
     # Record checks scheduled from synchronous code on the loop (kept referenced until done, so none is collected).
     _background: set[asyncio.Task[None]] = field(default_factory=set, repr=False)
+
+    def notify_retailer(self, retailer_id: str, message: dict[str, Any], *, threadsafe: bool = False) -> None:
+        """Push a frame to every phone joined as a retailer (text messages, typing indicator).
+
+        Args:
+            retailer_id: The retailer.
+            message: The frame.
+            threadsafe: True when called from a worker thread (the text message channel answers there).
+        """
+        if threadsafe:
+            self.bus.call_threadsafe(self.devices.send_to_retailer, retailer_id, message)
+        else:
+            self.devices.send_to_retailer(retailer_id, message)
+
+    def retailer_busy(self, retailer_id: str) -> bool:
+        """Whether a retailer has a call ringing or in progress (outreach does not message them meanwhile).
+
+        Returns a best-effort answer from any thread (a read of the registry; no state changes).
+
+        Args:
+            retailer_id: The retailer.
+
+        Returns:
+            True when a live call for the retailer is ringing or in progress.
+        """
+        return any(c.retailer_id == retailer_id and c.status in ("ringing", "in_call") for c in self.calls.active())
 
     def publish_call_event(self, event: dict[str, Any], *, threadsafe: bool = False) -> None:
         """Publish an event, then a ``records.changed`` notice when the call created new records.

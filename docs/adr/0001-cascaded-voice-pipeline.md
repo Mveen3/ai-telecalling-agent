@@ -14,7 +14,7 @@ Stream audio through speech-to-text, a dialogue engine (code plus an LLM), and t
 ## Why
 
 - Cascades are stronger on spoken tool use in Indic languages than speech-to-speech models (VoiceAgentBench, arXiv 2510.07978).
-- Each stage can use the best Indian provider (Sarvam STT and Bulbul voices) and be measured on its own (`docs/MODEL_SELECTION.md`).
+- Each stage can use the best Indian provider (Sarvam STT and Bulbul voices) and be measured on its own (`docs/design/MODEL_SELECTION.md`).
 - Code sits between understanding and speaking, so prices, stock and order state never depend on a model.
 
 ## Alternatives considered
@@ -26,7 +26,7 @@ Stream audio through speech-to-text, a dialogue engine (code plus an LLM), and t
 
 ## Consequences
 
-Three network hops per turn, so every stage streams and fixed lines are pre-rendered (latency budget in `docs/ARCHITECTURE.md` 2.9).
+Three network hops per turn, so every stage streams and fixed lines are pre-rendered (latency budget in `docs/design/ARCHITECTURE.md` 2.9).
 
 ## Revisit if
 

@@ -24,7 +24,7 @@ import logging
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import Any, get_args
 
 from telecaller import __version__
 from telecaller.config import Settings
@@ -90,7 +90,7 @@ class Cart:
             settings: Settings (thresholds, clocks).
             retailer_id: Retailer called.
             call_id: Call ID (part of the idempotency key).
-            channel: voice_ws, voice_webrtc, text_sim or pstn.
+            channel: voice_ws, voice_webrtc, text_sim, text_msg or pstn.
             language: Current language code (copied into the order).
         """
         self.repo, self.settings = repo, settings
@@ -120,6 +120,23 @@ class Cart:
             Units.
         """
         return self.repo.available_now(self.distributor_id, sku_id, self.call_id)
+
+    def _order_channel(self) -> str:
+        """The channel value written on the order (``text_msg`` maps to ``text_sim`` until the model lists it).
+
+        Decision: fall back to the closest allowed label (with the review flag ``channel:text_msg``), over failing
+        validation at the moment of confirmation, because a confirmed order must never be lost to a label.
+
+        Returns:
+            A value the ``Order`` model accepts.
+        """
+        allowed = get_args(Order.model_fields["channel"].annotation)
+        if not allowed or self.channel in allowed:
+            return self.channel
+        flag = f"channel:{self.channel}"
+        if flag not in self.review_flags:
+            self.review_flags.append(flag)
+        return "text_sim" if self.channel.startswith("text") else allowed[0]
 
     def _hold(self, sku_id: str, quantity: int) -> int:
         """Check stock and hold ``quantity`` units of one SKU for this call, atomically (I2, I2b).
@@ -184,19 +201,26 @@ class Cart:
         avail = self._hold(sku_id, new_qty)
         if avail <= 0:
             return CartResult(False, "OUT_OF_STOCK", {"sku_id": sku_id, "available": 0})  # I8
-        if new_qty > avail:
-            return CartResult(False, "STOCK_LIMIT", {"sku_id": sku_id, "available": avail, "requested": new_qty})  # I2
         limit = sanity_limit(self.repo, self.retailer.retailer_id, sku_id, self.settings.business)
         # Decision: the sanity check follows who said the number, over the line's origin, because a counter quantity
         # to a cross-sell is the retailer's number and can be misheard like any other (I5); the origin stays on the
         # line for attribution.
         retailer_stated = (source == "retailer") if stated is None else stated
+        # Decision: the sanity check (I5) runs BEFORE the stock cap (I2), over capping first, because "15000" for a
+        # product usually bought 3 at a time is almost always a mishearing ("15"); offering the whole remaining stock
+        # for it ("only 65 left, send 65?") was heard in a live call. The cap applies once the number is confirmed.
         if retailer_stated and new_qty > limit and not sanity_confirmed:
-            # I5 (D19): hold the stated number until the retailer confirms it ("pachaas bola ya pandrah?").
+            # I5 (D19): hold the stated number until the retailer confirms it ("pachaas bola ya pandrah?"). When it
+            # exceeds the stock no hold was written (try_hold holds only what fits).
             self.lines[sku_id] = CartLine(sku_id, new_qty, source, "PENDING", utterance)
             self._changed(sku_id, hold_written=True)
             return CartResult(False, "SANITY_CONFIRM", {"sku_id": sku_id, "quantity": new_qty,
-                                                        "limit": float(limit)})
+                                                        "limit": float(limit), "available": avail})
+        if new_qty > avail:
+            if sku_id in self.lines and self.lines[sku_id].state == "PENDING":
+                del self.lines[sku_id]  # a confirmed-but-too-large pending line never stays in the cart
+                self._changed(sku_id)
+            return CartResult(False, "STOCK_LIMIT", {"sku_id": sku_id, "available": avail, "requested": new_qty})  # I2
         self.lines[sku_id] = CartLine(sku_id, new_qty, source, "OK", utterance)
         self._changed(sku_id, hold_written=True)
         return CartResult(True, "OK", {"sku_id": sku_id, "quantity": new_qty, "previous": current,
@@ -291,7 +315,7 @@ class Cart:
                       order_value_inr=sum(x.line_value_inr for x in lines), confirmation_status="CONFIRMED",
                       confirmation=OrderConfirmation(utterance=utterance, turn_index=turn_index,
                                                      timestamp=now.isoformat(), read_back_version=version),
-                      language=self.language, channel=self.channel, agent_version=AGENT_VERSION,
+                      language=self.language, channel=self._order_channel(), agent_version=AGENT_VERSION,
                       review_flags=list(self.review_flags))
         # Decision: re-check every line inside the insert transaction over trusting the holds, because a hold can
         # expire in a long call and the units go to another call; the retailer must then hear a corrected read-back.

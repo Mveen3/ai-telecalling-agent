@@ -6,8 +6,10 @@
  *   caption / agent_speaking / ended, and the text-call "snapshot") to one in-memory state per call_id. It is
  *   idempotent: the same snapshot arriving twice (HTTP response and the bus copy of a text turn) renders once.
  * - CallPanel: the call screen: header (shop, language, status, timer, latency, hang up), the phase stepper,
- *   transcript bubbles with greyed interim captions, the cart with line values and a counting total, the events
- *   feed (callbacks, complaints, escalations, do-not-call), and the confirmed order JSON.
+ *   transcript bubbles with greyed interim captions, the pre-call brief (when ready), the cart with line values and a
+ *   counting total, the events feed (callbacks, complaints, escalations, do-not-call), and the confirmed order
+ *   (banner; JSON collapsed under it).
+ * - briefCard: the "Pre-call brief" card, also used by the console's Text messages thread.
  * What it must never do: call the backend itself (the console passes callbacks), or render untrusted text with
  * innerHTML.
  *
@@ -42,7 +44,7 @@ function newCall(callId) {
     bubbles: [], bubbleKeys: new Set(), interim: { agent: null, retailer: null },
     feed: [], feedKeys: new Set(), startedAt: null, endedAt: null, ringExpiresAt: null, latency: null,
     agentSpeaking: false, step: -1, maxStep: -1, exit: null, turnIndex: 0, updatedAt: Date.now(),
-    transcriptLoaded: false,
+    transcriptLoaded: false, brief: null,
   };
 }
 
@@ -286,6 +288,7 @@ export function applySnapshot(call, ev, quiet = false) {
     "phase", "language", "outcome"]);
   if (ev.cart) call.cart = ev.cart;
   if (ev.order) call.order = ev.order;
+  if (ev.brief) call.brief = ev.brief;
   if (ev.latency !== undefined && ev.latency !== null) call.latency = ev.latency;
   const turn = Number(ev.turn_index || 0);
   call.turnIndex = Math.max(call.turnIndex, turn);
@@ -375,7 +378,7 @@ function deriveFeed(call, ev, turn, quiet) {
       if (addFeed(call, key, { icon: "checkcircle", tone: "live", title: "Order confirmed",
         detail: `${fmtINR(e.total)} · ${String(e.order_id || "").slice(0, 8)}` })) {
         notices.push({ kind: "ok", icon: "checkcircle", title: `Order confirmed · ${fmtINR(e.total)}`,
-          body: `${who} confirmed the read-back. The order JSON is ready.` });
+          body: `${who} confirmed the read-back. The order is listed under Orders.` });
       }
     } else if (e.tool === "schedule_callback") {
       if (addFeed(call, key, { icon: "calendar", tone: "accent", title: "Callback booked", detail: fmtWhen(e.due_at) })) {
@@ -388,21 +391,16 @@ function deriveFeed(call, ev, turn, quiet) {
       }
     } else if (e.tool === "get_last_order") {
       addFeed(call, key, { icon: "records", tone: "", title: "Checked the last order", detail: `${e.sku_id} · ${e.transaction_id}` });
-    } else if (e.tool === "get_order_summary") {
-      addFeed(call, key, { icon: "orders", tone: "", title: `Read-back v${e.version}`, detail: fmtINR(e.total) });
-    } else if (e.tool === "update_order_line") {
-      addFeed(call, key, { icon: "package", tone: "", title: `Cart: ${e.sku_id} × ${e.qty}`, detail: "line set" });
-    } else if (e.llm) {
-      addFeed(call, key, { icon: "sparkles", tone: "", title: "LLM reply (open question)",
-        detail: `${e.llm}${e.latency_s !== undefined ? ` · ${Number(e.latency_s).toFixed(2)} s` : ""}` });
     }
+    // Decision: cart edits, read-back versions and LLM turns are not feed events (the cart, the stepper and the
+    // latency chip already show them); the feed keeps what a supervisor acts on: confirmations, callbacks,
+    // complaints, escalations, language switches, offers, blocked replies and do-not-call.
   }
   const moveFeed = {
     escalate: { icon: "headset", tone: "saffron", title: "Passed to a person", detail: "Escalation packet created" },
     switch_language: { icon: "globe", tone: "accent", title: "Language switched",
       detail: `Now ${langInfo(ev.language).name}` },
     offer_alternative: { icon: "refresh", tone: "", title: "Offered an in-stock alternative", detail: "Stock checked" },
-    recommend_replenishment: { icon: "trend", tone: "", title: "Suggested a due SKU", detail: "From purchase history" },
     offer_cross_sell: { icon: "sparkles", tone: "", title: "Cross-sell offered", detail: "One offer per call" },
   };
   for (const m of moves) {
@@ -422,6 +420,53 @@ function deriveFeed(call, ev, turn, quiet) {
 }
 
 // ======================================================================================== the panel
+/**
+ * Display name of the model that wrote a brief ("gemini-3.1-pro-preview" -> "Gemini 3.1 Pro").
+ *
+ * Args:
+ *   model: Model ID.
+ * Returns:
+ *   Short label.
+ */
+function modelLabel(model) {
+  const m = /^gemini-(\d+(?:\.\d+)?)-(pro|flash-lite|flash)/i.exec(String(model || ""));
+  if (!m) return String(model || "");
+  return `Gemini ${m[1]} ${m[2].split("-").map((w) => w[0].toUpperCase() + w.slice(1)).join("-")}`;
+}
+
+/**
+ * The "Pre-call brief" card: what the strongest model suggests leading with, written before the call or message.
+ *
+ * Decision: a collapsible card that is hidden unless the brief is ready (or quietly "Preparing…"), over showing
+ * failed or disabled briefs, because the brief is advice for the supervisor; the call never waits for it.
+ *
+ * Args:
+ *   brief: snapshot.brief ({status, model, headline, lead_sku_id, lead_reason, talking_points, objections}) or null;
+ *     an optional ``lead_name`` (product name) is preferred over looking the SKU up.
+ *   nameFor: Optional function turning a SKU ID into a product name (falls back to the SKU ID).
+ * Returns:
+ *   Element, or null when there is nothing to show.
+ */
+export function briefCard(brief, nameFor = (sku) => sku) {
+  if (!brief || (brief.status !== "ready" && brief.status !== "pending")) return null;
+  const label = brief.model ? h("span.brief-model", null, icon("sparkles"), modelLabel(brief.model)) : null;
+  if (brief.status === "pending") {
+    return h("section.side-card.brief-card.is-pending", null,
+      h("div.side-head", null, h("span.side-title", null, icon("bot"), "Pre-call brief"), label),
+      h("p.faint.small.brief-wait", null, h("span.spinner", { "aria-hidden": "true" }), "Preparing brief…"));
+  }
+  const points = (brief.talking_points || []).slice(0, 4);
+  const objections = (brief.objections || []).slice(0, 3);
+  return h("details.side-card.brief-card", { open: true },
+    h("summary.side-head", null, h("span.side-title", null, icon("bot"), "Pre-call brief"), label),
+    brief.headline ? h("p.brief-headline", null, brief.headline) : null,
+    brief.lead_sku_id ? h("p.brief-lead", null, h("b", null, `Lead with ${brief.lead_name || nameFor(brief.lead_sku_id)}`),
+      brief.lead_reason ? `: ${brief.lead_reason}` : "") : null,
+    points.length ? h("ul.brief-points", null, points.map((p) => h("li", null, p))) : null,
+    objections.length ? h("ul.brief-objections", null, objections.map((o) => h("li", null,
+      h("span.faint", null, "If "), `“${o.objection}”`, h("span.brief-arrow", { "aria-hidden": "true" }, " → "), o.answer))) : null);
+}
+
 /**
  * Format the latency field of a call event (a number of seconds, or an object of stage timings).
  *
@@ -554,6 +599,7 @@ export class CallPanel {
     d.feed = h("ol.feed", { "aria-label": "Call events" });
     d.feedEmpty = h("div.feed-empty.faint", null, "Callbacks, complaints, escalations and do-not-call requests appear here.");
     d.orderBox = h("div.order-box");
+    d.briefBox = h("div.brief-box");
     let composer = null;
     if (this.opts.mode === "text") {
       d.input = h("input.input", {
@@ -581,6 +627,7 @@ export class CallPanel {
       h("div.cp-body", null,
         h("div.cp-convo", null, d.ringStage, d.scroller, composer),
         h("aside.cp-side", null,
+          d.briefBox,
           h("section.side-card", null,
             h("div.side-head", null, h("span.side-title", null, icon("orders"), "Cart"), d.cartStatus),
             h("table.table.cart-table", null,
@@ -631,6 +678,7 @@ export class CallPanel {
     this.renderCart(call);
     this.renderFeed(call);
     this.renderOrder(call);
+    this.renderBrief(call);
     if (d.input) {
       const closed = TERMINAL.has(call.status);
       d.input.disabled = closed || this.sending;
@@ -717,8 +765,12 @@ export class CallPanel {
       const b = call.bubbles[i];
       const info = langInfo(b.language);
       const who = b.speaker === "agent" ? `${call.agent_name || "Agent"} · AI` : call.retailer_name || "Retailer";
+      // Decision: a language badge only on the first bubble and where the language changes (a switch the agent
+      // followed), over a badge on every bubble, so the transcript stays clean and a switch stands out.
+      const prev = i > 0 ? call.bubbles[i - 1].language : null;
+      const showLang = b.language && (i === 0 || (prev && langInfo(prev).code !== info.code));
       d.bubbles.append(h("div.bubble", { class: b.speaker === "agent" ? "agent" : "user" },
-        h("div.bubble-meta", null, h("span.who", null, who), b.language ? langBadge(b.language, { small: true }) : null),
+        h("div.bubble-meta", null, h("span.who", null, who), showLang ? langBadge(b.language, { small: true }) : null),
         h("p", { lang: info.tag || null }, b.text)));
     }
     if (call.bubbles.length === 0 && this.rendered.bubbles === 0 && call.status === "in_call") {
@@ -766,8 +818,8 @@ export class CallPanel {
       const source = ln.source && ln.source !== "retailer" ? chip("accent", ln.source === "cross_sell" ? "cross-sell" : "suggested") : null;
       const pending = ln.state && ln.state !== "OK" ? chip("saffron", humanize(ln.state)) : null;
       return h("tr", { class: isNew ? "row-new" : changed ? "row-changed" : null },
-        h("td", null, h("div.item-name", null, ln.name || ln.sku_id), h("div.item-sub.faint", null, ln.sku_id,
-          source ? " · " : null, source, pending ? " · " : null, pending)),
+        h("td", { title: ln.sku_id }, h("div.item-name", null, ln.name || ln.sku_id),
+          source || pending ? h("div.item-sub.faint", null, source, source && pending ? " " : null, pending) : null),
         h("td.num", null, h("b", null, String(ln.quantity)), h("div.faint.unit", null, ln.selling_unit || "")),
         h("td.num", null, fmtINR(ln.unit_price_inr)),
         h("td.num", null, h("b", null, fmtINR(ln.line_value_inr))));
@@ -819,13 +871,16 @@ export class CallPanel {
         const ok = await copyText(JSON.stringify(call.order, null, 2));
         toast({ kind: ok ? "ok" : "bad", title: ok ? "Order JSON copied" : "Copy failed", timeout: 2500 });
       } }, icon("copy"), "Copy");
-      parts.push(h("details.side-card.order-json", { open: true },
-        h("summary", null, h("span.side-title", null, icon("checkcircle"), "Order JSON"),
-          h("span.faint.mono", null, String(call.order.order_id || "").slice(0, 8)), copy),
+      // Decision: the confirmation banner is always visible and the order JSON is collapsed under it, over an
+      // open JSON block, because the operator needs "confirmed, how much" at a glance; the JSON (what the order
+      // system receives) stays one click away for the technical review.
+      parts.push(h("section.side-card.order-confirmed", null,
         h("div.order-banner", null, icon("checkcircle"),
-          h("div", null, h("b", null, `Confirmed · ${fmtINR(call.order.order_value_inr)}`),
-            h("span.faint", null, `${call.order.lines.length} line(s) · ${call.order.total_units} units · sent to the OMS`))),
-        jsonView(call.order)));
+          h("div", null, h("b", null, `Order confirmed · ${fmtINR(call.order.order_value_inr)}`),
+            h("span.faint", null, `${call.order.lines.length} line${call.order.lines.length > 1 ? "s" : ""} · ${call.order.total_units} units · sent to the order system`))),
+        h("details.order-json", null,
+          h("summary", null, h("span", null, "Order JSON"), h("span.faint.mono", null, String(call.order.order_id || "").slice(0, 8)), copy),
+          jsonView(call.order))));
     }
     if (TERMINAL.has(call.status) && call.status === "ended") {
       const info = outcomeInfo(call.outcome);
@@ -839,6 +894,21 @@ export class CallPanel {
           h("span.label", null, "Duration"), h("span.num", null, dur !== null ? fmtDuration(dur) : "–"))));
     }
     mount(d.orderBox, parts);
+  }
+
+  /**
+   * The pre-call brief card (re-rendered only when the brief changes, so an open/closed toggle survives turns).
+   *
+   * Args:
+   *   call: Call state.
+   */
+  renderBrief(call) {
+    const b = call.brief || null;
+    const key = b ? `${b.status}|${b.headline}|${b.created_at}` : "none";
+    if (this.rendered.briefKey === key) return;
+    this.rendered.briefKey = key;
+    const names = new Map(((call.cart && call.cart.lines) || []).map((l) => [l.sku_id, l.name]));
+    mount(this.dom.briefBox, briefCard(b, (sku) => names.get(sku) || sku));
   }
 
   /** Once-a-second refresh of the timer and the ring countdown. */

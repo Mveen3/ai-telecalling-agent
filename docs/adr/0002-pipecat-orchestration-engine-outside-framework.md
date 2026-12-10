@@ -15,7 +15,7 @@ Use Pipecat 1.18.0 for the voice pipeline and wrap the plain-Python `DialogueEng
 
 - Pipecat ships Sarvam realtime STT and TTS services, `SmallWebRTCTransport`, interruption handling and `UserBotLatencyObserver` (verified in the installed 1.18.0 source).
 - Keeping the engine framework-free lets 30 scenario tests run offline in seconds and lets the text simulator use the exact same brain.
-- In a third-party benchmark Pipecat had the lowest median latency of the frameworks compared (`docs/MODEL_SELECTION.md` 3.5).
+- In a third-party benchmark Pipecat had the lowest median latency of the frameworks compared (`docs/design/MODEL_SELECTION.md` 3.5).
 
 ## Alternatives considered
 

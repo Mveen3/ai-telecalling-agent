@@ -48,9 +48,28 @@ def cart_view(repo: SQLiteRepository, sess: Session) -> dict[str, Any]:
             "review_flags": list(sess.cart.review_flags)}
 
 
+def _brief_view(repo: SQLiteRepository, sess: Session, engine: Any) -> dict[str, Any] | None:
+    """The call's pre-call brief for the console (advisory), with the lead product's display name.
+
+    Args:
+        repo: Repository (product names).
+        sess: The call.
+        engine: The dialogue engine (its ``call_brief``), or None.
+
+    Returns:
+        ``{**brief.as_dict(), "lead_name": ...}`` when a ready brief exists, else None.
+    """
+    brief = engine.call_brief(sess) if engine is not None and hasattr(engine, "call_brief") \
+        else getattr(sess, "brief", None)
+    if brief is None or getattr(brief, "status", "") != "ready":
+        return None
+    lead = brief.lead_sku_id
+    return {**brief.as_dict(), "lead_name": repo.product(lead).display_name if lead else None}
+
+
 def call_snapshot(repo: SQLiteRepository, sess: Session, reply: Reply | None = None, *, kind: str = "call.turn",
                   user_text: str | None = None, user_language: str | None = None,
-                  extra: dict[str, Any] | None = None) -> dict[str, Any]:
+                  extra: dict[str, Any] | None = None, engine: Any = None) -> dict[str, Any]:
     """One call event in the shared shape (see the module docstring).
 
     Args:
@@ -61,6 +80,7 @@ def call_snapshot(repo: SQLiteRepository, sess: Session, reply: Reply | None = N
         user_text: The retailer's final transcript this turn, if any.
         user_language: The language the STT (or the text channel) reported for it.
         extra: Channel-specific fields merged in last (e.g. ``device_id``, latency).
+        engine: The dialogue engine, for the pre-call brief (``brief`` is None without it).
 
     Returns:
         A JSON-serialisable dict.
@@ -77,6 +97,7 @@ def call_snapshot(repo: SQLiteRepository, sess: Session, reply: Reply | None = N
         "cart": cart_view(repo, sess), "order": sess.cart.order, "outcome": sess.outcome, "ended": sess.ended,
         "at": datetime.now().isoformat(timespec="seconds"),
     }
+    event["brief"] = _brief_view(repo, sess, engine)
     if extra:
         event.update(extra)
     return event

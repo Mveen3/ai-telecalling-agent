@@ -598,3 +598,17 @@ def test_D26_assets_are_served_from_the_ui_folder(client: TestClient) -> None:
     if not files:
         pytest.skip("no UI assets yet")
     assert client.get(f"/assets/{files[0].name}").status_code == 200
+
+
+def test_D26_assets_revalidate_so_a_redeploy_reaches_open_browsers(client: TestClient) -> None:
+    """Assets are sent with ``Cache-Control: no-cache`` plus an ETag, so a browser revalidates each script and style.
+
+    Without an explicit header a browser caches ES modules heuristically (hours), and a redeployed console could
+    run new HTML against stale scripts (seen with the theme switch). A repeat request with the ETag gets a 304.
+    """
+    first = client.get("/assets/theme-boot.js")
+    assert first.status_code == 200 and first.headers["cache-control"] == "no-cache"
+    assert first.headers["x-content-type-options"] == "nosniff"
+    again = client.get("/assets/theme-boot.js", headers={"If-None-Match": first.headers["etag"]})
+    assert again.status_code == 304
+    assert client.get("/").headers["cache-control"] == "no-cache"

@@ -6,7 +6,14 @@
  *   any 401 later (expired session) returns to the card.
  * - The live feed: one reconnecting /ws/console socket (hello -> devices + calls, then device.* / call.* /
  *   records.changed events) feeding a CallStore (callview.js) that both call panels render from.
- * - Views (hash routes): #live, #planner, #orders, #escalations, #records, #insights, #text.
+ * - Views (hash routes): #live, #messages, #planner, #orders, #escalations, #records, #insights; Orders and Insights
+ *   download Excel/CSV files from /api/export/... (built on the server from the same numbers the views show).
+ *   Old #text links (the former Text simulator) land on #messages.
+ * - Text messages: the asynchronous text channel between Marico's AI and retailers (/api/messages/...): thread list,
+ *   chat, cart/order side card, "Message a retailer", "Run outreach now" and a demo-only "reply as the retailer".
+ * - Do-not-call admin: "Allow calls again…" / "Mark do not call…" dialogs (POST /api/retailers/{id}/do-not-call),
+ *   offered wherever a do-not-call shop is shown (Live calls cards, the planner, Records); each decision carries
+ *   who, why and when and is stored by the server as an audited DNCUpdate record.
  * What it must never do: decide business rules (who may be called, prices, quantities): the server enforces them
  * and the console only explains its answers (403 do_not_call, 409 busy / too_many_calls); insert untrusted text
  * with innerHTML; store the passcode anywhere (the server sets an HttpOnly cookie).
@@ -18,42 +25,72 @@ import {
   $, MOCK, ReconnectingSocket, api, avatar, brandMark, chip, copyText, debounce, errorReason, fmtINR, fmtNum, fmtPct,
   fmtWhen, h, humanize, icon, jsonView, langBadge, langInfo, mount, outcomeInfo, pageHref, themeToggle, toast,
 } from "./common.js";
-import { CallPanel, CallStore, callStatusChip } from "./callview.js";
+import { RINGBACK_URL, Ringtone } from "./audio.js";
+import { CallPanel, CallStore, briefCard, callStatusChip } from "./callview.js";
 import { meter, rankedBars, statTile } from "./charts.js";
 
 const app = $("#app");
 const store = new CallStore();
+/**
+ * The ringback the console plays while a phone it called is ringing (soft chime; no vibration, no WebAudio).
+ *
+ * Decision: a quiet synthesised chime (scripts/build_ringtones.py) over silence or a telephone-style tone, so the
+ * operator hears that the phone is ringing without a harsh sound in the room; it stops on answer, decline,
+ * no-answer or cancel because it follows the call's status in the CallStore.
+ */
+const ringback = new Ringtone(null, { src: RINGBACK_URL, volume: 0.6, vibrate: false });
+store.addEventListener("change", () => syncRingback());
 /** Call statuses that never change again. */
 const TERMINAL = new Set(["ended", "declined", "no_answer"]);
 
-/** The console's navigation: one entry per view, in sidebar order. */
+/**
+ * The console's navigation: one entry per view, in sidebar order.
+ *
+ * Decision: "Text messages" replaces the Text simulator directly under Live calls, because the text channel is now a
+ * real, asynchronous conversation with the retailer's phone (the same engine), so a separate typing playground
+ * would duplicate it; the demo "reply as the retailer" box inside a thread keeps the no-phone rehearsal path.
+ */
 const VIEWS = [
   { id: "live", label: "Live calls", icon: "live", title: "Live calls",
-    sub: "Phones that joined as retailers. Ring one and follow the call as it happens." },
+    sub: "Ring a retailer's phone and follow the call as it happens." },
+  { id: "messages", label: "Text messages", icon: "message", title: "Text messages",
+    sub: "Marico's AI texts retailers when stock is due and answers their replies at once. Same engine as calls." },
   { id: "planner", label: "Call planner", icon: "planner", title: "Call planner",
-    sub: "Who to call in each window, and why now: due SKUs, order value, opportunity and stock." },
+    sub: "Who to call in each window, and why now." },
   { id: "orders", label: "Orders", icon: "orders", title: "Orders",
-    sub: "Orders the retailer confirmed after the read-back, as sent to the order system." },
+    sub: "Orders retailers confirmed after the read-back. Download them as Excel or CSV." },
   { id: "escalations", label: "Escalations", icon: "escalation", title: "Escalations",
     sub: "Calls the agent passed to a person. Assign, resolve or close each one." },
   { id: "records", label: "Records", icon: "records", title: "Records",
     sub: "Callbacks, complaints, demand gaps, do-not-call requests, consent and call logs." },
   { id: "insights", label: "Insights", icon: "insights", title: "Insights",
-    sub: "Headline results from every call recorded so far." },
-  { id: "text", label: "Text simulator", icon: "keyboard", title: "Text simulator",
-    sub: "Play the retailer by typing. Same engine, rules and safety rails as the voice call." },
-];
-
-/** Typed retailer lines offered as one-tap chips in the text simulator (Hindi, Hinglish and English). */
-const QUICK_REPLIES = [
-  "haan ji", "haan boliye", "Parachute 200 ml ke 10 bhej do", "Livon serum 50 ml ke 10", "10 nahi, 15 kar do",
-  "bas, itna hi", "haan, confirm karo", "Let's talk in English", "kal shaam 6 baje call karna",
-  "kisi insaan se baat karao",
+    sub: "Sales, suggestions, lost demand, the due pipeline and the service queue. Download as Excel or CSV." },
 ];
 
 /** Preferred display order for record kinds on the Records view. */
 const KIND_ORDER = ["CallbackTask", "ComplaintTicket", "Escalation", "DemandGap", "MarketInsight", "DNCUpdate",
   "RetailerStockNote", "RecommendationEvent", "ClarificationEvent", "ConsentRecord", "CallAuditRecord"];
+
+// Display names for record kinds. Decision: a fixed map over splitting the class name, because
+// acronyms ("DNCUpdate", "OMSAck") split into unreadable words; unknown kinds still fall back to the split.
+const KIND_LABELS = {
+  CallbackTask: "Callback", ComplaintTicket: "Complaint", Escalation: "Escalation", DemandGap: "Demand gap",
+  MarketInsight: "Market insight", DNCUpdate: "Do not call", RetailerStockNote: "Stock note",
+  RecommendationEvent: "Suggestion", ClarificationEvent: "Clarification", ConsentRecord: "Consent",
+  CallAuditRecord: "Call audit", OMSAck: "OMS receipt", CallLog: "Call log",
+};
+
+/**
+ * Human-readable name of a record kind.
+ *
+ * Args:
+ *   kind: Record class name, e.g. "DNCUpdate".
+ * Returns:
+ *   Display label, e.g. "Do not call".
+ */
+function kindLabel(kind) {
+  return KIND_LABELS[kind] || humanize(String(kind || "").replace(/([a-z])([A-Z])/g, "$1 $2"));
+}
 
 const state = {
   config: null,
@@ -74,13 +111,16 @@ const state = {
   openEscalations: null,
   recordsKind: "all",
   escFilter: "open",
-  textRid: "R059",
-  textQuery: "",
+  threads: null,
+  msgSel: null,
+  msgDetail: null,
+  msgFilter: "all",
+  msgQuery: "",
+  msgDemoOpen: false,
   listening: false,
 };
 let feed = null;
 let livePanel = null;
-let textPanel = null;
 const viewEls = new Map();
 const dom = {};
 
@@ -331,9 +371,8 @@ function renderSignIn(note = null) {
     feed.close();
     feed = null;
   }
-  for (const panel of [livePanel, textPanel]) if (panel) clearInterval(panel.timer);
+  if (livePanel) clearInterval(livePanel.timer);
   livePanel = null;
-  textPanel = null;
   viewEls.clear();
   const input = h("input.input", { id: "passcode", type: "password", name: "passcode", autocomplete: "current-password",
     required: true, placeholder: "Shared passcode", "aria-describedby": "signin-msg" });
@@ -406,6 +445,7 @@ function startApp() {
     if (state.view === "planner") showView("planner");
   });
   refreshEscalationCount();
+  loadThreads().catch(() => {});
   if (!state.listening) {
     window.addEventListener("hashchange", route);
     state.listening = true;
@@ -450,9 +490,9 @@ function renderShell() {
     h("a.brand.side-brand", { href: pageHref("home") }, brandMark(),
       h("span.brand-name", null, "Marico", h("small", null, "GT Voice Agent"))),
     nav,
+    // Decision: the demo clock is shown once, in the top bar (visible on every view), not again in the sidebar.
     h("div.side-foot", null,
       fact("Data as of", fmtDate(state.config.as_of)),
-      fact("Demo clock", state.config.demo_clock ? fmtWhen(state.config.demo_clock) : "–"),
       h("span.chip.chip-saffron", { title: "Every retailer, product, price and stock number is synthetic" }, "Synthetic data"),
       h("button.btn.btn-ghost.btn-sm.reset-btn", { type: "button", onclick: resetDemo }, icon("reset"), "Reset demo data")));
   const top = h("header.topbar", null,
@@ -522,12 +562,26 @@ function updateBadges() {
     esc.textContent = String(n || 0);
     esc.title = `${n || 0} open escalation(s)`;
   }
+  const msg = dom.badge_messages;
+  if (msg) {
+    const n = (state.threads || []).filter((t) => t.needs_reply && t.status !== "closed").length;
+    msg.classList.toggle("hidden", !n);
+    msg.classList.add("badge-warn");
+    msg.textContent = String(n);
+    msg.title = `${n} conversation(s) need a reply`;
+  }
 }
 
 // ============================================================================================ routing
 /** Show the view named in the URL hash (default: live). */
 function route() {
-  const id = (window.location.hash || "#live").slice(1).split("?")[0];
+  let id = (window.location.hash || "#live").slice(1).split("?")[0];
+  if (MOCK && !window.location.hash && ["text", "messages"].includes(new URLSearchParams(window.location.search).get("scene"))) id = "messages";
+  // Decision: old #text links (the former Text simulator) land on Text messages, over a dead link.
+  if (id === "text") {
+    id = "messages";
+    window.history.replaceState(null, "", "#messages");
+  }
   showView(VIEWS.some((v) => v.id === id) ? id : "live");
 }
 
@@ -539,7 +593,7 @@ const BUILDERS = {
   escalations: { show: renderEscalations },
   records: { show: renderRecords },
   insights: { show: renderInsights },
-  text: { build: buildText, show: () => renderPickList() },
+  messages: { build: buildMessages, show: showMessages },
 };
 
 /**
@@ -626,7 +680,14 @@ function onFeed(msg) {
       renderDevices();
       break;
     case "records.changed":
+      if ((msg.kinds || []).includes("DNCUpdate")) refreshDnc();
       onRecordsChanged();
+      break;
+    case "dnc.changed":
+      applyDncState(msg.retailer_id, Boolean(msg.do_not_call));
+      break;
+    case "message.new":
+      onMessageNew(msg);
       break;
     case "ping":
       break;
@@ -670,7 +731,6 @@ async function loadRetailers() {
   try {
     state.retailers = await api("/api/public/retailers");
     state.retailerById = new Map(state.retailers.map((r) => [r.retailer_id, r]));
-    renderPickList();
   } catch {
     state.retailers = [];
   }
@@ -722,31 +782,30 @@ async function refreshEscalationCount() {
 
 // ============================================================================================ live view
 /**
- * Build the Live calls view: voice picker, online phones, calls this session, and the call panel.
+ * Build the Live calls view: online phones (with the agent-voice switch), calls this session, and the call panel.
+ *
+ * Decision: the voice choice is a compact switch in the phones card header, over a separate "Agent voice" card
+ * with a description line, because it is a one-click setting made before a call and the space is worth more for
+ * the phones list; the full voice description stays in each option's tooltip.
  *
  * Args:
  *   el: View element.
  */
 function buildLive(el) {
-  dom.liveVoice = h("div.voice-slot");
   dom.devList = h("ul.device-list", { "aria-label": "Online retailers" });
   dom.devCount = h("span.count-pill.num", null, "0");
   dom.callList = h("ul.call-list", { "aria-label": "Calls this session" });
   const panelRoot = h("div.live-panel");
   mount(el, h("div.live-grid", null,
     h("div.live-left", null,
-      h("section.card.side-section", null,
-        h("div.card-head", null, h("div", null, h("h2.card-title", null, "Agent voice"),
-          h("p.card-sub", null, "Used for the next call you place"))),
-        dom.liveVoice),
       h("section.card.side-section.devices-card", null,
-        h("div.card-head", null, h("h2.card-title", null, icon("users"), "Online retailers", dom.devCount)),
+        h("div.card-head.devices-head", null, h("h2.card-title", null, icon("users"), "Online retailers", dom.devCount),
+          h("div.voice-row", null, h("span.faint.small", null, "Agent voice"), voicePicker())),
         dom.devList),
       h("section.card.side-section", null,
         h("div.card-head", null, h("h2.card-title", null, icon("phone"), "Calls this session")),
         dom.callList)),
     panelRoot));
-  mount(dom.liveVoice, voicePicker());
   livePanel = new CallPanel(panelRoot, store, {
     mode: "live", onHangup: hangUp, onRedial: redial, empty: liveEmpty,
   });
@@ -754,33 +813,28 @@ function buildLive(el) {
 }
 
 /**
- * The voice picker (radio group): Sanchita (female) / Aditya (male), synced across views.
+ * The agent-voice switch (radio group): Sanchita (female) / Aditya (male), synced across views.
  *
  * Returns:
  *   Element.
  */
 function voicePicker() {
   const list = voices();
-  const group = h("div.voice-picker", { role: "radiogroup", "aria-label": "Agent voice" });
-  if (!list.length) return h("p.faint", null, "Voice list unavailable; the server default is used.");
-  const desc = h("p.voice-desc.faint", { "aria-live": "polite" });
-  // Decision: one description line for the selected voice under the two options, over squeezing each
-  // description into a narrow card, so the long provider descriptions stay readable.
+  if (!list.length) return h("span.faint.small", null, "Default voice");
+  const group = h("div.voice-switch", { role: "radiogroup", "aria-label": "Agent voice for the next call" });
+  // Mirror the selected voice in every switch on the page (Live calls and Text simulator share the choice).
   const sync = () => {
     for (const b of document.querySelectorAll(".voice-opt")) {
       const on = b.dataset.voice === state.voice;
       b.setAttribute("aria-checked", String(on));
       b.tabIndex = on ? 0 : -1;
     }
-    for (const d of document.querySelectorAll(".voice-desc")) {
-      const v = list.find((x) => x.id === state.voice);
-      d.textContent = v && v.desc ? `${v.name}: ${v.desc}` : "";
-    }
   };
   for (const v of list) {
-    const btn = h("button.voice-opt", { type: "button", role: "radio", dataset: { voice: v.id }, title: v.desc || v.name },
-      h("span.voice-ico", { class: v.gender === "male" ? "male" : "female" }, icon("wave")),
-      h("span.voice-text", null, h("b", null, v.name), h("small", null, v.gender ? `${humanize(v.gender)} voice` : "Voice")));
+    const gender = v.gender ? humanize(v.gender).toLowerCase() : "";
+    const btn = h("button.voice-opt", { type: "button", role: "radio", dataset: { voice: v.id },
+      title: `${v.name}${gender ? ` (${gender} voice)` : ""}${v.desc ? `: ${v.desc}` : ""}` },
+    h("span.voice-ico", { class: v.gender === "male" ? "male" : "female" }, icon("wave")), h("span", null, v.name));
     btn.addEventListener("click", () => {
       state.voice = v.id;
       savePref("mgt-voice", v.id);
@@ -801,7 +855,22 @@ function voicePicker() {
     group.append(btn);
   }
   requestAnimationFrame(sync);
-  return h("div", null, group, desc);
+  return group;
+}
+
+/**
+ * A short "why now" line for a plan row: due SKUs and the most overdue product (details in the tooltip).
+ *
+ * Args:
+ *   row: Plan row with ``facts`` (and the sentence ``reasons``).
+ * Returns:
+ *   Text.
+ */
+function whyShort(row) {
+  const f = row.facts;
+  if (!f) return rupees((row.reasons || [])[0] || "");
+  const more = f.top_due.length > 1 ? ` +${f.due_skus - 1} more` : "";
+  return `${f.due_skus} SKUs due · ${f.top_due[0] || ""}${more}`;
 }
 
 /**
@@ -818,20 +887,6 @@ function deviceFor(rid) {
 }
 
 /**
- * The status chip for a device.
- *
- * Args:
- *   d: DeviceView.
- * Returns:
- *   Chip element.
- */
-function deviceChip(d) {
-  if (d.status === "ringing") return chip("ringing", "Ringing", { dot: true });
-  if (d.status === "in_call") return chip("accent", "On a call", { icon: "phone" });
-  return chip("live", "Online", { dot: true });
-}
-
-/**
  * The Call button for a device (explains why it is disabled).
  *
  * Args:
@@ -842,8 +897,11 @@ function deviceChip(d) {
  */
 function callButton(d, small = true) {
   if (d.do_not_call) {
-    return h("button.btn.btn-soft.btn-sm.btn-dnc", { type: "button", disabled: true, title: "This shop asked not to be called. The agent never calls it." },
-      icon("shield"), "Do not call");
+    // Decision: an enabled "Allow calls…" admin action over a disabled "Do not call" button, because staff must be
+    // able to record a retailer's re-consent (e.g. "call me through an executive") where they see the shop.
+    return h("button.btn.btn-soft.btn-sm.btn-dnc", { type: "button", "aria-label": `Allow calls to ${d.retailer_name} again`,
+      title: "On the do-not-call list: the agent never calls this shop. Click to allow calls again (recorded with your name and reason).",
+      onclick: () => openDncDialog(d.retailer_id, false) }, icon("shield"), "Allow calls…");
   }
   const placing = state.placing.has(d.device_id);
   const busy = d.status !== "idle";
@@ -853,15 +911,21 @@ function callButton(d, small = true) {
         if (state.view !== "live") window.location.hash = "#live";
         if (livePanel && store.get(d.call_id)) livePanel.show(d.call_id);
         renderCalls();
-      } }, icon("live"), "Open call");
+      } }, icon("live"), "Open");
   }
-  const label = placing ? "Calling…" : d.status === "ringing" ? "Ringing…" : d.status === "in_call" ? "On a call" : "Call";
+  const label = placing ? "Calling…" : d.status === "ringing" ? "Ringing…" : d.status === "in_call" ? "On call" : "Call";
   return h("button.btn.btn-primary", { class: small ? "btn-sm" : null, type: "button", disabled: busy || placing,
     onclick: () => placeCall(d), "aria-label": `Call ${d.retailer_name}` },
   placing ? h("span.spinner", { "aria-hidden": "true" }) : icon("phone"), label);
 }
 
-/** Render the online retailer cards (sorted: calls in progress, then by priority, do-not-call last). */
+/**
+ * Render the online retailer cards (sorted: calls in progress, then by priority, do-not-call last).
+ *
+ * Decision: two lines per phone (name + language; city, why now and priority) with the call state carried by the
+ * button and the card's edge colour, over a separate status chip, "online for" time and a boxed "why now" row,
+ * so more phones fit on screen and the Call button is the only action to look for.
+ */
 function renderDevices() {
   if (!dom.devList) return;
   const devs = [...state.devices.values()].sort((a, b) => {
@@ -881,27 +945,22 @@ function renderDevices() {
     mount(dom.devList, devs.map((d) => {
       const plan = state.planByRid.get(d.retailer_id);
       const suppressed = state.suppressedByRid.get(d.retailer_id);
-      let why;
+      let why = null;
+      let tip = `${d.retailer_id}${d.city ? ` · ${d.city}` : ""} · online ${since(d.joined_at)}`;
       if (d.do_not_call) {
-        why = h("p.why.why-dnc", null, icon("shield"), "Never called: this shop is on the do-not-call list.");
+        why = h("span.why-dnc", null, "Do not call");
       } else if (plan) {
-        why = h("p.why", { title: plan.reasons.map(rupees).join("\n") },
-          h("span.why-label", null, "Why now"), h("span.why-text", null, rupees(plan.reasons[0] || "")),
-          h("span.score.num", { title: `Priority score ${plan.score} of 100 (${plan.window} window)` }, String(Math.round(plan.score))));
+        why = h("span.why-text", null, whyShort(plan));
+        tip += `\nPriority ${Math.round(plan.score)} of 100 (${plan.window})\n${plan.reasons.map(rupees).join("\n")}`;
       } else if (suppressed) {
-        why = h("p.why.faint", null, suppressed === "NO_DUE_SKU_IN_STOCK" ? "No due SKU in stock today: not in the plan." : humanize(suppressed));
-      } else {
-        why = null;
+        why = h("span.faint", null, suppressed === "NO_DUE_SKU_IN_STOCK" ? "No due SKU in stock" : humanize(suppressed));
       }
-      return h("li.device", { class: `is-${d.status}${d.do_not_call ? " is-dnc" : ""}`, dataset: { device: d.device_id } },
-        avatar(d.retailer_id, d.retailer_name),
+      return h("li.device", { class: `is-${d.status}${d.do_not_call ? " is-dnc" : ""}`, dataset: { device: d.device_id }, title: tip },
+        avatar(d.retailer_id, d.retailer_name, "sm"),
         h("div.device-main", null,
-          h("div.device-top", null, h("b.device-name", null, d.retailer_name), h("span.rid.mono", null, d.retailer_id)),
-          h("div.device-meta", null, d.city ? h("span", null, d.city) : null, langBadge(d.language, { small: true }),
-            h("span.faint", { title: `Joined ${fmtWhen(d.joined_at)}` }, `online ${since(d.joined_at)}`),
-            d.label ? h("span.faint", null, d.label) : null),
-          why),
-        h("div.device-cta", null, deviceChip(d), callButton(d)));
+          h("div.device-top", null, h("b.device-name", null, d.retailer_name), langBadge(d.language, { small: true })),
+          h("div.device-meta", null, d.city ? h("span", null, d.city) : null, why)),
+        h("div.device-cta", null, callButton(d)));
     }));
   }
   if (livePanel && !livePanel.callId) livePanel.showEmpty();
@@ -924,10 +983,7 @@ function renderCalls() {
     return h("li", null, h("button.call-row", {
       type: "button", "aria-current": focused ? "true" : null,
       onclick: () => {
-        if (c.channel === "text_sim") {
-          window.location.hash = "#text";
-          setTimeout(() => textPanel && textPanel.show(c.call_id), 0);
-        } else if (livePanel) {
+        if (livePanel) {
           livePanel.show(c.call_id);
           renderCalls();
         }
@@ -953,7 +1009,7 @@ function liveEmpty() {
     h("div.empty-art.big", null, h("span.pulse", null, h("span.ring-wave"), h("span.ring-wave"), icon(n ? "phone" : "headset"))),
     h("h3", null, n ? "Pick a retailer and press Call" : "Waiting for a retailer's phone"),
     h("p", null, n
-      ? "The phone rings with Marico's AI sales assistant. Captions, the cart and the confirmed order JSON appear here as the call happens."
+      ? "The phone rings with Marico's AI sales assistant. Captions, the cart and the confirmed order appear here as the call happens."
       : "Open the retailer page on a phone, pick a shop and keep the screen on. It shows up on the left the moment it joins."),
     h("div.join-hint", null, h("span.label", null, "Retailer page"), h("code.mono", null, url),
       h("button.btn.btn-ghost.btn-sm", { type: "button", onclick: async () => {
@@ -1005,6 +1061,7 @@ async function confirmPrecall(name, warnings) {
  */
 async function placeCall(d, override = false) {
   if (state.placing.has(d.device_id)) return;
+  ringback.prime(); // inside the Call click: browsers then allow the ringback to start when the ring begins
   state.placing.add(d.device_id);
   renderDevices();
   let retry = false;
@@ -1044,6 +1101,13 @@ async function placeCall(d, override = false) {
   if (retry) await placeCall(d, true);
 }
 
+/** Play the ringback while any call this console placed is ringing; stop it otherwise. */
+function syncRingback() {
+  const ringing = store.list().some((c) => c.status === "ringing" && state.ownCalls.has(c.call_id));
+  if (ringing) ringback.start();
+  else if (ringback.ringing) ringback.stop();
+}
+
 /**
  * Hang up (or cancel a ringing call) from the console.
  *
@@ -1078,6 +1142,33 @@ function redial(call) {
 }
 
 // ============================================================================================ planner
+/**
+ * The planner's compact "why now": due SKUs with the most overdue product, then the typical order, cross-sell
+ * options and any blockers (out-of-stock due SKUs, a due callback, an open complaint).
+ *
+ * Decision: two short lines built from the plan row's structured facts, over the planner's full sentences with
+ * due ratios (three wrapped bullets per row), so a sales rep can scan the list; the sentences stay in the tooltip.
+ *
+ * Args:
+ *   row: Plan row.
+ * Returns:
+ *   Element.
+ */
+function whyNow(row) {
+  const f = row.facts;
+  if (!f) return h("span", null, rupees((row.reasons || [])[0] || ""));
+  const flags = [];
+  if (f.callback_due) flags.push(chip("accent", `Callback due ${fmtWhen(f.callback_due)}`, { icon: "calendar" }));
+  if (f.open_complaint) flags.push(chip("saffron", "Open complaint", { icon: "flag" }));
+  if (f.oos_due) flags.push(chip("saffron", `${f.oos_due} due SKU${f.oos_due > 1 ? "s" : ""} out of stock`, { icon: "package" }));
+  const extra = f.top_due.length > 1 ? `, ${f.top_due[1]}${f.due_skus > 2 ? ` +${f.due_skus - 2}` : ""}` : "";
+  return h("div.why-now", null,
+    h("div.why-main", null, h("b", null, `${f.due_skus} of ${f.skus} SKUs due`), h("span", null, ` · ${f.top_due[0] || ""}${extra}`)),
+    h("div.why-sub.faint", null, `Typical order ${fmtINR(f.typical_order_inr)}`,
+      f.cross_sell_options ? ` · ${f.cross_sell_options} cross-sell option${f.cross_sell_options > 1 ? "s" : ""}` : ""),
+    flags.length ? h("div.why-flags", null, flags) : null);
+}
+
 /**
  * Render the call planner for the selected window.
  *
@@ -1115,7 +1206,7 @@ function renderPlanner(el) {
         h("td", null, langBadge(row.language, { small: true })),
         h("td.prio", { title: parts.join("\n") }, h("div.prio-cell", null, meter(row.score / 100, `Priority ${row.score}`),
           h("b.num", null, String(Math.round(row.score))))),
-        h("td.why-cell", null, h("ul.reasons", null, (row.reasons || []).map((r) => h("li", null, rupees(r))))),
+        h("td.why-cell", { title: (row.reasons || []).map(rupees).join("\n") }, whyNow(row)),
         h("td.act", null, d ? callButton(d) : h("span.offline.faint", { title: "This retailer's phone has not joined the demo" }, "Offline")));
     });
     const sup = w.suppressed || [];
@@ -1129,25 +1220,26 @@ function renderPlanner(el) {
         : h("div.empty", null, h("h3", null, "Nobody to call in this window"), h("p", null, "Every retailer here is suppressed (see below)."))),
       sup.length ? h("section.card.card-pad.suppressed", null,
         h("div.section-title", null, "Not called in this window"),
-        h("div.chip-row", null, sup.map((s) => {
+        sup.some((s) => s.reason === "DO_NOT_CALL") ? h("ul.dnc-list", { "aria-label": "Do-not-call retailers" },
+          sup.filter((s) => s.reason === "DO_NOT_CALL").map((s) => dncRow(s.retailer, s.dnc))) : null,
+        h("div.chip-row", null, sup.filter((s) => s.reason !== "DO_NOT_CALL").map((s) => {
           const r = who(s.retailer);
-          const dnc = s.reason === "DO_NOT_CALL";
-          return chip(dnc ? "dnc" : "ended", `${s.retailer} · ${r.name} · ${dnc ? "Do not call" : "No due SKU in stock"}`,
-            { icon: dnc ? "shield" : "package" });
+          const label = s.reason === "NO_DUE_SKU_IN_STOCK" ? "No due SKU in stock" : humanize(s.reason);
+          return chip("ended", `${s.retailer} · ${r.name} · ${label}`, { icon: s.reason === "RECENTLY_CALLED" ? "clock" : "package" });
         }))) : null);
   });
 }
 
 // ============================================================================================ orders
 /**
- * Download a JSON file built in the browser.
+ * Save a Blob as a download.
  *
  * Args:
+ *   blob: File content.
  *   name: File name.
- *   value: JSON value.
  */
-function downloadJson(name, value) {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: "application/json" }));
+function saveBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
   const a = h("a", { href: url, download: name });
   document.body.append(a);
   a.click();
@@ -1156,7 +1248,72 @@ function downloadJson(name, value) {
 }
 
 /**
- * Render the confirmed orders table (rows expand to the order lines and JSON).
+ * Download an export file from the server (Excel or CSV), keeping the session rules of every other API call.
+ *
+ * Decision: fetch + Blob over a plain link, so an expired session shows the sign-in card (like any other call)
+ * instead of downloading a JSON error page; the server names the file (Content-Disposition).
+ * In mock mode (no server) the mock layer builds a CSV of the same tables in the browser.
+ *
+ * Args:
+ *   path: Export URL, e.g. "/api/export/orders.xlsx".
+ *   btn: The clicked button (disabled while the file is prepared).
+ */
+async function downloadExport(path, btn) {
+  const ext = path.split(".").pop();
+  btn.disabled = true;
+  try {
+    if (MOCK) {
+      const mock = await import("./mock.js");
+      const file = mock.mockExport(path);
+      saveBlob(file.blob, file.name);
+      if (file.note) toast({ kind: "info", title: "Mock mode", body: file.note, timeout: 4000 });
+      return;
+    }
+    const res = await fetch(path, { credentials: "same-origin" });
+    if (res.status === 401 && state.auth && state.auth.auth_required) {
+      renderSignIn("Your session ended. Sign in again to continue.");
+      return;
+    }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const cd = res.headers.get("Content-Disposition") || "";
+    const m = /filename="([^"]+)"/.exec(cd);
+    saveBlob(await res.blob(), m ? m[1] : `marico-export.${ext}`);
+    toast({ kind: "ok", icon: "download", title: ext === "xlsx" ? "Excel file downloaded" : "CSV file downloaded", timeout: 2500 });
+  } catch (err) {
+    toast({ kind: "bad", title: "Download failed", body: errorReason(err).message });
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+/**
+ * The "Excel" and "CSV" download buttons for an export.
+ *
+ * Args:
+ *   base: Export path without the extension, e.g. "/api/export/orders".
+ *   what: What is exported, for the tooltips ("orders", "insights").
+ * Returns:
+ *   Element.
+ */
+function exportButtons(base, what) {
+  const make = (ext, label) => {
+    const btn = h("button.btn.btn-soft.btn-sm", { type: "button", title: `Download the ${what} as ${label}` },
+      icon("download"), label);
+    btn.addEventListener("click", () => downloadExport(`${base}.${ext}`, btn));
+    return btn;
+  };
+  return h("div.export-btns", { role: "group", "aria-label": `Download the ${what}` }, make("xlsx", "Excel"), make("csv", "CSV"));
+}
+
+/** Plain-words names of who added an order line. */
+const LINE_SOURCES = { retailer: "Retailer asked", recommendation: "Agent suggestion", cross_sell: "Cross-sell" };
+
+/**
+ * Render the confirmed orders for a sales rep: who ordered what, for how much; rows expand to the lines.
+ *
+ * Decision: a sales view (shop, items, units, value, margin) with Excel/CSV downloads, over the raw order JSON,
+ * because reps read and share orders in spreadsheets; the JSON stays one click away under "Technical details"
+ * for the integration team (it is what the order system receives).
  *
  * Args:
  *   el: View element.
@@ -1167,6 +1324,7 @@ function renderOrders(el) {
   return load(el, () => capi("/api/records"), (data) => {
     const orders = [...(data.orders || [])].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
     const total = orders.reduce((s, o) => s + Number(o.order_value_inr || 0), 0);
+    const units = orders.reduce((s, o) => s + Number(o.total_units || 0), 0);
     if (!orders.length) {
       mount(el, h("div.empty.card", null, h("div.empty-art", null, icon("orders")), h("h3", null, "No confirmed orders yet"),
         h("p", null, "An order appears here once the retailer confirms the read-back on a call.")));
@@ -1175,17 +1333,18 @@ function renderOrders(el) {
     const rows = [];
     for (const o of orders) {
       const r = who(o.retailer_id);
-      const detail = h("tr.detail-row.hidden", null, h("td", { colspan: "8" }, orderDetail(o)));
+      const detail = h("tr.detail-row.hidden", null, h("td", { colspan: "6" }, orderDetail(o)));
+      const agentLines = o.lines.filter((l) => l.source !== "retailer").length;
       const row = h("tr.click-row", { tabindex: "0", "aria-expanded": "false" },
         h("td.nowrap", null, fmtWhen(o.created_at)),
         h("td", null, h("div.who", null, avatar(o.retailer_id, o.retailer_name || r.name, "sm"),
-          h("div", null, h("b", null, o.retailer_name || r.name), h("div.faint", null, o.retailer_id)))),
-        h("td.items", null, h("span.clamp-2", null, o.lines.map((l) => `${l.product_name} ${l.pack_size} × ${l.quantity_units}`).join(", "))),
+          h("div", null, h("b", null, o.retailer_name || r.name), h("div.faint", null, [o.retailer_id, r.city].filter(Boolean).join(" · "))))),
+        h("td.items", null, h("div.item-chips", null, o.lines.map((l) => h("span.item-chip", { class: l.source !== "retailer" ? "is-agent" : null,
+          title: LINE_SOURCES[l.source] || l.source }, `${l.product_name} ${l.pack_size}`, h("b.num", null, `× ${l.quantity_units}`)))),
+        agentLines ? h("div.faint.small", null, `${agentLines} line${agentLines > 1 ? "s" : ""} from agent suggestions`) : null),
         h("td.num", null, String(o.total_units)),
         h("td.num", null, h("b", null, fmtINR(o.order_value_inr))),
-        h("td", null, langBadge(o.language, { small: true })),
-        h("td", null, chip("", o.channel === "text_sim" ? "Text" : "Voice", { icon: o.channel === "text_sim" ? "keyboard" : "phone" })),
-        h("td", null, chip(o.confirmation_status === "CONFIRMED" ? "live" : "ended", humanize(o.confirmation_status), { icon: "check" })));
+        h("td", null, h("span.chev", { "aria-hidden": "true" }, icon("chevdown"))));
       // Show or hide the order's detail row and keep aria-expanded in step.
       const toggle = () => {
         const open = detail.classList.toggle("hidden") === false;
@@ -1203,17 +1362,20 @@ function renderOrders(el) {
     mount(el,
       h("div.toolbar", null,
         h("div.toolbar-stats", null, h("span.big-num.num", null, String(orders.length)), h("span.muted", null, orders.length === 1 ? "order" : "orders"),
-          h("span.sep", { "aria-hidden": "true" }), h("span.big-num.num", null, fmtINR(total)), h("span.muted", null, "billing value")),
-        h("button.btn.btn-soft.btn-sm", { type: "button", onclick: () => downloadJson("marico-orders.json", orders) }, icon("copy"), "Download JSON")),
+          h("span.sep", { "aria-hidden": "true" }), h("span.big-num.num", null, fmtINR(total)), h("span.muted", null, "at billing price"),
+          h("span.sep", { "aria-hidden": "true" }), h("span.big-num.num", null, fmtNum(units)), h("span.muted", null, "units")),
+        exportButtons("/api/export/orders", "orders")),
       h("section.card.table-card", null, h("div.table-wrap", null, h("table.table.orders-table", null,
         h("thead", null, h("tr", null, h("th", null, "Time"), h("th", null, "Retailer"), h("th", null, "Items"), h("th.num", null, "Units"),
-          h("th.num", null, "Value"), h("th", null, "Language"), h("th", null, "Channel"), h("th", null, "Status"))),
-        h("tbody", null, rows)))));
+          h("th.num", null, "Value"), h("th", null, h("span.sr-only", null, "Details")))),
+        h("tbody", null, rows)))),
+      h("p.faint.footnote", null, "Click an order to see its lines, margins and how the retailer confirmed it. "
+        + "Excel has an Orders sheet and an Order lines sheet; the CSV has one row per order line."));
   });
 }
 
 /**
- * The expanded order: lines with prices and margins, plus the JSON with a copy button.
+ * The expanded order: lines with rate, MRP, margin and who added them, the confirmation, and (collapsed) the JSON.
  *
  * Args:
  *   o: Order JSON.
@@ -1226,23 +1388,31 @@ function orderDetail(o) {
     const ok = await copyText(JSON.stringify(o, null, 2));
     toast({ kind: ok ? "ok" : "bad", title: ok ? "Order JSON copied" : "Copy failed", timeout: 2200 });
   } }, icon("copy"), "Copy JSON");
+  const margin = o.lines.reduce((s, l) => s + (l.mrp_inr - l.unit_price_inr) * l.quantity_units, 0);
   return h("div.order-detail", null,
-    h("div.order-lines", null,
-      h("table.table.lines-table", null,
-        h("thead", null, h("tr", null, h("th", null, "SKU"), h("th.num", null, "Qty"), h("th.num", null, "Rate"), h("th.num", null, "MRP"),
-          h("th.num", null, "Value"), h("th", null, "Source"))),
-        h("tbody", null, o.lines.map((l) => h("tr", null,
-          h("td", null, h("b", null, `${l.product_name} ${l.pack_size}`), h("div.faint", null, `${l.sku_id} · ${l.brand}`)),
-          h("td.num", null, `${l.quantity_units} ${l.selling_unit || ""}`),
-          h("td.num", null, fmtINR(l.unit_price_inr)), h("td.num", null, fmtINR(l.mrp_inr)),
-          h("td.num", null, h("b", null, fmtINR(l.line_value_inr))),
-          h("td", null, chip(l.source === "retailer" ? "" : "accent", humanize(l.source))))))),
+    h("table.table.lines-table", null,
+      h("thead", null, h("tr", null, h("th", null, "Product"), h("th.num", null, "Qty"), h("th.num", null, "Rate"), h("th.num", null, "MRP"),
+        h("th.num", null, "Retailer margin"), h("th.num", null, "Value"), h("th", null, "Added by"))),
+      h("tbody", null, o.lines.map((l) => h("tr", null,
+        h("td", null, h("b", null, `${l.product_name} ${l.pack_size}`), h("div.faint", null, l.brand)),
+        h("td.num", null, `${l.quantity_units} ${l.selling_unit || ""}`),
+        h("td.num", null, fmtINR(l.unit_price_inr)), h("td.num", null, fmtINR(l.mrp_inr)),
+        h("td.num", null, fmtINR((l.mrp_inr - l.unit_price_inr) * l.quantity_units)),
+        h("td.num", null, h("b", null, fmtINR(l.line_value_inr))),
+        h("td", null, chip(l.source === "retailer" ? "" : "accent", LINE_SOURCES[l.source] || humanize(l.source)))))),
+      h("tfoot", null, h("tr", null, h("td", null, h("b", null, "Total")), h("td.num", null, h("b", null, String(o.total_units))),
+        h("td"), h("td"), h("td.num", null, fmtINR(margin)), h("td.num", null, h("b", null, fmtINR(o.order_value_inr))), h("td")))),
+    h("div.order-side", null,
       h("dl.order-facts", null,
-        h("dt", null, "Order ID"), h("dd.mono", null, o.order_id),
-        h("dt", null, "Idempotency key"), h("dd.mono", null, o.idempotency_key),
+        h("dt", null, "Confirmed by"), h("dd", null, o.confirmation ? `“${o.confirmation.utterance}”` : "–"),
+        h("dt", null, "Language"), h("dd", null, langInfo(o.language).name || o.language || "–"),
+        h("dt", null, "Channel"), h("dd", null, channelLabel(o.channel)),
         h("dt", null, "Distributor"), h("dd", null, o.distributor_id),
-        h("dt", null, "Confirmed by"), h("dd", null, o.confirmation ? `“${o.confirmation.utterance}” (read-back v${o.confirmation.read_back_version})` : "–"))),
-    h("div.order-json-wrap", null, h("div.row.between", null, h("span.section-title", null, "Order JSON"), copyBtn), jsonView(o)));
+        h("dt", null, "Order ID"), h("dd.mono", null, String(o.order_id).slice(0, 8))),
+      h("details.tech", null,
+        h("summary", null, "Technical details (order JSON sent to the order system)"),
+        h("div.row.between", null, h("span.faint.small", null, `Idempotency key ${o.idempotency_key}`), copyBtn),
+        jsonView(o))));
 }
 
 // ============================================================================================ escalations
@@ -1381,14 +1551,19 @@ function recordSummary(r) {
       return `${humanize(r.type)} · ${r.sku_id || "SKU ?"} · order ${r.order_ref || "–"} · expected ${r.expected_qty ?? "–"}, got ${r.reported_qty ?? "–"}`;
     case "DemandGap":
       return `${r.sku_id} · ${r.requested_qty ?? "?"} wanted · ${humanize(r.reason)}${r.distributor_id ? ` at ${r.distributor_id}` : ""}`;
-    case "DNCUpdate":
-      return `Do-not-call: ${r.reason || "requested"}${r.utterance ? ` (“${r.utterance}”)` : ""}`;
+    case "DNCUpdate": {
+      const by = r.call_id ? " on a call" : r.actor ? ` by ${r.actor}` : "";
+      const what = r.action === "removed" ? "Removed from the list: calls allowed again" : "Added to the do-not-call list";
+      return `${what}${by} · ${r.reason || "requested"}${r.utterance ? ` (“${r.utterance}”)` : ""}`;
+    }
     case "RecommendationEvent":
       return `${humanize(r.kind)} · ${r.sku_id} · ${humanize(r.outcome)}`;
     case "ConsentRecord":
       return `${humanize(r.purpose)} · ${r.granted === true || r.granted === "True" ? "notice given" : "declined"} · ${langInfo(r.language).name}`;
     case "Escalation":
       return `${humanize(r.reason)} · ${r.urgency} urgency · ${humanize(r.status)}`;
+    case "OMSAck":
+      return `${r.oms_order_id || "OMS order"} · ${humanize(r.status || "accepted")} · order ${String(r.order_id || "").slice(0, 8)}`;
     case "CallLog":
       return `${outcomeInfo(r.outcome).label} · ${langInfo(r.language_start).name}${r.language_end && r.language_end !== r.language_start ? ` → ${langInfo(r.language_end).name}` : ""}${r.cost_inr !== undefined && r.cost_inr !== null ? ` · ₹${Number(r.cost_inr).toFixed(2)} est. cost` : ""}`;
     default: {
@@ -1412,17 +1587,20 @@ function renderRecords(el) {
   const fetcher = async () => {
     const data = await capi("/api/records");
     const calls = state.recordsKind === "calls" ? await capi("/api/calls") : null;
-    return { records: data.records || [], calls };
+    const dnc = state.recordsKind === "DNCUpdate" ? (await capi("/api/do-not-call")).retailers || [] : null;
+    return { records: data.records || [], calls, dnc };
   };
-  return load(el, fetcher, ({ records, calls }) => {
+  return load(el, fetcher, ({ records, calls, dnc }) => {
     const counts = new Map();
+    // The do-not-call filter is always offered: it also opens the do-not-call list (sheet-flagged shops have no record).
+    counts.set("DNCUpdate", 0);
     for (const r of records) counts.set(r._kind, (counts.get(r._kind) || 0) + 1);
     const kinds = [...counts.keys()].sort((a, b) => {
       const ia = KIND_ORDER.indexOf(a);
       const ib = KIND_ORDER.indexOf(b);
       return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
     });
-    const filters = [["all", "All", records.length], ...kinds.map((k) => [k, humanize(k.replace(/([a-z])([A-Z])/g, "$1 $2")), counts.get(k)]),
+    const filters = [["all", "All", records.length], ...kinds.map((k) => [k, kindLabel(k), counts.get(k)]),
       ["calls", "Call logs", null]];
     if (!filters.some((f) => f[0] === state.recordsKind)) state.recordsKind = "all";
     const shown = state.recordsKind === "calls" ? calls || []
@@ -1433,7 +1611,9 @@ function renderRecords(el) {
       const p = who(rec.retailer_id);
       const detail = h("tr.detail-row.hidden", null, h("td", { colspan: "4" }, jsonView(Object.fromEntries(Object.entries(rec).filter(([k]) => k !== "_kind")))));
       const row = h("tr.click-row", { tabindex: "0", "aria-expanded": "false" },
-        h("td", null, chip(kindTone(rec._kind), humanize(rec._kind.replace(/([a-z])([A-Z])/g, "$1 $2")))),
+        h("td", null, rec._kind === "DNCUpdate"
+          ? chip(rec.action === "removed" ? "live" : "dnc", `Do not call · ${rec.action === "removed" ? "Removed" : "Added"}`)
+          : chip(kindTone(rec._kind), kindLabel(rec._kind))),
         h("td", null, rec.retailer_id ? h("div.who", null, avatar(rec.retailer_id, p.name, "sm"), h("div", null, h("b", null, p.name), h("div.faint", null, rec.retailer_id))) : "–"),
         h("td.nowrap", null, fmtWhen(rec.created_at || rec.started_at || rec.at || rec.due_at)),
         h("td.rec-sum", null, recordSummary(rec)));
@@ -1456,6 +1636,7 @@ function renderRecords(el) {
           renderRecords(el);
         },
       }, label, n !== null ? h("span.num.faint", null, String(n)) : null)))),
+      dnc ? dncListCard(dnc) : null,
       h("section.card.table-card", null, rows.length ? h("div.table-wrap", null, h("table.table.records-table", null,
         h("thead", null, h("tr", null, h("th", null, "Kind"), h("th", null, "Retailer"), h("th", null, "When"), h("th", null, "Details"))),
         h("tbody", null, rows)))
@@ -1479,7 +1660,55 @@ function kindTone(kind) {
 
 // ============================================================================================ insights
 /**
- * Render the KPI tiles and the two ranked bar charts.
+ * Format one insights table cell by its column kind.
+ *
+ * Args:
+ *   v: Value.
+ *   kind: text | int | inr | pct | datetime | num.
+ * Returns:
+ *   Text.
+ */
+function cellText(v, kind) {
+  if (v === null || v === undefined || v === "") return "–";
+  if (kind === "inr") return fmtINR(v);
+  if (kind === "pct") return fmtPct(v);
+  if (kind === "int") return fmtNum(v);
+  if (kind === "datetime") return fmtWhen(v);
+  return String(v);
+}
+
+/**
+ * One insights table in a card (the first ``limit`` rows; the export holds every row).
+ *
+ * Args:
+ *   t: Table {id, title, note, columns, rows}.
+ *   opts: {limit, keys (columns to show, default all), empty (text when no rows), wide (span both columns)}.
+ * Returns:
+ *   Element.
+ */
+function insightTable(t, opts = {}) {
+  const cols = opts.keys ? t.columns.filter((c) => opts.keys.includes(c.key)) : t.columns;
+  const limit = opts.limit || 8;
+  const rows = t.rows.slice(0, limit);
+  const numeric = (c) => ["inr", "pct", "int", "num"].includes(c.kind);
+  return h("section.card.chart-card.insight-table", { class: opts.wide ? "is-wide" : null, dataset: { table: t.id } },
+    h("div.card-head", null, h("div", null, h("h2.card-title", null, t.title), t.note ? h("p.card-sub.faint", null, t.note) : null),
+      t.rows.length > limit ? h("span.faint.small.nowrap", null, `Top ${limit} of ${t.rows.length}`) : null),
+    rows.length ? h("div.table-wrap", null, h("table.table.compact", null,
+      h("thead", null, h("tr", null, cols.map((c) => h(numeric(c) ? "th.num" : "th", null, c.label)))),
+      h("tbody", null, rows.map((r) => h("tr", null, cols.map((c) => h(numeric(c) ? "td.num" : "td", null, cellText(r[c.key], c.kind))))))))
+      : h("p.faint.small.empty-line", null, opts.empty || "Nothing yet."));
+}
+
+/** Icons for the highlight tones. */
+const HIGHLIGHT_ICONS = { accent: "trend", saffron: "package", live: "checkcircle", dnc: "shield" };
+
+/**
+ * Render the Insights view: actions, KPI tiles, charts and the ranked tables, with Excel/CSV downloads.
+ *
+ * Decision: lead with "What to do next" (push, restock, call, follow up) built from counted numbers, then the
+ * results, then the detail tables, over a page of results only, because a sales rep opens Insights to decide the
+ * next action; every section is also a sheet in the Excel export.
  *
  * Args:
  *   el: View element.
@@ -1487,219 +1716,772 @@ function kindTone(kind) {
  *   Promise.
  */
 function renderInsights(el) {
-  // KPIs and confirmed orders, fetched together.
-  const fetcher = async () => {
-    const [k, rec] = await Promise.all([capi("/api/kpis"), capi("/api/records")]);
-    return { k, orders: rec.orders || [] };
-  };
-  return load(el, fetcher, ({ k, orders }) => {
-    const offered = Number(k.cross_sell_offered || 0);
-    const accepted = Number(k.cross_sell_accepted || 0);
-    const byLang = new Map();
-    for (const o of orders) {
-      const key = langInfo(o.language).name;
-      byLang.set(key, (byLang.get(key) || 0) + Number(o.order_value_inr || 0));
-    }
-    // Value formatter for the percentage charts.
-    const pct = (v) => fmtPct(v);
+  return load(el, () => capi("/api/insights"), (data) => {
+    const k = data.kpis || {};
+    const t = data.tables || {};
+    const bars = (id, label, value, fmt, sub, opts = {}) => {
+      const tab = t[id] || { rows: [], title: id };
+      return rankedBars({ title: tab.title, sub: sub || tab.note, shareOf: opts.shareOf || "total",
+        tableHeaders: [opts.head || "Item", opts.valueHead || "Value"], format: fmt,
+        rows: tab.rows.map((r) => ({ label: r[label], value: r[value] })), emptyText: opts.empty || "No data yet." });
+    };
+    const acc = k.recommendation_acceptance;
     mount(el,
-      h("div.kpi-row", null,
-        statTile({ label: "Calls", value: k.calls, icon: "phone", note: "Voice and text, all outcomes" }),
-        statTile({ label: "Orders placed", value: k.orders, icon: "orders", note: "Confirmed after the read-back" }),
-        statTile({ label: "Conversion", value: k.conversion, format: pct, ratio: k.conversion, ratioLabel: "Conversion",
-          icon: "trend", note: "Orders per call" }),
-        statTile({ label: "Average order value", value: k.avg_order_value_inr, format: fmtINR, icon: "package",
-          note: "Billing price (distributor rate)" }),
-        statTile({ label: "Lines per order", value: k.lines_per_order, format: (v) => fmtNum(Math.round(v * 100) / 100),
-          icon: "table", note: "SKUs in a confirmed order" }),
-        statTile({ label: "Cross-sell accepted", value: accepted, format: (v) => fmtNum(Math.round(v)), icon: "sparkles",
-          ratio: offered ? accepted / offered : 0, ratioLabel: "Cross-sell acceptance",
-          note: offered ? `${accepted} of ${offered} offers (${fmtPct(accepted / offered)})` : "No offers yet" })),
+      h("div.toolbar", null,
+        h("p.toolbar-note.muted", null, `Data as of ${fmtDate(data.as_of)}`,
+          data.generated_at ? ` · demo time ${fmtWhen(data.generated_at)}` : "", " · synthetic demo data"),
+        exportButtons("/api/export/insights", "complete insights")),
+      (data.highlights || []).length ? h("section.card.card-pad.actions-card", null,
+        h("h2.card-title", null, icon("sparkles"), "What to do next"),
+        h("ul.actions", null, data.highlights.map((x) => h("li.action", { class: `tone-${x.tone}` },
+          h("span.action-icon", null, icon(HIGHLIGHT_ICONS[x.tone] || "info")),
+          h("div", null, h("b", null, rupees(x.title)), h("p.faint", null, rupees(x.body))))))) : null,
+      h("div.kpi-row.kpi-4", null,
+        statTile({ label: "Calls", value: k.calls, icon: "phone", note: `${fmtNum(k.orders || 0)} ended in an order` }),
+        statTile({ label: "Conversion", value: k.conversion, format: fmtPct, ratio: k.conversion, ratioLabel: "Conversion",
+          icon: "trend", note: "Calls that ended in an order" }),
+        statTile({ label: "Order value", value: k.order_value_inr, format: fmtINR, icon: "orders",
+          note: k.avg_order_value_inr ? `Average ${fmtINR(k.avg_order_value_inr)} per order` : "Billing price" }),
+        statTile({ label: "From agent suggestions", value: k.agent_influenced_value_inr, format: fmtINR, icon: "sparkles",
+          ratio: k.agent_influenced_share, ratioLabel: "Share of order value from agent suggestions",
+          note: k.agent_influenced_share !== null && k.agent_influenced_share !== undefined ? `${fmtPct(k.agent_influenced_share)} of order value` : "No orders yet" }),
+        statTile({ label: "Suggestions accepted", value: k.recommendations_accepted, format: (v) => fmtNum(Math.round(v)), icon: "checkcircle",
+          ratio: acc, ratioLabel: "Suggestion acceptance",
+          note: k.recommendations_offered ? `of ${k.recommendations_offered} offered (${fmtPct(acc)})` : "None offered yet" }),
+        statTile({ label: "Lost demand", value: k.lost_demand_inr, format: fmtINR, icon: "package", note: "Asked for, not in stock" }),
+        statTile({ label: "Open follow-ups", value: (k.callbacks_open || 0) + (k.escalations_open || 0), format: (v) => fmtNum(Math.round(v)),
+          icon: "calendar", note: `${k.callbacks_open || 0} callbacks · ${k.escalations_open || 0} escalations` }),
+        statTile({ label: "Due pipeline", value: k.pipeline_value_inr, format: fmtINR, icon: "planner",
+          note: `In stock to order; due SKUs at ${k.retailers_due || 0} of ${k.callable_retailers || 0} callable retailers` })),
+      h("h3.section-label", null, "Results from calls"),
       h("div.chart-grid", null,
-        rankedBars({ title: "Call outcomes", sub: "How each call ended", shareOf: "calls", tableHeaders: ["Outcome", "Calls"],
-          rows: Object.entries(k.outcomes || {}).map(([o, n]) => ({ label: outcomeInfo(o).label, value: n })),
-          emptyText: "No calls yet. Place a call or run a text call." }),
-        rankedBars({ title: "Order value by language", sub: "Confirmed orders, billing value", shareOf: "order value",
-          tableHeaders: ["Language", "Order value"], format: fmtINR,
-          rows: [...byLang.entries()].map(([label, value]) => ({ label, value })),
-          emptyText: "No confirmed orders yet." })),
-      h("p.faint.footnote", null, "Counts come from the call logs, orders and recommendation events stored by the agent. "
-        + "Every retailer, product and price in this demo is synthetic."));
+        bars("outcomes", "outcome", "calls", (v) => fmtNum(v), "How each call ended",
+          { shareOf: "calls", head: "Outcome", valueHead: "Calls", empty: "No calls yet. Place a call or run a text call." }),
+        bars("sales_by_brand", "brand", "value_inr", fmtINR, "Confirmed orders at billing price",
+          { shareOf: "order value", head: "Brand", valueHead: "Value", empty: "No confirmed orders yet." }),
+        bars("order_source", "source", "value_inr", fmtINR, "Lines the retailer asked for versus agent suggestions",
+          { shareOf: "order value", head: "Added by", valueHead: "Value", empty: "No confirmed orders yet." }),
+        bars("languages", "language", "calls", (v) => fmtNum(v), "Language at the start of each call",
+          { shareOf: "calls", head: "Language", valueHead: "Calls", empty: "No calls yet." })),
+      h("div.chart-grid.tables-grid", null,
+        t.recommendations ? insightTable(t.recommendations, { empty: "No suggestions offered yet." }) : null,
+        t.top_skus ? insightTable(t.top_skus, { keys: ["product", "orders", "units", "value_inr"], empty: "No confirmed orders yet." }) : null),
+      h("h3.section-label", null, "Pipeline and stock (from purchase history and distributor stock)"),
+      h("div.chart-grid.tables-grid", null,
+        t.push_list ? insightTable(t.push_list, { wide: true, keys: ["product", "brand", "retailers", "in_stock", "oos", "units", "value_inr"] }) : null,
+        t.due_baskets ? insightTable(t.due_baskets, { keys: ["name", "city", "window", "due_skus", "value_inr"] }) : null,
+        t.lost_demand ? insightTable(t.lost_demand, { keys: ["product", "reason", "requests", "units", "value_inr"], empty: "No unmet requests yet." }) : null,
+        t.stock_risk ? insightTable(t.stock_risk, { wide: true, keys: ["distributor", "product", "retailers", "units_due", "available", "shortfall", "value_inr"] }) : null),
+      h("h3.section-label", null, "Service and follow-up"),
+      h("div.chart-grid.tables-grid", null,
+        t.callbacks ? insightTable(t.callbacks, { keys: ["due_at", "name", "owner", "reason"], empty: "No open callbacks." }) : null,
+        t.escalations ? insightTable(t.escalations, { keys: ["created_at", "name", "reason", "urgency", "status"], empty: "No escalations." }) : null,
+        t.complaints ? insightTable(t.complaints, { keys: ["name", "type", "sku", "expected", "reported", "severity"], empty: "No complaints." }) : null,
+        t.market ? insightTable(t.market, { keys: ["name", "kind", "details"], empty: "No market or competitor notes yet." }) : null,
+        t.understanding ? insightTable(t.understanding, { empty: "The agent has not needed to ask again yet." }) : null,
+        t.do_not_call ? insightTable(t.do_not_call, { keys: ["created_at", "name", "reason"], empty: "No do-not-call requests." }) : null),
+      h("p.faint.footnote", null, "Counted from the call logs, orders and records the agent stores, and computed from the workbook with "
+        + "the same due and stock rules the agent uses. The Excel download has every row of every table."));
   });
 }
 
-// ============================================================================================ text simulator
+// ============================================================================================ do-not-call admin
+/** Preset reasons offered in the do-not-call dialog (the first one is preselected). */
+const DNC_REASONS = {
+  allow: ["Retailer asked to be called by an executive", "Retailer asked to receive calls again",
+    "The opt-out was recorded by mistake"],
+  mark: ["Retailer asked not to be called", "Retailer asked on a visit or by phone to the office",
+    "Wrong or inactive number"],
+};
+
 /**
- * Build the Text simulator: retailer picker, voice picker, start button, and a text-mode call panel.
+ * One-line explanation of a do-not-call decision (where it came from, who, why).
+ *
+ * Args:
+ *   d: Decision {action, source, actor, reason, utterance, created_at} or null.
+ * Returns:
+ *   Text ("" for null).
+ */
+function dncSourceText(d) {
+  if (!d) return "";
+  const when = d.created_at ? ` · ${fmtWhen(d.created_at)}` : "";
+  if (d.source === "sheet") return "Flagged do-not-call in the retailer master";
+  if (d.source === "call") return `Opted out on a call${d.utterance ? `: “${d.utterance}”` : ""}${when}`;
+  if (d.source === "message") return `Opted out by text message${d.utterance ? `: “${d.utterance}”` : ""}${when}`;
+  return `${d.action === "removed" ? "Calls allowed" : "Marked do not call"} by ${d.actor}${d.reason ? `: ${d.reason}` : ""}${when}`;
+}
+
+/**
+ * Update every local copy of a retailer's do-not-call flag (retailer list, online phones) and refresh what shows it.
+ *
+ * Args:
+ *   rid: Retailer ID.
+ *   dnc: New flag.
+ */
+function applyDncState(rid, dnc) {
+  const r = state.retailerById.get(rid);
+  if (r) r.do_not_call = dnc;
+  for (const d of state.devices.values()) if (d.retailer_id === rid) d.do_not_call = dnc;
+  renderDevices();
+  refreshDnc();
+}
+
+/** Reload the plan after a do-not-call change and re-render the views that show it (debounced). */
+const refreshDnc = debounce(async () => {
+  state.plan = null;
+  await loadPlan();
+  renderDevices();
+  if (state.view === "planner") showView("planner");
+}, 300);
+
+/**
+ * The admin dialog that allows calls to a retailer again or marks it do not call; it sends the decision itself.
+ *
+ * Decision: an in-page dialog with a required reason and the "Acting as" name, over window.confirm, because the
+ * decision overrides (or records) an opt-out and the server keeps who, why and when as an audit record; errors
+ * (validation, a lost session) show inside the dialog without losing what was typed.
+ *
+ * Args:
+ *   opts: {rid (null = pick a retailer in the dialog), toDnc (true = mark do not call), latest (current decision)}.
+ * Returns:
+ *   Promise of the server's new state, or null when cancelled.
+ */
+function dncDialog({ rid = null, toDnc, latest = null }) {
+  return new Promise((resolve) => {
+    let result = null;
+    const r = rid ? state.retailerById.get(rid) : null;
+    const name = r ? r.name : rid;
+    const presets = DNC_REASONS[toDnc ? "mark" : "allow"];
+    const picker = rid ? null : h("select.select", { "aria-label": "Retailer", required: true },
+      h("option", { value: "" }, "Choose a retailer…"),
+      state.retailers.filter((x) => Boolean(x.do_not_call) === !toDnc)
+        .map((x) => h("option", { value: x.retailer_id }, `${x.name} · ${x.retailer_id} · ${x.city}`)));
+    const reasonSel = h("select.select", { "aria-label": "Reason" },
+      presets.map((p) => h("option", { value: p }, p)), h("option", { value: "" }, "Other reason (write below)"));
+    const details = h("textarea.textarea", { rows: "2", maxlength: "200", "aria-label": "Details",
+      placeholder: "Details (optional), e.g. asked on the 12 Dec visit; call before 11 am" });
+    const actor = h("input.input", { type: "text", value: actorName(), maxlength: "40", required: true, "aria-label": "Acting as" });
+    const err = h("p.dlg-error", { role: "alert" });
+    const ok = h("button.btn", { type: "submit", class: toDnc ? "btn-danger" : "btn-success" },
+      icon(toDnc ? "shield" : "checkcircle"), toDnc ? "Mark do not call" : "Allow calls");
+    const close = () => dlg.close();
+    const form = h("form", { onsubmit: async (e) => {
+      e.preventDefault();
+      const target = rid || (picker && picker.value);
+      const extra = details.value.trim();
+      const reason = [reasonSel.value, extra].filter(Boolean).join(" · ").slice(0, 300);
+      const who = actor.value.trim();
+      if (!target) return void (err.textContent = "Choose a retailer.");
+      if (reason.length < 3) return void (err.textContent = "Write the reason (at least 3 characters).");
+      if (!who) return void (err.textContent = "Enter your name under Acting as.");
+      err.textContent = "";
+      ok.disabled = true;
+      try {
+        result = await capi(`/api/retailers/${encodeURIComponent(target)}/do-not-call`,
+          { body: { do_not_call: toDnc, reason, actor: who } });
+        savePref("mgt-actor", who);
+        close();
+      } catch (e2) {
+        ok.disabled = false;
+        if (e2.status === 401) return close();
+        err.textContent = e2.status === 404 ? "That retailer is not in the dataset." : `Not saved: ${errorReason(e2).message}`;
+      }
+    } },
+    h("div.dialog-body", null,
+      h("h3#dlg-title", null, toDnc ? (name ? `Mark ${name} as do not call?` : "Mark a retailer as do not call")
+        : (name ? `Allow calls to ${name} again?` : "Allow calls to a retailer again")),
+      h("p.muted", null, toDnc
+        ? "The agent stops calling and messaging this shop at once, until someone allows calls again."
+        : "The agent may call and message this shop again. Do this only when the retailer asked for it. Your name, the reason and the time are recorded."),
+      latest ? h("p.dnc-context", null, icon("shield"), h("span", null, dncSourceText(latest))) : null,
+      picker ? h("label.field", null, h("span", null, "Retailer"), picker) : null,
+      h("label.field", null, h("span", null, "Reason"), reasonSel),
+      details,
+      h("label.field", null, h("span", null, "Acting as"), actor),
+      err),
+    h("div.dialog-actions", null, h("button.btn.btn-ghost", { type: "button", onclick: close }, "Cancel"), ok));
+    const dlg = h("dialog.dialog.dnc-dialog", { "aria-labelledby": "dlg-title" }, form);
+    dlg.addEventListener("close", () => {
+      resolve(result);
+      dlg.remove();
+    });
+    document.body.append(dlg);
+    dlg.showModal();
+    (picker || reasonSel).focus();
+  });
+}
+
+/**
+ * Open the do-not-call dialog for a retailer, then apply the result locally and confirm it with a toast.
+ *
+ * Args:
+ *   rid: Retailer ID (null = pick one in the dialog).
+ *   toDnc: True to mark do not call, false to allow calls again.
+ *   latest: The current decision (shown as context), if known.
+ * Returns:
+ *   Promise of the new state or null.
+ */
+async function openDncDialog(rid, toDnc, latest = null) {
+  let current = latest;
+  if (rid && !current) {
+    try {
+      current = (await capi(`/api/retailers/${encodeURIComponent(rid)}/do-not-call`)).latest;
+    } catch {
+      current = null; // the dialog still works without the context line
+    }
+  }
+  const res = await dncDialog({ rid, toDnc, latest: current });
+  if (!res) return null;
+  applyDncState(res.retailer_id, res.do_not_call);
+  const verb = res.do_not_call ? "is now on the do-not-call list" : "can be called again";
+  toast({ kind: res.changed ? "ok" : "info", icon: "shield", title: res.changed ? `${res.name} ${verb}` : `${res.name} already ${verb.replace(/^is now /, "is ")}`,
+    body: res.changed && res.latest ? `Recorded for ${res.latest.actor}: ${res.latest.reason}` : null });
+  if (state.view === "records") showView("records");
+  return res;
+}
+
+/**
+ * A do-not-call retailer row with its reason and the "Allow calls again…" action (planner, Records).
+ *
+ * Args:
+ *   rid: Retailer ID.
+ *   latest: The decision that put it on the list, or null.
+ * Returns:
+ *   List item element.
+ */
+function dncRow(rid, latest) {
+  const r = who(rid);
+  return h("li.dnc-row", null,
+    avatar(rid, r.name, "sm"),
+    h("div.dnc-main", null, h("b", null, r.name), h("span.faint", null, [rid, r.city].filter(Boolean).join(" · ")),
+      latest ? h("span.dnc-why", null, dncSourceText(latest)) : null),
+    h("button.btn.btn-soft.btn-sm.btn-dnc", { type: "button", "aria-label": `Allow calls to ${r.name} again`,
+      onclick: () => openDncDialog(rid, false, latest) }, icon("shield"), "Allow calls again…"));
+}
+
+/**
+ * The do-not-call list card on Records: shops on the list now (with the deciding record) and "Mark do not call…".
+ *
+ * Args:
+ *   list: States from GET /api/do-not-call.
+ * Returns:
+ *   Element.
+ */
+function dncListCard(list) {
+  const on = list.filter((x) => x.do_not_call);
+  return h("section.card.card-pad.dnc-card", null,
+    h("div.card-head.dnc-head", null,
+      h("div", null, h("h2.card-title", null, icon("shield"), "On the do-not-call list now", h("span.count-pill.num", null, String(on.length))),
+        h("p.card-sub.faint", null, "The agent never calls or messages these shops. Allow calls only when the retailer asked; every decision is kept below.")),
+      h("button.btn.btn-ghost.btn-sm", { type: "button", onclick: () => openDncDialog(null, true) }, icon("shield"), "Mark a shop do not call…")),
+    on.length ? h("ul.dnc-list", null, on.map((x) => dncRow(x.retailer_id, x.latest)))
+      : h("p.faint.small.empty-line", null, "Nobody is on the do-not-call list."));
+}
+
+/**
+ * Plain-words name of an order or call channel.
+ *
+ * Args:
+ *   ch: Channel code (voice_ws, voice_webrtc, text_sim, a text-message channel ...).
+ * Returns:
+ *   Label.
+ */
+function channelLabel(ch) {
+  const c = String(ch || "");
+  if (c === "text_sim") return "Text simulator";
+  if (/message|sms|chat|whatsapp/.test(c)) return "Text message";
+  return c ? "Voice call" : "–";
+}
+
+// ============================================================================================ text messages
+/**
+ * Load the message threads (newest first) and refresh the sidebar badge.
+ *
+ * Returns:
+ *   Promise of the threads.
+ */
+async function loadThreads() {
+  const res = await capi("/api/messages/threads");
+  state.threads = sortThreads(res.threads || []);
+  updateBadges();
+  return state.threads;
+}
+
+/**
+ * Threads sorted newest first by their last message.
+ *
+ * Args:
+ *   list: Threads.
+ * Returns:
+ *   The same array, sorted.
+ */
+function sortThreads(list) {
+  return list.sort((a, b) => String(b.last_at || "").localeCompare(String(a.last_at || "")));
+}
+
+/**
+ * Insert or replace a thread in the local list.
+ *
+ * Args:
+ *   t: Thread.
+ */
+function upsertThread(t) {
+  const list = state.threads || [];
+  const i = list.findIndex((x) => x.thread_id === t.thread_id);
+  if (i >= 0) list[i] = t;
+  else list.push(t);
+  state.threads = sortThreads(list);
+}
+
+/**
+ * Status chips for a thread: Needs reply, Order ₹X (or Cart ₹X), Closed.
+ *
+ * Args:
+ *   t: Thread.
+ * Returns:
+ *   Chip elements.
+ */
+function threadChips(t) {
+  const chips = [];
+  if (t.needs_reply && t.status !== "closed") chips.push(chip("saffron", "Needs reply", { dot: true }));
+  if (t.outcome === "ORDER_PLACED") chips.push(chip("live", `Order ${fmtINR(t.cart_total)}`, { icon: "check" }));
+  else if (Number(t.cart_total) > 0) chips.push(chip("outline", `Cart ${fmtINR(t.cart_total)}`));
+  if (t.status === "closed") {
+    chips.push(chip("ended", t.outcome && t.outcome !== "ORDER_PLACED" ? `Closed · ${outcomeInfo(t.outcome).label || humanize(t.outcome)}` : "Closed"));
+  }
+  return chips;
+}
+
+/** How a thread started, in plain words. */
+const ORIGINS = { outreach: "AI outreach", console: "Sent from the console", retailer: "Retailer wrote first" };
+
+/**
+ * Build the Text messages view: actions, thread list (search + filters) and the thread pane.
  *
  * Args:
  *   el: View element.
  */
-function buildText(el) {
-  dom.pickSearch = h("input.input", { type: "search", placeholder: "Search shop, city, ID or language", "aria-label": "Search retailers",
+function buildMessages(el) {
+  dom.msgSearch = h("input.input.input-sm", { type: "search", placeholder: "Search shop, city or ID", "aria-label": "Search conversations",
     oninput: (e) => {
-      state.textQuery = e.target.value;
-      renderPickList();
+      state.msgQuery = e.target.value;
+      renderThreadList();
     } });
-  dom.pickList = h("ul.pick-list", { role: "listbox", "aria-label": "Retailers" });
-  dom.textStart = h("button.btn.btn-primary.btn-block", { type: "button", onclick: () => startTextCall() }, icon("message"), "Start text call");
-  dom.textVoice = h("div");
-  const panelRoot = h("div.text-panel");
-  mount(el, h("div.text-grid", null,
-    h("section.card.card-pad.setup-card", null,
-      h("div.setup-step", null, h("span.step-n", null, "1"), h("span", null, "Pick a retailer")),
-      h("div.search", null, icon("search"), dom.pickSearch),
-      dom.pickList,
-      h("div.setup-step", null, h("span.step-n", null, "2"), h("span", null, "Pick the agent's voice")),
-      dom.textVoice,
-      h("div.setup-step", null, h("span.step-n", null, "3"), h("span", null, "Start and type as the retailer")),
-      dom.textStart,
-      h("p.faint.small", null, "The agent answers with the same rules, templates and safety rails as on a voice call. Orders you confirm here are real records in this demo.")),
-    panelRoot));
-  mount(dom.textVoice, voicePicker());
-  if (MOCK && new URLSearchParams(window.location.search).get("scene") === "text") {
-    // Mock-only demo scene: start a scripted text call and type three retailer lines, so the text panel can be
-    // reviewed without clicking (the scripted replies come from mock-data.js).
-    setTimeout(async () => {
-      await startTextCall();
-      for (const line of ["haan ji", "haan boliye", "Parachute 500 ml ke 10 bhej do"]) await textPanel.sendText(line);
-    }, 400);
-  }
-  textPanel = new CallPanel(panelRoot, store, {
-    mode: "text", onSend: sendTextLine, quickReplies: QUICK_REPLIES,
-    // A text call has no server-side hang-up route: ending it here just closes it in this console (the engine
-    // session is dropped with the process; nothing is confirmed without the retailer's read-back "yes").
-    onHangup: (call) => store.apply({ type: "call.ended", call_id: call.call_id, reason: "console_hung_up" }),
-    empty: () => h("div.empty", null, h("div.empty-art.big", null, icon("keyboard")),
-      h("h3", null, "Start a text call"),
-      h("p", null, "Pick a retailer on the left. The agent opens in the shop's language; type the retailer's replies in Hindi, English or a mix."),
-      h("div.chip-row.center", null, ["haan ji", "Parachute 200 ml ke 10 bhej do", "Let's talk in English"].map((t) => chip("", t, { icon: "message" })))),
-  });
-  renderPickList();
-}
-
-/** Render the retailer picker list (filtered by the search box; do-not-call shops shown but not selectable). */
-function renderPickList() {
-  if (!dom.pickList) return;
-  const q = state.textQuery.trim().toLowerCase();
-  const list = state.retailers.filter((r) => !q || [r.retailer_id, r.name, r.city, r.state, r.language, langInfo(r.language).native]
-    .some((x) => String(x || "").toLowerCase().includes(q))).slice(0, 60);
-  if (!state.retailers.length) {
-    mount(dom.pickList, h("li.faint.pick-empty", null, "Loading retailers…"));
-    return;
-  }
-  if (!list.length) {
-    mount(dom.pickList, h("li.faint.pick-empty", null, "No retailer matches. Try a city, a language or an ID like R059."));
-    return;
-  }
-  mount(dom.pickList, list.map((r) => {
-    const sel = r.retailer_id === state.textRid;
-    return h("li.pick", {
-      role: "option", "aria-selected": String(sel), "aria-disabled": r.do_not_call ? "true" : null, tabindex: r.do_not_call ? "-1" : "0",
-      class: r.do_not_call ? "is-dnc" : null,
-      onclick: () => selectTextRetailer(r),
-      onkeydown: (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          selectTextRetailer(r);
-        }
-      },
-    },
-    avatar(r.retailer_id, r.name, "sm"),
-    h("span.pick-main", null, h("b", null, r.name), h("span.faint", null, `${r.retailer_id} · ${r.city}`)),
-    r.do_not_call ? chip("dnc", "Do not call", { icon: "shield" }) : langBadge(r.language, { small: true }));
-  }));
-  const current = state.retailerById.get(state.textRid);
-  dom.textStart.disabled = !current || current.do_not_call;
-  const selected = dom.pickList.querySelector('[aria-selected="true"]');
-  if (selected && !state.textQuery) selected.scrollIntoView({ block: "nearest" });
+  dom.msgFilters = h("div.chip-filter.msg-filters", { role: "tablist", "aria-label": "Filter conversations" });
+  dom.msgList = h("ul.thread-list", { "aria-label": "Conversations" });
+  dom.msgPane = h("div.msg-pane");
+  dom.outreachBtn = h("button.btn.btn-soft.btn-sm", { type: "button", onclick: runOutreach,
+    title: "Text every retailer in the current calling window who has stock due and no open conversation" }, icon("zap"), "Run outreach now");
+  mount(el, h("div.msg-view", null,
+    h("div.toolbar.msg-toolbar", null,
+      h("p.toolbar-note.muted", null, "Conversations update live. Do-not-call shops are never messaged."),
+      h("div.export-btns", null, dom.outreachBtn,
+        h("button.btn.btn-primary.btn-sm", { type: "button", onclick: messageRetailer }, icon("send"), "Message a retailer"))),
+    h("div.msg-grid", null,
+      h("section.card.msg-side", null, h("div.msg-side-head", null, h("div.search", null, icon("search"), dom.msgSearch), dom.msgFilters),
+        dom.msgList),
+      dom.msgPane)));
 }
 
 /**
- * Select the retailer for the next text call.
+ * Show the Text messages view: (re)load the threads, then render the list and the selected thread.
  *
- * Args:
- *   r: Public retailer row.
- */
-function selectTextRetailer(r) {
-  if (r.do_not_call) {
-    toast({ kind: "warn", icon: "shield", title: `${r.name} is on the do-not-call list`, body: "The agent never calls this shop, by voice or text.", timeout: 3500 });
-    return;
-  }
-  state.textRid = r.retailer_id;
-  renderPickList();
-}
-
-/**
- * Start a text call for the selected retailer and show it in the text panel.
- *
- * Args:
- *   override: Confirmed despite pre-call warnings (sent after the operator chose "Call anyway").
- */
-async function startTextCall(override = false) {
-  const r = state.retailerById.get(state.textRid);
-  if (!r) return;
-  dom.textStart.disabled = true;
-  mount(dom.textStart, h("span.spinner", { "aria-hidden": "true" }), "Starting…");
-  let retry = false;
-  try {
-    const body = { voice: state.voice };
-    if (override === true) body.override = true;
-    const res = await capi(`/api/text-call/${encodeURIComponent(r.retailer_id)}`, { body });
-    const snap = res.snapshot || {
-      call_id: res.call_id, retailer_id: r.retailer_id, retailer_name: r.name, city: r.city, channel: "text_sim",
-      phase: res.phase, language: res.language, turn_index: 1, user: null,
-      agent: { text: res.agent, language: res.language }, moves: [], events: [],
-    };
-    store.apply({ ...snap, call_id: res.call_id, channel: "text_sim", type: "call.started" });
-    textPanel.show(res.call_id);
-  } catch (err) {
-    const warnings = precallWarnings(err);
-    if (warnings && override !== true) {
-      retry = await confirmPrecall(r.name, warnings);
-    } else if (errorReason(err).reason === "outside_calling_hours") {
-      toast({ kind: "warn", icon: "clock", title: "Outside calling hours", body: "Calls are placed only between 09:00 and 21:00." });
-    } else if (err.status === 403) {
-      toast({ kind: "bad", icon: "shield", title: `${r.name} is on the do-not-call list`, body: "The server refused the call." });
-    } else if (err.status !== 401) {
-      toast({ kind: "bad", title: "Could not start the text call", body: errorReason(err).message });
-    }
-  } finally {
-    mount(dom.textStart, icon("message"), "Start text call");
-    renderPickList();
-  }
-  if (retry) await startTextCall(true);
-}
-
-/**
- * Send one typed retailer line and apply the engine's snapshot.
- *
- * Args:
- *   call: Call state.
- *   text: The retailer's line.
  * Returns:
  *   Promise.
- * Raises:
- *   Error so the panel restores the input on failure.
  */
-async function sendTextLine(call, text) {
-  let res;
+async function showMessages() {
+  if (state.threads === null) mount(dom.msgList, h("li.thread-empty.faint", null, "Loading conversations…"));
   try {
-    res = await capi(`/api/text-call/${encodeURIComponent(call.retailer_id)}/${encodeURIComponent(call.call_id)}`, { body: { text } });
+    await loadThreads();
   } catch (err) {
-    if (err.status === 404) {
-      store.apply({ type: "call.ended", call_id: call.call_id, reason: "error" });
-      throw new Error("This text call expired on the server (it restarted). Start a new one.");
-    }
-    throw err;
+    if (err && err.status === 401) return;
+    mount(dom.msgList, h("li.thread-empty", null, errorState(err, showMessages)));
+    mount(dom.msgPane, null);
+    return;
   }
-  const snap = res.snapshot || {
-    call_id: call.call_id, phase: res.phase, language: res.language, turn_index: call.turnIndex + 2,
-    user: { text, language: res.language }, agent: { text: res.agent, language: res.language }, moves: res.moves || [],
-    events: [], order: res.order || null, ended: Boolean(res.end), channel: "text_sim",
+  renderThreadList();
+  const sel = state.msgSel && state.threads.some((t) => t.thread_id === state.msgSel) ? state.msgSel : null;
+  // Decision: open the newest conversation on wide screens, over an empty pane, so the view shows a chat at once.
+  const first = sel || (window.matchMedia("(min-width: 961px)").matches && state.threads[0] ? state.threads[0].thread_id : null);
+  if (first) selectThread(first, true);
+  else renderThreadPane();
+}
+
+/** Render the thread list (filters with counts, search, rows). */
+function renderThreadList() {
+  if (!dom.msgList) return;
+  const all = state.threads || [];
+  const filters = [["active", "Active", all.filter((t) => t.status !== "closed")],
+    ["reply", "Needs reply", all.filter((t) => t.needs_reply && t.status !== "closed")], ["all", "All", all]];
+  // Decision: "All" by default, over "Active", because a confirmed order closes its thread and the newest result
+  // should be on screen when the view opens.
+  const current = filters.find((f) => f[0] === state.msgFilter) || filters[2];
+  mount(dom.msgFilters, filters.map(([id, label, arr]) => h("button.filter-chip", { type: "button", role: "tab",
+    "aria-selected": String(id === current[0]), onclick: () => {
+      state.msgFilter = id;
+      renderThreadList();
+    } }, label, h("span.num.faint", null, String(arr.length)))));
+  const q = state.msgQuery.trim().toLowerCase();
+  const shown = current[2].filter((t) => !q || [t.retailer_id, t.retailer_name, t.city, t.language, langInfo(t.language).name]
+    .some((x) => String(x || "").toLowerCase().includes(q)));
+  if (!all.length) {
+    mount(dom.msgList, h("li.thread-empty.faint", null, "No conversations yet."));
+    return;
+  }
+  if (!shown.length) {
+    mount(dom.msgList, h("li.thread-empty.faint", null, q ? "No conversation matches the search." : "Nothing in this filter."));
+    return;
+  }
+  mount(dom.msgList, shown.map((t) => h("li", null, h("button.thread-row", {
+    type: "button", "aria-current": t.thread_id === state.msgSel ? "true" : null, class: t.needs_reply && t.status !== "closed" ? "is-needs" : null,
+    onclick: () => selectThread(t.thread_id),
+  },
+  avatar(t.retailer_id, t.retailer_name, "sm"),
+  h("span.thread-main", null,
+    h("span.thread-top", null, h("b", null, t.retailer_name || t.retailer_id), h("span.thread-time.faint.num", null, fmtWhen(t.last_at, false))),
+    h("span.thread-meta.faint", null, [t.retailer_id, t.city].filter(Boolean).join(" · "), langBadge(t.language, { small: true })),
+    h("span.thread-preview", null, h("span.faint", null, t.last_from === "agent" ? "AI: " : "Retailer: "), t.last_text || ""),
+    threadChips(t).length ? h("span.thread-chips", null, threadChips(t)) : null)))));
+}
+
+/** Token of the newest thread request (an older answer arriving late is ignored). */
+let threadReq = 0;
+
+/**
+ * Select a thread and load its messages and call snapshot.
+ *
+ * Args:
+ *   id: Thread ID.
+ *   quiet: Keep the current pane while loading (refresh) instead of showing a spinner.
+ * Returns:
+ *   Promise.
+ */
+async function selectThread(id, quiet = false) {
+  const switched = state.msgSel !== id;
+  state.msgSel = id;
+  if (switched) {
+    state.msgDemoOpen = false;
+    renderThreadList();
+    if (!quiet || !state.msgDetail) mount(dom.msgPane, h("section.card.msg-thread", null, loadingState()));
+  }
+  const token = ++threadReq;
+  try {
+    const res = await capi(`/api/messages/threads/${encodeURIComponent(id)}`);
+    if (token !== threadReq) return;
+    state.msgDetail = { thread: res.thread, messages: res.messages || [], snapshot: res.snapshot || null };
+    upsertThread(res.thread);
+    renderThreadPane();
+    renderThreadList();
+  } catch (err) {
+    if (token !== threadReq || (err && err.status === 401)) return;
+    mount(dom.msgPane, h("section.card.msg-thread", null, errorState(err, () => selectThread(id))));
+  }
+}
+
+/** Refetch the selected thread soon (after live messages: the snapshot holds the cart and order). */
+const refreshThreadSoon = debounce(() => {
+  if (state.view === "messages" && state.msgSel) selectThread(state.msgSel, true);
+}, 600);
+
+/**
+ * Apply a live "message.new" event: update the thread list, the open chat and the badge.
+ *
+ * Args:
+ *   msg: {type: "message.new", thread, message}.
+ */
+function onMessageNew(msg) {
+  const t = msg.thread;
+  if (!t) return;
+  upsertThread(t);
+  const open = state.msgDetail && state.msgDetail.thread.thread_id === t.thread_id;
+  if (open) {
+    state.msgDetail.thread = t;
+    if (msg.message && !state.msgDetail.messages.some((m) => m.id === msg.message.id)) state.msgDetail.messages.push(msg.message);
+  }
+  if (state.view === "messages") {
+    renderThreadList();
+    if (open) {
+      renderThreadPane();
+      refreshThreadSoon();
+    }
+  }
+}
+
+/**
+ * The empty state of the Text messages view (no conversation selected, or none at all).
+ *
+ * Returns:
+ *   Element.
+ */
+function messagesEmpty() {
+  const none = !(state.threads || []).length;
+  return h("section.card.msg-thread.msg-thread-empty", null, h("div.empty", null,
+    h("div.empty-art.big", null, icon("message")),
+    h("h3", null, none ? "No text conversations yet" : "Pick a conversation"),
+    h("p", null, "Marico's AI messages retailers when stock is due; replies are answered instantly."),
+    none ? h("div.chip-row.center", null,
+      h("button.btn.btn-primary.btn-sm", { type: "button", onclick: messageRetailer }, icon("send"), "Message a retailer"),
+      h("button.btn.btn-soft.btn-sm", { type: "button", onclick: runOutreach }, icon("zap"), "Run outreach now")) : null));
+}
+
+/** Render the selected thread: header, chat bubbles, the demo reply box, and the cart/order and activity cards. */
+function renderThreadPane() {
+  if (!dom.msgPane) return;
+  const det = state.msgDetail;
+  if (!det || det.thread.thread_id !== state.msgSel) {
+    mount(dom.msgPane, messagesEmpty());
+    return;
+  }
+  const t = det.thread;
+  const snap = det.snapshot || {};
+  const prevScroll = dom.msgScroll;
+  const atBottom = !prevScroll || prevScroll.scrollHeight - prevScroll.scrollTop - prevScroll.clientHeight < 80;
+  const draft = dom.msgDemoInput ? dom.msgDemoInput.value : "";
+  const agentName = snap.agent_name || "Marico AI";
+  const bubbles = det.messages.map((m, i) => {
+    const agent = m.from === "agent";
+    const prev = i > 0 ? det.messages[i - 1].language : null;
+    // A language badge on the first message and where the language changes (as in the call transcript).
+    const showLang = m.language && (i === 0 || (prev && langInfo(prev).code !== langInfo(m.language).code));
+    return h("div.bubble", { class: agent ? "agent" : "user" },
+      h("div.bubble-meta", null, h("span.who", null, agent ? `${agentName} · AI` : t.retailer_name || "Retailer"),
+        showLang ? langBadge(m.language, { small: true }) : null, h("span.msg-time.num", null, fmtWhen(m.at, false))),
+      h("p", { lang: langInfo(m.language).tag || null }, m.text));
+  });
+  dom.msgScroll = h("div.msg-scroll", { role: "log", "aria-label": "Messages", "aria-live": "polite" },
+    h("div.bubbles", null, bubbles.length ? bubbles : h("div.bubbles-hint.faint", null, "No messages in this conversation yet.")));
+  dom.msgDemoInput = h("input.input", { type: "text", autocomplete: "off", value: draft, maxlength: "500",
+    "aria-label": "Retailer's reply (demo)", placeholder: "e.g. haan 10 bhej do" });
+  const sendBtn = h("button.btn.btn-soft", { type: "submit" }, icon("send"), "Send as retailer");
+  const demo = h("details.msg-demo", { open: state.msgDemoOpen || null, ontoggle: (e) => { state.msgDemoOpen = e.target.open; } },
+    h("summary", null, icon("keyboard"), "Reply as the retailer (demo)"),
+    h("p.faint.small", null, "Demo only: type what the retailer would text back. The AI answers at once, exactly as it would on the phone."),
+    h("form.composer", { onsubmit: async (e) => {
+      e.preventDefault();
+      const text = dom.msgDemoInput.value.trim();
+      if (!text) return;
+      sendBtn.disabled = true;
+      try {
+        const res = await capi(`/api/messages/threads/${encodeURIComponent(t.thread_id)}/reply`, { body: { text } });
+        dom.msgDemoInput.value = "";
+        for (const m of res.messages || []) if (!det.messages.some((x) => x.id === m.id)) det.messages.push(m);
+        renderThreadPane();
+        selectThread(t.thread_id, true);
+      } catch (err) {
+        sendBtn.disabled = false;
+        if (err.status !== 401) toast({ kind: "bad", title: "Reply not sent", body: errorReason(err).message });
+      }
+    } }, dom.msgDemoInput, sendBtn));
+  mount(dom.msgPane, h("section.card.msg-thread", null,
+    h("header.msg-head", null,
+      avatar(t.retailer_id, t.retailer_name),
+      h("div.msg-who", null, h("div.cp-name", null, t.retailer_name || t.retailer_id, h("span.faint.cp-rid", null, t.retailer_id)),
+        h("div.cp-meta", null, t.city ? h("span", null, t.city) : null, langBadge(t.language, { small: true }),
+          h("span.faint", null, ORIGINS[t.origin] || humanize(t.origin)), h("span.faint", null, `since ${fmtWhen(t.started_at)}`))),
+      h("div.thread-chips", null, threadChips(t))),
+    h("div.msg-body", null,
+      h("div.msg-convo", null, dom.msgScroll, h("div.composer-wrap.msg-demo-wrap", null, demo)),
+      h("aside.msg-aside", null, threadBrief(snap), threadCart(snap, t), threadActivity(snap, t)))));
+  if (atBottom) dom.msgScroll.scrollTop = dom.msgScroll.scrollHeight;
+}
+
+/**
+ * The pre-call brief card for a thread (hidden unless the brief is ready or pending).
+ *
+ * Args:
+ *   snap: Thread snapshot.
+ * Returns:
+ *   Element or null.
+ */
+function threadBrief(snap) {
+  const names = new Map(((snap.cart && snap.cart.lines) || []).map((l) => [l.sku_id, l.name]));
+  return briefCard(snap.brief, (sku) => names.get(sku) || sku);
+}
+
+/**
+ * The cart (or the confirmed order) of a thread, from its snapshot.
+ *
+ * Args:
+ *   snap: Thread snapshot ({cart, order}).
+ *   t: Thread.
+ * Returns:
+ *   Element.
+ */
+function threadCart(snap, t) {
+  const cart = snap.cart || { lines: [], total_inr: t.cart_total || 0, total_units: 0 };
+  const order = snap.order && snap.order.confirmation_status === "CONFIRMED" ? snap.order : null;
+  return h("section.side-card", null,
+    h("div.side-head", null, h("span.side-title", null, icon("orders"), order ? "Order" : "Cart"),
+      order ? chip("live", "Confirmed", { icon: "check" }) : cart.lines.length ? chip("", `Draft v${cart.version ?? 0}`) : null),
+    order ? h("div.order-banner", null, icon("checkcircle"), h("div", null, h("b", null, `Order confirmed · ${fmtINR(order.order_value_inr)}`),
+      h("span.faint", null, `${order.lines.length} line${order.lines.length > 1 ? "s" : ""} · ${order.total_units} units · sent to the order system`))) : null,
+    cart.lines.length ? h("table.table.cart-table", null,
+      h("thead", null, h("tr", null, h("th", null, "Item"), h("th.num", null, "Qty"), h("th.num", null, "Value"))),
+      h("tbody", null, cart.lines.map((ln) => h("tr", null,
+        h("td", { title: ln.sku_id }, h("div.item-name", null, ln.name || ln.sku_id),
+          ln.source && ln.source !== "retailer" ? h("div.item-sub.faint", null, chip("accent", ln.source === "cross_sell" ? "cross-sell" : "suggested")) : null),
+        h("td.num", null, h("b", null, String(ln.quantity)), h("div.faint.unit", null, ln.selling_unit || "")),
+        h("td.num", null, h("b", null, fmtINR(ln.line_value_inr)))))))
+      : h("div.cart-empty", null, icon("orders"), h("span", null, "Nothing in the cart yet. Lines appear as the retailer replies.")),
+    h("div.cart-total", null, h("div", null, h("span.label", null, "Order total"),
+      cart.lines.length ? h("span.faint.num", null, `${cart.total_units} units`) : null), h("span.cart-total-value", null, fmtINR(cart.total_inr || 0))),
+    order ? h("details.order-json", null, h("summary", null, h("span", null, "Order JSON"), h("span.faint.mono", null, String(order.order_id || "").slice(0, 8))),
+      jsonView(order)) : null);
+}
+
+/**
+ * The activity card of a thread: phase, outcome and the tool events of the latest reply.
+ *
+ * Args:
+ *   snap: Thread snapshot.
+ *   t: Thread.
+ * Returns:
+ *   Element.
+ */
+function threadActivity(snap, t) {
+  const items = [];
+  const phase = snap.phase || t.phase;
+  if (phase) items.push(["info", "", "Step", humanize(phase)]);
+  for (const e of Array.isArray(snap.events) ? snap.events : []) {
+    if (e.tool === "confirm_order") items.push(["checkcircle", "live", "Order confirmed", `${fmtINR(e.total)} · ${String(e.order_id || "").slice(0, 8)}`]);
+    else if (e.tool === "schedule_callback") items.push(["calendar", "accent", "Follow-up booked", fmtWhen(e.due_at)]);
+    else if (e.tool === "log_complaint") items.push(["flag", "saffron", "Complaint logged", `Order ref ${e.order_ref || "–"}`]);
+  }
+  if (t.outcome) items.push([outcomeInfo(t.outcome).icon || "flag", outcomeInfo(t.outcome).tone || "", "Outcome", outcomeInfo(t.outcome).label || humanize(t.outcome)]);
+  return h("section.side-card", null,
+    h("div.side-head", null, h("span.side-title", null, icon("flag"), "Activity")),
+    items.length ? h("ol.feed", null, items.map(([ic, tone, title, detail]) => h("li.feed-item", { class: tone ? `tone-${tone}` : null },
+      h("span.feed-icon", null, icon(ic)), h("div.feed-text", null, h("b", null, title), detail ? h("span.faint", null, detail) : null))))
+      : h("div.feed-empty.faint", null, "Confirmations, follow-ups and complaints appear here."));
+}
+
+/**
+ * "Message a retailer": pick a callable retailer and send the AI's first message (POST /api/messages/send).
+ *
+ * Decision: warnings from the server (e.g. outside the shop's window) turn the button into "Send anyway" inside
+ * the dialog, over a second stacked confirmation, so one dialog explains and decides; do-not-call shops are listed
+ * but cannot be picked (the server refuses them with 409 as well).
+ */
+function messageRetailer() {
+  let selected = null;
+  let override = false;
+  let query = "";
+  const search = h("input.input", { type: "search", placeholder: "Search shop, city, ID or language", "aria-label": "Search retailers" });
+  const list = h("ul.pick-list.msg-pick", { role: "listbox", "aria-label": "Retailers" });
+  const err = h("p.dlg-error", { role: "alert" });
+  const send = h("button.btn.btn-primary", { type: "submit", disabled: true }, icon("send"), "Send message");
+  const close = () => dlg.close();
+  // Render the retailer options for the current search (do-not-call shops shown but not selectable).
+  const renderList = () => {
+    const q = query.trim().toLowerCase();
+    const rows = state.retailers.filter((r) => !q || [r.retailer_id, r.name, r.city, r.language].some((x) => String(x || "").toLowerCase().includes(q))).slice(0, 60);
+    mount(list, rows.length ? rows.map((r) => h("li.pick", { role: "option", tabindex: r.do_not_call ? "-1" : "0",
+      "aria-selected": String(r.retailer_id === selected), "aria-disabled": r.do_not_call ? "true" : null, class: r.do_not_call ? "is-dnc" : null,
+      onclick: () => pick(r), onkeydown: (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          pick(r);
+        }
+      } },
+    avatar(r.retailer_id, r.name, "sm"),
+    h("span.pick-main", null, h("b", null, r.name), h("span.faint", null, `${r.retailer_id} · ${r.city}`)),
+    r.do_not_call ? chip("dnc", "Do not call", { icon: "shield" }) : langBadge(r.language, { small: true })))
+      : h("li.faint.pick-empty", null, "No retailer matches."));
   };
-  const type = snap.type && snap.type !== "call.started" ? snap.type : "call.turn";
-  store.apply({ ...snap, call_id: call.call_id, channel: "text_sim", type });
+  // Select a retailer (refused for do-not-call shops) and reset any warning state.
+  const pick = (r) => {
+    if (r.do_not_call) {
+      err.textContent = `${r.name} is on the do-not-call list and is never messaged.`;
+      return;
+    }
+    selected = r.retailer_id;
+    override = false;
+    err.textContent = "";
+    send.disabled = false;
+    mount(send, icon("send"), `Send to ${r.name}`);
+    renderList();
+  };
+  search.addEventListener("input", () => {
+    query = search.value;
+    renderList();
+  });
+  const form = h("form", { onsubmit: async (e) => {
+    e.preventDefault();
+    if (!selected) return;
+    send.disabled = true;
+    try {
+      const res = await capi("/api/messages/send", { body: { retailer_id: selected, override } });
+      close();
+      if (res.thread) upsertThread(res.thread);
+      toast({ kind: "ok", icon: "send", title: `Message sent to ${res.thread ? res.thread.retailer_name : selected}`, body: res.message ? res.message.text : null, timeout: 4500 });
+      state.msgFilter = "all";
+      if (state.view !== "messages") window.location.hash = "#messages";
+      renderThreadList();
+      if (res.thread) selectThread(res.thread.thread_id);
+    } catch (e2) {
+      send.disabled = false;
+      if (e2.status === 401) return close();
+      const detail = e2.detail || {};
+      const warnings = precallWarnings(e2);
+      if (warnings) {
+        override = true;
+        err.textContent = `${warnings.map((w) => w.message).join(" ")} Sending anyway is recorded for audit.`;
+        mount(send, icon("send"), "Send anyway");
+      } else if (detail.reason === "do_not_call") {
+        err.textContent = "This shop is on the do-not-call list; the server refused the message.";
+      } else {
+        err.textContent = `Not sent: ${errorReason(e2).message}`;
+      }
+    }
+  } },
+  h("div.dialog-body", null,
+    h("h3#dlg-title", null, "Message a retailer"),
+    h("p.muted", null, "The AI opens in the shop's language with its due products and a suggested quantity. Replies are answered at once."),
+    h("div.search", null, icon("search"), search), list, err),
+  h("div.dialog-actions", null, h("button.btn.btn-ghost", { type: "button", onclick: close }, "Cancel"), send));
+  const dlg = h("dialog.dialog.msg-dialog", { "aria-labelledby": "dlg-title" }, form);
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg);
+  renderList();
+  dlg.showModal();
+  search.focus();
+}
+
+/** Readable names of outreach skip reasons. */
+const SKIP_REASONS = { do_not_call: "on the do-not-call list", active_thread: "already in a conversation",
+  no_due_sku: "nothing due in stock", recent_contact: "contacted recently" };
+
+/** "Run outreach now": the AI texts every due retailer of the current window (POST /api/messages/outreach). */
+async function runOutreach() {
+  const btn = dom.outreachBtn;
+  if (btn) {
+    btn.disabled = true;
+    mount(btn, h("span.spinner", { "aria-hidden": "true" }), "Sending…");
+  }
+  try {
+    const res = await capi("/api/messages/outreach", { body: {} });
+    const sent = res.sent || [];
+    const skipped = res.skipped || [];
+    for (const t of sent) upsertThread(t);
+    const counts = {};
+    for (const s of skipped) counts[s.reason] = (counts[s.reason] || 0) + 1;
+    const skipText = Object.entries(counts).map(([k, n]) => `${n} ${SKIP_REASONS[k] || humanize(k).toLowerCase()}`).join(", ");
+    toast({ kind: sent.length ? "ok" : "warn", icon: "zap",
+      title: sent.length ? `Outreach sent to ${sent.length} retailer${sent.length > 1 ? "s" : ""}` : "Nobody to message right now",
+      body: [sent.slice(0, 3).map((t) => t.retailer_name).join(", ") + (sent.length > 3 ? ` +${sent.length - 3} more` : ""),
+        skipped.length ? `Skipped ${skipped.length}: ${skipText}.` : ""].filter(Boolean).join(" · "), timeout: 7000 });
+    if (state.view === "messages") {
+      renderThreadList();
+      if (!state.msgSel && sent[0]) selectThread(sent[0].thread_id);
+    }
+  } catch (err) {
+    if (err.status !== 401) toast({ kind: "bad", title: "Outreach failed", body: errorReason(err).message });
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      mount(btn, icon("zap"), "Run outreach now");
+    }
+  }
 }
 
 boot();

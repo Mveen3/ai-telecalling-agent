@@ -3,10 +3,10 @@
 
 Purpose
 -------
-Re-verifies, with code, every data fact and trap the design relies on (docs/DATA_AUDIT.md)
+Re-verifies, with code, every data fact and trap the design relies on (docs/evaluation/DATA_AUDIT.md)
 and probes for new ones. Each fact is a named, assertion-style ``Check`` with an expected and
 an actual value, so anyone can rerun the audit and see exactly which facts hold.
-The narrative report built from this output is ``docs/DATA_AUDIT.md``.
+The narrative report built from this output is ``docs/evaluation/DATA_AUDIT.md``.
 
 Requirement tags: G-3 (work with imperfect, interconnected data), FC-02 (retailer
 identification by ID), FC-07 (inventory awareness), FR-05/FR-08 (recommendations and
@@ -80,7 +80,7 @@ class Check:
     Attributes:
         check_id: Stable identifier, e.g. ``"A02.as_of_date"``; referenced by DATA_AUDIT.md.
         description: Plain-language statement of the fact being verified.
-        expected: The value the design assumes (from docs/DATA_AUDIT.md or the workbook README).
+        expected: The value the design assumes (from docs/evaluation/DATA_AUDIT.md or the workbook README).
         actual: The value recomputed from the workbook.
         passed: True when ``expected == actual`` (or the custom predicate held).
         note: Optional context, e.g. why a README claim is known to be wrong.
@@ -216,7 +216,7 @@ def excel_cell_types(xlsx: Path, sheet: str, header: str) -> set[str]:
 def add_replenishment_features(ph: pd.DataFrame) -> pd.DataFrame:
     """Add daily rate, cover days, due ratio and integer due flags to Purchase_History.
 
-    Formulas (docs/BUSINESS_LOGIC.md section 2):
+    Formulas (docs/design/BUSINESS_LOGIC.md section 2):
         daily_rate = Avg_Monthly / 30
         cover_days = Last / daily_rate
         due_ratio  = Days_Since / cover_days = Days_Since * Avg_Monthly / (30 * Last)

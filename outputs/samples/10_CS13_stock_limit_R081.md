@@ -8,9 +8,9 @@ Retailer R081 Om Daily Needs, Jaipur (Hindi); outcome **ORDER_PLACED**; generate
 **Retailer**: haan  
 **Agent** [hi-IN]: Parachute Coconut Oil 500 ml के 14 पीस भेज दूँ?  
 **Retailer**: Parachute coconut oil 200 ml ke 20 bhej do  
-**Agent** [hi-IN]: Parachute Coconut Oil 200 ml के सिर्फ़ 8 पीस बचे हैं। 8 भेज दूँ?  
+**Agent** [hi-IN]: Parachute Coconut Oil 200 ml के stock में सिर्फ़ 8 पीस हैं। कितने भेजूँ?  
 **Retailer**: haan  
-**Agent** [hi-IN]: Parachute Coconut Oil 200 ml, 8 पीस, ठीक है। एक छोटा suggestion: Livon Serum 100 ml आपके यहाँ जाता है; MRP 180, आपका rate 144, 36 रुपये margin। 13 भेज दूँ?  
+**Agent** [hi-IN]: Parachute Coconut Oil 200 ml, 8 पीस, ठीक है। एक छोटा suggestion: Livon Serum 100 ml भी रख लीजिए, इस पर 36 रुपये margin है। 13 भेज दूँ?  
 **Retailer**: nahi  
 **Agent** [hi-IN]: कोई बात नहीं। Order एक बार confirm कर लूँ: Parachute Coconut Oil 200 ml, 8 पीस. Total 672 रुपये। Confirm कर दूँ?  
 **Retailer**: haan  

@@ -1,5 +1,5 @@
 # Runtime configuration. Every business threshold lives here, not in code or prompts
-# ("config over code"); docs/BUSINESS_LOGIC.md explains each key with worked examples.
+# ("config over code"); docs/design/BUSINESS_LOGIC.md explains each key with worked examples.
 
 # Data clock: all recency logic uses the data's as-of date, never today's date.
 as_of_date: "2026-11-20"
@@ -30,6 +30,7 @@ business:
   weekly_attempt_cap: 6
   min_days_between_calls: 2
   stock_hold_ttl_seconds: 900
+  requested_callback_grace_min: 60  # a callback the retailer asked for may ring outside calling hours for this long
 
 understanding:
   max_clarifications_per_slot: 2
@@ -67,6 +68,10 @@ llm:
   judge: {provider: gemini, model: gemini-3.6-flash, timeout_s: 60.0, thinking_level: medium}
   max_tokens: 300
   temperature: 0.2
+  # Structured understanding for high-stakes or ambiguous turns (opt-out candidates, cancels, corrections):
+  # below this confidence the agent asks instead of acting (docs/adr/0023).
+  adjudicate: true
+  adjudication_min_confidence: 0.7
 
 stt:
   model: "saaras:v4"

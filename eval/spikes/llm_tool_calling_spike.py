@@ -3,7 +3,7 @@
 
 Purpose
 -------
-Evidence for the LLM choice (docs/MODEL_SELECTION.md, ADR on the LLM). Each case is one
+Evidence for the LLM choice (docs/design/MODEL_SELECTION.md, ADR on the LLM). Each case is one
 retailer turn inside a realistic call state; the expected behaviour is checked in code:
 which tools must (or must not) be called, key arguments, and the reply script/language.
 
@@ -12,7 +12,7 @@ What is measured per model
 * pass rate over all cases and per category (hard checks only, no LLM judge);
 * wall-clock latency of a non-streamed request from this laptop (p50 / p95);
 * reply-script compliance for Hindi turns (Devanagari Hindi with Latin brand words),
-  which matters because the TTS must never receive romanised Hindi (docs/ARCHITECTURE.md section 2.6).
+  which matters because the TTS must never receive romanised Hindi (docs/design/ARCHITECTURE.md section 2.6).
 
 Honesty notes
 -------------
@@ -28,7 +28,7 @@ Design decisions (kept next to the code by project rule)
   SKU silently; the deterministic resolver decides the SKU later. Alternative rejected:
   letting the LLM pick SKU IDs (LLM recommenders show popularity bias; He et al., CIKM 2023).
 * Units are passed through verbatim (``unit_spoken``); conversion is never the LLM's job
-  because the data has no box/case conversion (docs/DATA_AUDIT.md).
+  because the data has no box/case conversion (docs/evaluation/DATA_AUDIT.md).
 
 Usage
 -----
@@ -41,8 +41,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import shutil
 import statistics
+import subprocess
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -312,8 +315,40 @@ def call_sarvam(model: str, case: Case, key: str, extra: dict[str, Any]) -> tupl
     return (m.get("content") or "").strip(), calls, dt, j.get("usage") or {}
 
 
+def _gemini_body(case: Case, extra: dict[str, Any]) -> dict[str, Any]:
+    """The ``generateContent`` request body for one case; identical for the Gemini API and Vertex AI.
+
+    Args:
+        case: Case to run.
+        extra: Extra ``generationConfig`` fields (e.g. thinkingConfig).
+
+    Returns:
+        The request body.
+    """
+    contents = [{"role": "model" if r == "assistant" else "user", "parts": [{"text": t}]} for r, t in case.history]
+    contents.append({"role": "user", "parts": [{"text": case.utterance}]})
+    return {"systemInstruction": {"parts": [{"text": SYSTEM_PROMPT + "\n" + build_state(case)}]}, "contents": contents,
+            "tools": to_gemini_tools(), "toolConfig": {"functionCallingConfig": {"mode": "AUTO"}},
+            "generationConfig": {"maxOutputTokens": 400, **extra}}
+
+
+def _gemini_parse(j: dict[str, Any]) -> tuple[str, list[tuple[str, dict]], dict]:
+    """Reply text, tool calls and usage from a ``generateContent`` response.
+
+    Args:
+        j: The decoded response.
+
+    Returns:
+        (reply_text, tool_calls as (name, args), usage dict).
+    """
+    parts = j["candidates"][0].get("content", {}).get("parts", [])
+    text = " ".join(p.get("text", "") for p in parts if "text" in p).strip()
+    calls = [(p["functionCall"]["name"], p["functionCall"].get("args", {})) for p in parts if "functionCall" in p]
+    return text, calls, j.get("usageMetadata") or {}
+
+
 def call_gemini(model: str, case: Case, key: str, extra: dict[str, Any]) -> tuple[str, list[tuple[str, dict]], float, dict]:
-    """Run one case against the Gemini ``generateContent`` REST endpoint.
+    """Run one case against the Gemini API (AI Studio) ``generateContent`` REST endpoint.
 
     Args:
         model: Gemini model id, e.g. ``gemini-3.1-flash-lite``.
@@ -324,21 +359,71 @@ def call_gemini(model: str, case: Case, key: str, extra: dict[str, Any]) -> tupl
     Returns:
         (reply_text, tool_calls as (name, args), seconds, usage dict).
     """
-    contents = [{"role": "model" if r == "assistant" else "user", "parts": [{"text": t}]} for r, t in case.history]
-    contents.append({"role": "user", "parts": [{"text": case.utterance}]})
-    body = {"systemInstruction": {"parts": [{"text": SYSTEM_PROMPT + "\n" + build_state(case)}]}, "contents": contents,
-            "tools": to_gemini_tools(), "toolConfig": {"functionCallingConfig": {"mode": "AUTO"}},
-            "generationConfig": {"maxOutputTokens": 400, **extra}}
     t0 = time.perf_counter()
     r = httpx.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                   headers={"x-goog-api-key": key}, json=body, timeout=120)
+                   headers={"x-goog-api-key": key}, json=_gemini_body(case, extra), timeout=120)
     dt = time.perf_counter() - t0
     r.raise_for_status()
-    j = r.json()
-    parts = j["candidates"][0].get("content", {}).get("parts", [])
-    text = " ".join(p.get("text", "") for p in parts if "text" in p).strip()
-    calls = [(p["functionCall"]["name"], p["functionCall"].get("args", {})) for p in parts if "functionCall" in p]
-    return text, calls, dt, j.get("usageMetadata") or {}
+    text, calls, usage = _gemini_parse(r.json())
+    return text, calls, dt, usage
+
+
+_VERTEX_TOKEN: dict[str, Any] = {"value": "", "at": 0.0}
+
+
+def _vertex_auth() -> tuple[str, str]:
+    """Access token and project for Vertex AI from the signed-in gcloud CLI (the token is cached and never logged).
+
+    Decision: the user's gcloud login over a service-account key file, because a spike from a laptop should create
+    no long-lived credential; the deployed app uses its Cloud Run service account instead.
+
+    Returns:
+        (access token, project id). The project comes from ``GOOGLE_CLOUD_PROJECT`` or the gcloud configuration.
+    """
+    gcloud = shutil.which("gcloud") or str(Path.home() / "google-cloud-sdk" / "bin" / "gcloud")
+    if not _VERTEX_TOKEN["value"] or time.time() - _VERTEX_TOKEN["at"] > 45 * 60:
+        _VERTEX_TOKEN["value"] = subprocess.run([gcloud, "auth", "print-access-token"], capture_output=True,
+                                                text=True, check=True).stdout.strip()
+        _VERTEX_TOKEN["at"] = time.time()
+    project = os.environ.get("GOOGLE_CLOUD_PROJECT") or subprocess.run(
+        [gcloud, "config", "get-value", "project"], capture_output=True, text=True, check=True).stdout.strip()
+    return _VERTEX_TOKEN["value"], project
+
+
+def vertex_caller(location: str) -> Callable:
+    """A case runner for Gemini on Vertex AI in one location (``global``, ``us``/``eu`` or a region).
+
+    Args:
+        location: Vertex location; the endpoint host follows the app's ``gemini_endpoint`` rules.
+
+    Returns:
+        A function with the same signature as ``call_gemini`` (its ``key`` argument is unused).
+    """
+    def call_vertex(model: str, case: Case, key: str, extra: dict[str, Any]) -> tuple[str, list, float, dict]:
+        """Run one case against Vertex AI ``generateContent`` in the bound location.
+
+        Args:
+            model: Gemini model id.
+            case: Case to run.
+            key: Unused (Vertex uses an OAuth access token).
+            extra: Extra ``generationConfig`` fields.
+
+        Returns:
+            (reply_text, tool_calls as (name, args), seconds, usage dict).
+        """
+        token, project = _vertex_auth()
+        loc = location.lower()
+        host = ("aiplatform.googleapis.com" if loc == "global"
+                else f"aiplatform.{loc}.rep.googleapis.com" if loc in ("us", "eu") else f"{loc}-aiplatform.googleapis.com")
+        url = f"https://{host}/v1/projects/{project}/locations/{loc}/publishers/google/models/{model}:generateContent"
+        t0 = time.perf_counter()
+        r = httpx.post(url, headers={"Authorization": f"Bearer {token}", "x-goog-user-project": project},
+                       json=_gemini_body(case, extra), timeout=120)
+        dt = time.perf_counter() - t0
+        r.raise_for_status()
+        text, calls, usage = _gemini_parse(r.json())
+        return text, calls, dt, usage
+    return call_vertex
 
 
 # --------------------------------------------------------------------------------------
@@ -425,6 +510,17 @@ MODEL_CONFIGS: dict[str, tuple[Callable, str, dict[str, Any]]] = {
     "paid-gemini-3.5-flash-minimal": (call_gemini, "GEMINI_API_KEY", {"thinkingConfig": {"thinkingLevel": "minimal"}}),
     "paid-gemini-3.5-flash-lite": (call_gemini, "GEMINI_API_KEY", {}),
     "paid-gemini-3.1-flash-lite": (call_gemini, "GEMINI_API_KEY", {}),
+    # Hosting re-run (2026-12-10): the same cases on the Gemini API and on Vertex AI, to pick the backend, location
+    # and model with the lowest latency for the Cloud Run deployment in Mumbai. gemini-3.6-flash answered 404 ("not
+    # found or your project does not have access") on Vertex in every location tried, so Vertex runs use 3.5 Flash.
+    "r2-gemini-3.6-flash-minimal": (call_gemini, "GEMINI_API_KEY", {"thinkingConfig": {"thinkingLevel": "minimal"}}),
+    "r2-gemini-3.5-flash-minimal": (call_gemini, "GEMINI_API_KEY", {"thinkingConfig": {"thinkingLevel": "minimal"}}),
+    "vertex-asia-southeast1-gemini-3.5-flash-minimal": (vertex_caller("asia-southeast1"), "",
+                                                        {"thinkingConfig": {"thinkingLevel": "minimal"}}),
+    "vertex-global-gemini-3.5-flash-minimal": (vertex_caller("global"), "",
+                                               {"thinkingConfig": {"thinkingLevel": "minimal"}}),
+    "vertex-asia-south1-gemini-3.5-flash-minimal": (vertex_caller("asia-south1"), "",
+                                                    {"thinkingConfig": {"thinkingLevel": "minimal"}}),
 }
 
 # Model id behind each label (labels carry the tier and thinking level; the API needs the bare id).
@@ -436,6 +532,11 @@ MODEL_IDS: dict[str, str] = {
     "paid-gemini-3.6-flash-minimal": "gemini-3.6-flash",
     "paid-gemini-3.5-flash-minimal": "gemini-3.5-flash",
     "paid-gemini-3.5-flash-lite": "gemini-3.5-flash-lite",
+    "r2-gemini-3.6-flash-minimal": "gemini-3.6-flash",
+    "r2-gemini-3.5-flash-minimal": "gemini-3.5-flash",
+    "vertex-asia-southeast1-gemini-3.5-flash-minimal": "gemini-3.5-flash",
+    "vertex-global-gemini-3.5-flash-minimal": "gemini-3.5-flash",
+    "vertex-asia-south1-gemini-3.5-flash-minimal": "gemini-3.5-flash",
     "paid-gemini-3.1-flash-lite": "gemini-3.1-flash-lite",
 }
 
@@ -453,7 +554,7 @@ def run_model(label: str, cases: list[Case], sleep_s: float) -> dict[str, Any]:
     """
     fn, key_name, extra = MODEL_CONFIGS[label]
     model = MODEL_IDS.get(label, label)
-    key = dotenv_values(ROOT / ".env").get(key_name) or ""
+    key = (dotenv_values(ROOT / ".env").get(key_name) or "") if key_name else ""
     rows, lat = [], []
     for c in cases:
         try:

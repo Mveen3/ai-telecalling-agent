@@ -1,7 +1,7 @@
 """The domain engine reproduces the golden business-logic fixture exactly.
 
 ``tests/fixtures/golden_business_logic.json`` is written by the independent reference implementation
-``scripts/business_logic_reference.py``; docs/BUSINESS_LOGIC.md quotes its numbers. Matching it keeps the
+``scripts/business_logic_reference.py``; docs/design/BUSINESS_LOGIC.md quotes its numbers. Matching it keeps the
 documentation, the reference and the production code from drifting apart.
 REQ: DL-C, FR-05, FR-06, FR-08, FC-06, FC-07, I5, E02.
 """

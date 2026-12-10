@@ -209,7 +209,8 @@
         "voice_ws",
         "voice_webrtc",
         "text_sim",
-        "pstn"
+        "pstn",
+        "text_msg"
       ],
       "title": "Channel",
       "type": "string"

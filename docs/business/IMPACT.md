@@ -16,17 +16,17 @@ What an AI telecaller changes for Marico's General Trade (GT) ordering, how each
 | Recommendations depend on the salesman's memory | Recommendations come from the outlet's own history, ranked and explained ("pichhli baar 9 liye the, 32 din ho gaye") |
 | Out-of-stock at the distributor surfaces at delivery | Stock is checked live at the mapped distributor; a close substitute is offered; unmet demand is logged as a `DemandGap` |
 | Order errors are found late | Every line is read back and explicitly confirmed; the order JSON is idempotent, so no duplicates |
-| Language limits who can call whom | One agent speaks the retailer's language and switches mid-call (11 languages scripted; full flows in Hindi, English and Tamil) |
+| Language limits who can call whom | One agent speaks the retailer's language and switches mid-call (every line native in 11 languages: Hindi, English and Tamil written by hand with full flows tested; eight drafted by Gemini and pending a native listen test). A retailer who would rather not talk can order by text message on the same engine |
 | Complaints and requests are informal | Every complaint, callback, opt-out and escalation becomes a record with an owner and a due time |
 
-The prototype builds the per-call behaviour in the right-hand column. Deciding whom to call is built as a ranked plan per calling window, but nothing dials that plan automatically yet: every call starts from a click in the Marico console (`docs/ROADMAP.md` section 2).
+The prototype builds the per-call behaviour in the right-hand column. Deciding whom to call is built as a ranked plan per calling window, but nothing dials that plan automatically yet: every call starts from a click in the Marico console (`docs/business/ROADMAP.md` section 2). Text messages are the one automatic channel: every 30 minutes inside calling hours the system texts up to 3 retailers with stock due (`docs/design/MESSAGING.md`).
 
 ## 3. KPIs and how this system measures them
 
 | KPI | Definition | Source in this system |
 |---|---|---|
 | Retailer engagement | reach = outlets connected / outlets scheduled in a window; connect rate = connected calls / dial attempts; opt-outs per connected call | `CallLog` (dial attempts need the telephony adapter in production), `DNCUpdate` |
-| Calling productivity | human: connected calls per agent-day; AI: concurrent calls at the peak | Section 4.3 and `docs/ROADMAP.md` section 3 |
+| Calling productivity | human: connected calls per agent-day; AI: concurrent calls at the peak | Section 4.3 and `docs/business/ROADMAP.md` section 3 |
 | Order conversion (strike rate) | calls with a confirmed order / connected calls | `CallLog.outcome = ORDER_PLACED` |
 | Average order value (AOV) | order value at billing price | `orders.order_value_inr` (`/api/kpis`) |
 | Lines per order | order lines per confirmed order | `orders.lines` |
@@ -45,7 +45,7 @@ The workbook has no call-outcome history, so the engagement and conversion basel
 
 | KPI | Baseline | Hypothesis to test in the pilot | Basis of the hypothesis |
 |---|---|---|---|
-| Retailer engagement | Assumption: 65% of first attempts connect, and 91% of scheduled outlets are reached inside their window after up to 3 attempts (`docs/ROADMAP.md` section 3). Public reference: 88% of 14,000+ outlets connected in a voice-AI ordering proof of concept (Section 4.2) | Reach of at least 85% of scheduled outlets; opt-outs below 2% of connected calls | Each outlet is called in its own preferred window (40% of retailers prefer 17:00-19:00) and language, when its own SKUs come due |
+| Retailer engagement | Assumption: 65% of first attempts connect, and 91% of scheduled outlets are reached inside their window after up to 3 attempts (`docs/business/ROADMAP.md` section 3). Public reference: 88% of 14,000+ outlets connected in a voice-AI ordering proof of concept (Section 4.2) | Reach of at least 85% of scheduled outlets; opt-outs below 2% of connected calls | Each outlet is called in its own preferred window (40% of retailers prefer 17:00-19:00) and language, when its own SKUs come due |
 | Order conversion | Assumption: a human team converts 45% of connected scheduled re-order calls (to be replaced with Marico's figure). Data: all 97 callable retailers have at least one due SKU on 2026-11-20 (mean 5.1 of their 10 SKUs) | The AI converts 35% (the assumption used in Section 4) | Every call opens with a due SKU from the outlet's own history that is in stock at its distributor |
 | Average order value | `Typical_Order_Value_INR`: mean Rs 6,336, median Rs 5,946 (interquartile range Rs 3,228-8,176). In the purchase history an order date carries 1.1 SKU lines on average (89% are single-line) | AOV up 2-5% | An extra accepted line is worth about Rs 1,100 at the median (last order quantity x billing price over the 1,000 history rows), about 18% of the median order value; if 10-25% of calls (assumption) accept the one cross-sell, AOV rises by about Rs 110-275 |
 | Assortment penetration | Each retailer buys 10 of the 20 SKUs (50%), 4.2 of the 5 brands and 3.8 of the 4 categories on average; each SKU is bought by 43-57 of the 100 retailers; 32 retailers name a preferred brand they have never bought | About 0.1-0.2 new SKUs per outlet per month | About 2 calls per outlet a month (Section 1), with 5-10% of calls (assumption) adding a SKU the outlet has never bought |
@@ -54,7 +54,7 @@ The workbook has no call-outcome history, so the engagement and conversion basel
 
 ### 4.1 Cost per connected call, as built
 
-"As built" means the call as the prototype runs it today: speech-to-text streams for the whole call, every line (the opening and closing included) is synthesised live, and the LLM is `gemini-3.6-flash`. A production deployment adds telephony, other infrastructure and a human escalation desk. Usage per call, prices and the exchange rate (Rs 93 per USD) follow `docs/MODEL_SELECTION.md` section 5; a connected call lasts 3 minutes.
+"As built" means the call as the prototype runs it today: speech-to-text streams for the whole call, every line (the opening and closing included) is synthesised live, and the LLM is `gemini-3.6-flash`. A production deployment adds telephony, other infrastructure and a human escalation desk. Usage per call, prices and the exchange rate (Rs 93 per USD) follow `docs/design/MODEL_SELECTION.md` section 5; a connected call lasts 3 minutes.
 
 | Item (Rs per connected call) | Assumption | Low | Base | High |
 |---|---|---|---|---|
@@ -63,12 +63,12 @@ The workbook has no call-outcome history, so the engagement and conversion basel
 | LLM, `gemini-3.6-flash` | 12 requests per call, each with 2,000 repeated and 500 new input tokens and 60 output tokens. Low: price through 2026-12-31 with the repeated tokens cached. Base: the same price without caching (the paid-tier test saw 0 cached tokens). High: price from 2027-01-01 without caching | 0.84 | 2.34 | 4.69 |
 | Text-to-speech, Bulbul v4 Flash | 1,690 characters synthesised live (1,500 of conversation, about 190 for the opening and closing); Rs 17 per 10K characters (assumed volume price) in the low case, Rs 20 otherwise | 2.87 | 3.38 | 3.38 |
 | Other infrastructure | hosting, storage and logs (assumption) | 0.20 | 0.30 | 0.50 |
-| Escalation desk | about 285 reviewers on shift at Rs 35,000 loaded (`docs/ROADMAP.md` section 7) over 1.19 crore calls a month; no shrinkage allowance in the low case, 25% otherwise | 0.84 | 1.05 | 1.05 |
+| Escalation desk | about 285 reviewers on shift at Rs 35,000 loaded (`docs/business/ROADMAP.md` section 7) over 1.19 crore calls a month; no shrinkage allowance in the low case, 25% otherwise | 0.84 | 1.05 | 1.05 |
 | **Cost per connected call** | | **Rs 7.1** | **Rs 10.3** | **Rs 13.0** |
 
-In the base column, the speech and LLM rows add up to the prototype's own cost in `docs/MODEL_SELECTION.md` section 5 (Rs 7.19 per 3-minute call without caching at the 2026 price); the other rows are what production adds. Without the desk's shrinkage allowance the base is Rs 10.1, so the as-built base is about **Rs 10.1-10.3 per connected call**.
+In the base column, the speech and LLM rows add up to the prototype's own cost in `docs/design/MODEL_SELECTION.md` section 5 (Rs 7.19 per 3-minute call without caching at the 2026 price); the other rows are what production adds. Without the desk's shrinkage allowance the base is Rs 10.1, so the as-built base is about **Rs 10.1-10.3 per connected call**.
 
-Three usage assumptions are generous rather than measured: rules decide most turns without any LLM request (`docs/ARCHITECTURE.md`, D23), so 12 requests per call is an upper bound; the paid-tier test measured a median request of 1,744 input and 35 output tokens, below the 2,500 and 60 assumed; and the ten scripted sample calls in `outputs/samples/` synthesise 423-878 characters each (median 687), well below the 1,690 assumed for live calls with repeats, clarifications and LLM answers. Section 6 shows what each changes.
+Three usage assumptions are generous rather than measured: rules decide most turns without any LLM request (`docs/design/ARCHITECTURE.md`, D23), so 12 requests per call is an upper bound; the paid-tier test measured a median request of 1,744 input and 35 output tokens, below the 2,500 and 60 assumed; and the ten scripted sample calls in `outputs/samples/` synthesise 423-878 characters each (median 687), well below the 1,690 assumed for live calls with repeats, clarifications and LLM answers. Section 6 shows what each changes.
 
 **Human tele-caller** (assumption from published ranges for Indian BPO tele-calling, to be replaced with Marico's own figures): loaded cost Rs 30,000-45,000 a month (salary, statutory contributions, seat, dialer, telephony and supervision), 24-26 working days and 50-90 connected calls a day give **Rs 12.8-37.5 per connected call, base Rs 20.8** (Rs 35,000, 24 days, 70 calls). This per-call figure carries no shrinkage allowance while the AI's desk does, which favours the human team in every comparison below.
 
@@ -90,23 +90,23 @@ The 12.2% row is the only public figure found for a comparable agent. In a Septe
 
 ### 4.3 At 5 lakh outlets a day
 
-The capacity model in `docs/ROADMAP.md` section 3 (base case: 65% of first attempts connect, up to 3 attempts 30 minutes apart inside the outlet's window, 3-minute calls) gives about 7.6 lakh dial attempts and 4.56 lakh connected calls a day, about 1.19 crore connected calls a month over 26 calling days.
+The capacity model in `docs/business/ROADMAP.md` section 3 (base case: 65% of first attempts connect, up to 3 attempts 30 minutes apart inside the outlet's window, 3-minute calls) gives about 7.6 lakh dial attempts and 4.56 lakh connected calls a day, about 1.19 crore connected calls a month over 26 calling days.
 
 | | Human team | AI as built |
 |---|---|---|
 | Capacity needed | about 6,500 agents on seat each calling day at 70 connected calls each; about 8,150 on payroll with 25% shrinkage | about 8,800 concurrent calls, 12,600 telephony channels and 80 new calls per second at the 17:00-19:00 peak; an escalation desk of about 285 reviewers on shift (about 356 on payroll) |
 | Monthly cost | **Rs 24.4-36.7 crore** (8,147 agents x Rs 30,000-45,000; Rs 28.5 crore at Rs 35,000) | **about Rs 12.0-12.2 crore** at the base cost (Rs 11.0 crore of per-call cost plus Rs 1.0-1.25 crore for the desk); Rs 8.4-15.4 crore across the low and high cases |
 
-**Fixed cost and payback:** with Rs 1-2 crore a year of fixed platform and team cost (assumption: engineering, compliance and integrations) and a saving of about Rs 17 per order (Rs 46 per human order at 45% minus Rs 29 per AI order at 35%), the AI recovers its fixed cost above about 1,900-3,800 orders a day, i.e. about 5,400-10,900 connected calls a day at a 35% strike rate (312 calling days a year). The pilot (about 1,500 outlets, so at most about 1,500 calls a day even if every outlet were called daily) is below that volume: it exists to measure strike rate, accuracy and cost per call, not to pay back. The scale-up phase (50,000 outlets a day, `docs/ROADMAP.md` section 1) is well above it.
+**Fixed cost and payback:** with Rs 1-2 crore a year of fixed platform and team cost (assumption: engineering, compliance and integrations) and a saving of about Rs 17 per order (Rs 46 per human order at 45% minus Rs 29 per AI order at 35%), the AI recovers its fixed cost above about 1,900-3,800 orders a day, i.e. about 5,400-10,900 connected calls a day at a 35% strike rate (312 calling days a year). The pilot (about 1,500 outlets, so at most about 1,500 calls a day even if every outlet were called daily) is below that volume: it exists to measure strike rate, accuracy and cost per call, not to pay back. The scale-up phase (50,000 outlets a day, `docs/business/ROADMAP.md` section 1) is well above it.
 
 ### 4.4 Costs not modelled
 
 These are real costs of a production deployment that the figures above leave out:
 - **Telephony capacity:** renting about 12,600 channels and the calling numbers behind them, and raising per-account calls-per-second limits to about 80. Provider defaults are far lower and are raised by negotiation; Section 4.1 has only per-minute charges.
-- **Gemini Provisioned Throughput:** needed for reserved LLM capacity or for processing in India (`docs/ROADMAP.md` section 2). It is a fixed commitment for a term, paid whether or not it is used.
-- **Written confirmations for callbacks:** under TRAI's 2026 amendment an inquiry-based relationship lasts 7 days and must be recorded in writing or digitally (`docs/ROADMAP.md` section 6), so callbacks need an SMS or WhatsApp confirmation, each with a per-message cost.
+- **Gemini Provisioned Throughput:** needed for reserved LLM capacity or for processing in India (`docs/business/ROADMAP.md` section 2). It is a fixed commitment for a term, paid whether or not it is used.
+- **Written confirmations for callbacks:** under TRAI's 2026 amendment an inquiry-based relationship lasts 7 days and must be recorded in writing or digitally (`docs/business/ROADMAP.md` section 6), so callbacks need an SMS or WhatsApp confirmation, each with a per-message cost.
 - **Consent onboarding:** if these calls are classed as promotional (to be confirmed by counsel), retailers who have blocked promotional calls can be called only after they register consent. Collecting it, for example through distributors and salesmen, costs money and time that depend on how many retailers have blocked such calls, which is unknown.
-- **Quality review:** `docs/ROADMAP.md` section 7 reviews a 2-5% sample of calls. At 5 minutes a call (assumption) that is about 95-240 more reviewers, about Rs 0.3-0.8 crore a month at Rs 35,000.
+- **Quality review:** `docs/business/ROADMAP.md` section 7 reviews a 2-5% sample of calls. At 5 minutes a call (assumption) that is about 95-240 more reviewers, about Rs 0.3-0.8 crore a month at Rs 35,000.
 
 ## 5. Revenue levers (to validate in the pilot)
 
@@ -133,9 +133,9 @@ Each row changes one driver from the as-built base (Rs 10.3 per connected call, 
 | Escalation rate | 1.5% / 6% of connected calls instead of 3% | Rs 9.8 (-0.53) / Rs 11.4 (+1.05) | Rs 27.9 / Rs 32.4 |
 | Strike rate | 20% / 45% | Rs 10.3 | Rs 51.5 / Rs 22.9 |
 
-At Sarvam's list price the vendor switch saves about Rs 3.8 per call against Gemini's 2027 price. The hedge rarely fires: it starts only when Gemini has not answered within 1.2 s, and Gemini's p95 was 0.90 s in the paid-tier test (`docs/MODEL_SELECTION.md` section 5).
+At Sarvam's list price the vendor switch saves about Rs 3.8 per call against Gemini's 2027 price. The hedge rarely fires: it starts only when Gemini has not answered within 1.2 s, and Gemini's p95 was 0.90 s in the paid-tier test (`docs/design/MODEL_SELECTION.md` section 5).
 
-Self-hosted open models (Indic speech-to-text and text-to-speech, an open LLM on a GPU fleet) are not costed here: how many calls one GPU serves for Indic speech has not been benchmarked, so there is no defensible per-call figure yet (`docs/ROADMAP.md` section 2).
+Self-hosted open models (Indic speech-to-text and text-to-speech, an open LLM on a GPU fleet) are not costed here: how many calls one GPU serves for Indic speech has not been benchmarked, so there is no defensible per-call figure yet (`docs/business/ROADMAP.md` section 2).
 
 ## 7. Pilot design (how the numbers become evidence)
 
@@ -146,9 +146,9 @@ Self-hosted open models (Indic speech-to-text and text-to-speech, an open LLM on
 ## 8. Assumptions and sources
 
 - Human cost, productivity and strike rates: assumptions from published ranges for Indian BPO tele-calling, to be replaced with Marico's own figures.
-- Provider prices, usage per call and the exchange rate (Rs 93 per USD): `docs/MODEL_SELECTION.md` section 5 (prices read 2026-12-09).
+- Provider prices, usage per call and the exchange rate (Rs 93 per USD): `docs/design/MODEL_SELECTION.md` section 5 (prices read 2026-12-09).
 - Assumptions of this document: telephony at Rs 0.35-0.55 per minute, other infrastructure Rs 0.2-0.5 per call, the volume prices in the low case, 3% of connected calls escalating at 10 minutes each, 5 minutes per quality review, Rs 1-2 crore a year of fixed cost, and the acceptance rates in Section 3.1.
-- Capacity, calling-window shares and retries: `docs/ROADMAP.md` section 3.
+- Capacity, calling-window shares and retries: `docs/business/ROADMAP.md` section 3.
 - Workbook baselines: computed from `data/Marico_Synthetic_Data.xlsx` (Retailer_Preferences, Purchase_History, Product_Master); synthetic and illustrative.
 - Public proof of concept: CXOToday, 25 Nov 2026, https://cxotoday.com/media-coverage/bizom-partners-with-squadstack-ai-to-bring-voice-ai-ordering-to-indias-kirana-stores/
 - Market context: Marico BRSR FY 2025-26; Marico Q1 FY27 earnings call (4 Aug 2026); NIQ India FMCG Quarterly Snapshot Q2 2026.

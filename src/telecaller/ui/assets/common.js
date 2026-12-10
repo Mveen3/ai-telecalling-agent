@@ -162,6 +162,7 @@ const ICONS = {
   x: '<path d="M18 6 6 18M6 6l12 12"/>',
   chevron: '<path d="m9 18 6-6-6-6"/>',
   chevdown: '<path d="m6 9 6 6 6-6"/>',
+  download: '<path d="M12 3v12M7 10l5 5 5-5M4 20h16"/>',
   copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
   refresh: '<path d="M21 12a9 9 0 0 1-15.3 6.4L3 16M3 12a9 9 0 0 1 15.3-6.4L21 8"/><path d="M21 3v5h-5M3 21v-5h5"/>',
   logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
@@ -816,8 +817,14 @@ export function toast(opts) {
 }
 
 // ============================================================================================ theme
+/** localStorage key of the visitor's explicit theme choice; theme-boot.js reads the same key before first paint. */
+export const THEME_KEY = "mgt-theme-v2";
+
 /**
  * The light/dark theme switch (persisted in localStorage; the boot script applied it before first paint).
+ *
+ * Decision: the switch no longer follows the operating system's dark preference; light is the product default
+ * (see theme-boot.js) and only an explicit click changes it, so the console looks the same on every screen.
  *
  * Returns:
  *   A button element.
@@ -838,27 +845,13 @@ export function themeToggle() {
     const next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
     root.setAttribute("data-theme", next);
     try {
-      window.localStorage.setItem("mgt-theme", next);
+      window.localStorage.setItem(THEME_KEY, next);
     } catch {
       // storage blocked: the switch still works for this page view
     }
     sync();
     window.dispatchEvent(new CustomEvent("themechange", { detail: next }));
   });
-  // Follow OS changes only while the visitor has not chosen a theme explicitly.
-  if (window.matchMedia) {
-    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (e) => {
-      let saved = null;
-      try {
-        saved = window.localStorage.getItem("mgt-theme");
-      } catch {
-        saved = null;
-      }
-      if (saved || root.hasAttribute("data-theme-forced")) return;
-      root.setAttribute("data-theme", e.matches ? "dark" : "light");
-      sync();
-    });
-  }
   sync();
   return btn;
 }

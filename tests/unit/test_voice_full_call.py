@@ -4,11 +4,14 @@
 WebSocket transport, the local Silero VAD, the dialogue processor and the rules-only engine. Only the two speech
 services are replaced, so no network is used:
 
-* ``ScriptedSTT`` turns the test phone's ``{"type": "test_say", "text": ...}`` messages into final transcripts;
+* ``ScriptedSTT`` turns the test phone's ``{"type": "test_say", "text": ...}`` messages into final transcripts and
+  ``{"type": "test_partial", "text": ...}`` into partial (interim) transcripts;
 * ``ScriptedTTS`` turns each line into PCM, 20 ms at a time in real time, and stops when it is interrupted.
 
-What the test proves: while the agent's line is playing, a backchannel ("हम्म") changes nothing, and a real request
-stops the agent's audio at once (the phone receives ``{"type": "interrupt"}``), becomes a turn, and gets an answer.
+What the tests prove: while the agent's line is playing, a backchannel ("हम्म") changes nothing, and a real request
+stops the agent's audio at once (the phone receives ``{"type": "interrupt"}``), becomes a turn, and gets an answer;
+a partial transcript carrying a request is enough to stop the agent before any final transcript exists, while a
+partial that only acknowledges ("Yes, please tell me") is not.
 REQ: E33, E34, E44, FC-04.
 """
 
@@ -29,6 +32,7 @@ from fastapi.testclient import TestClient
 from pipecat.frames.frames import (
     Frame,
     InputTransportMessageFrame,
+    InterimTranscriptionFrame,
     InterruptionFrame,
     TranscriptionFrame,
     TTSAudioRawFrame,
@@ -66,10 +70,10 @@ def _tone(rate: int, seconds: float = 0.02) -> bytes:
 
 
 class ScriptedSTT(FrameProcessor):
-    """Stands in for Sarvam STT: a ``test_say`` message from the phone becomes one final Hindi transcript."""
+    """Stands in for Sarvam STT: the phone's ``test_say`` / ``test_partial`` become final / partial transcripts."""
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
-        """Turn ``test_say`` into a transcript; pass every other frame on.
+        """Turn ``test_say`` / ``test_partial`` into a transcript; pass every other frame on.
 
         Args:
             frame: Incoming frame.
@@ -80,6 +84,10 @@ class ScriptedSTT(FrameProcessor):
         if isinstance(message, dict) and message.get("type") == "test_say":
             await self.push_frame(TranscriptionFrame(str(message["text"]), "", time_now_iso8601(), Language.HI_IN,
                                                      result={"language_confidence": 0.95}, finalized=True))
+            return
+        if isinstance(message, dict) and message.get("type") == "test_partial":
+            await self.push_frame(InterimTranscriptionFrame(str(message["text"]), "", time_now_iso8601(),
+                                                            Language.HI_IN))
             return
         await self.push_frame(frame, direction)
 
@@ -307,3 +315,41 @@ def test_E33_full_call_barge_in_stops_the_agent_and_backchannels_do_not(live: An
     assert agent_after and agent_after[0]["text"] == tts.lines[2]
     assert log["outcome"] == "DROPPED"
     assert [t["reason"] for t in repo.records("CallbackTask", retailer_id="R059")] == ["call_dropped"]
+
+
+def test_E33_full_call_partial_transcript_stops_the_agent_before_any_final(live: Any) -> None:
+    """While the purpose line plays: an acknowledging partial changes nothing; "Wait," in a partial stops the agent.
+
+    The phone receives ``{"type": "interrupt"}`` within 0.3 s of the partial, before any final transcript was sent;
+    the final that follows becomes the turn and is answered.
+    """
+    client, holder, repo = live
+    with client.websocket_connect("/ws/console") as console, join(client) as device:
+        recv(console)
+        call_id = place_call(client, recv(device)["device_id"]).json()["call_id"]
+        token = next_event(device, "ring")["token"]
+        with client.websocket_connect(f"/ws/voice/{call_id}?token={token}") as voice:
+            assert receive(voice, 5.0)["type"] == "hello"
+            assert read_audio_until_quiet(voice) > 0  # the opening plays to the end
+            voice.send_json({"type": "test_say", "text": "हाँ जी, बोल रहा हूँ"})
+            for _ in range(10):  # the purpose line has started playing
+                read_until(voice, lambda m: isinstance(m, bytes))
+            voice.send_json({"type": "test_partial", "text": "Yes, please tell me"})
+            during: list[Any] = []
+            for _ in range(20):  # ~0.4 s more of the same line
+                read_until(voice, lambda m: isinstance(m, bytes), seen=during)
+            assert not [m for m in during if isinstance(m, dict) and m.get("type") == "interrupt"]
+            sent_at = time.monotonic()
+            voice.send_json({"type": "test_partial", "text": "Wait,"})
+            read_until(voice, lambda m: isinstance(m, dict) and m.get("type") == "interrupt", timeout=3.0)
+            assert time.monotonic() - sent_at < 0.3
+            voice.send_json({"type": "test_say", "text": BARGE_IN})
+            assert read_audio_until_quiet(voice) > 0  # the answer to the request
+            voice.send_json({"type": "hangup"})
+            read_until(voice, lambda m: isinstance(m, dict) and m.get("type") == "end")
+        next_event(console, "call.ended")
+
+    tts = holder["tts"]
+    assert len(tts.lines) == 3 and 0 < tts.sent[1] < tts.planned[1]  # the purpose line was cut short
+    log = repo.records("CallLog", call_id=call_id)[0]
+    assert [t["text"] for t in log["turns"] if t["role"] == "retailer"] == ["हाँ जी, बोल रहा हूँ", BARGE_IN]

@@ -3,7 +3,7 @@
 
 Purpose
 -------
-``docs/BUSINESS_LOGIC.md`` explains *when to call, what to recommend, how much, when to
+``docs/design/BUSINESS_LOGIC.md`` explains *when to call, what to recommend, how much, when to
 cross-sell and when to escalate* with worked examples on real retailer IDs. This script
 computes those examples from the workbook with the documented formulas, and writes them to
 ``tests/fixtures/golden_business_logic.json``. The production domain engine
@@ -324,7 +324,7 @@ class World:
 
 
 # --------------------------------------------------------------------------------------
-# Formulas (explained with worked examples in docs/BUSINESS_LOGIC.md)
+# Formulas (explained with worked examples in docs/design/BUSINESS_LOGIC.md)
 # --------------------------------------------------------------------------------------
 def suggested_qty(row: pd.Series, available_now: int, stated_on_hand: int | None = None) -> dict[str, Any]:
     """BUSINESS_LOGIC.md section 5: how much to suggest for one retailer x SKU.
@@ -782,7 +782,7 @@ def plan_window(w: World, window: str) -> dict[str, Any]:
 # Worked examples
 # --------------------------------------------------------------------------------------
 def worked_examples(w: World) -> dict[str, Any]:
-    """Compute the worked examples used in docs/BUSINESS_LOGIC.md and the golden fixture.
+    """Compute the worked examples used in docs/design/BUSINESS_LOGIC.md and the golden fixture.
 
     Args:
         w: World.

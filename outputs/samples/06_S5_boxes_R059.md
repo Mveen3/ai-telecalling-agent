@@ -8,9 +8,9 @@ Retailer R059 Sharma Agency, Patna (Hindi); outcome **ORDER_PLACED**; generated 
 **Retailer**: haan  
 **Agent** [hi-IN]: Livon Serum 50 ml के 11 पीस भेज दूँ?  
 **Retailer**: Livon serum 50 ml ke 10 box bhej do  
-**Agent** [hi-IN]: Box का size मेरे पास नहीं है। Livon Serum 50 ml कितने पीस भेजूँ?  
+**Agent** [hi-IN]: Livon Serum 50 ml का order पीस में होता है। कितने पीस भेजूँ?  
 **Retailer**: 12 pieces  
-**Agent** [hi-IN]: Livon Serum 50 ml, 12 पीस, ठीक है। एक छोटा suggestion: Saffola Active 1 litre आपके यहाँ जाता है; MRP 195, आपका rate 156, 39 रुपये margin। 2 भेज दूँ?  
+**Agent** [hi-IN]: Livon Serum 50 ml, 12 पीस, ठीक है। एक छोटा suggestion: Saffola Active 1 litre भी रख लीजिए, इस पर 39 रुपये margin है। 2 भेज दूँ?  
 **Retailer**: nahi  
 **Agent** [hi-IN]: कोई बात नहीं। Order एक बार confirm कर लूँ: Livon Serum 50 ml, 12 पीस. Total 1008 रुपये। Confirm कर दूँ?  
 **Retailer**: haan  

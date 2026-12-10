@@ -1,4 +1,4 @@
-"""Per retailer x SKU replenishment features in exact arithmetic (docs/BUSINESS_LOGIC.md sections 2, 5, 6).
+"""Per retailer x SKU replenishment features in exact arithmetic (docs/design/BUSINESS_LOGIC.md sections 2, 5, 6).
 
 ``Days x Avg >= 30 x Last`` is literally what the code checks, so the rules stay auditable.
 Decision (D20): integers or ``fractions.Fraction`` for every quantity formula, over floats, because the median due

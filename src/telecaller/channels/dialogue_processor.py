@@ -45,7 +45,7 @@ import os
 import time
 import unicodedata
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -64,6 +64,8 @@ from pipecat.frames.frames import (
     ManuallySwitchServiceFrame,
     OutputTransportMessageFrame,
     OutputTransportMessageUrgentFrame,
+    ProposedUserStartedSpeakingFrame,
+    ProposedUserStoppedSpeakingFrame,
     TranscriptionFrame,
     TTSSpeakFrame,
     TTSUpdateSettingsFrame,
@@ -105,6 +107,13 @@ BRAND_KEYTERMS = ["Marico", "Parachute", "Saffola", "Livon", "Nihar", "Set Wet"]
 KEYTERM_SETS = {"none": [], "brands": BRAND_KEYTERMS, "full": KEYTERMS}
 #: Hint list used when ``STT_KEYTERMS`` is unset.
 DEFAULT_KEYTERM_SET = "none"
+#: Sarvam realtime ``stream_type`` values accepted from the ``STT_STREAM_TYPE`` environment variable.
+STT_STREAM_TYPES = frozenset({"fast", "balanced"})
+#: Decision: ``fast`` over Sarvam's default ``balanced``, because it sends partial transcripts every ~0.5 s instead
+#: of ~1 s, so the first words of an interruption arrive 0.56-1.04 s after the retailer starts (balanced: 1.1-2.0 s,
+#: once nothing for 3 s); in the same probe the final transcripts were identical in 12 of 12 utterances, with the same
+#: delay after the end of speech. Only barge-in and the live captions read partials; the engine reads finals.
+DEFAULT_STT_STREAM_TYPE = "fast"
 
 #: An utterance that starts while the agent speaks, or within this many seconds after its audio stopped, may be the
 #: agent's own voice leaking back (the phone keeps ~0.2-0.5 s of audio buffered after the server stops sending).
@@ -116,8 +125,25 @@ ECHO_MIN_OVERLAP = 0.8
 ECHO_MIN_SCORE = 85.0
 #: Interim captions are forwarded at most this often (the console and phone redraw on every caption).
 INTERIM_CAPTION_MIN_S = 0.25
-#: An interim transcript barges in only with this many words (a final transcript barges in with any real speech).
-INTERIM_BARGE_IN_MIN_TOKENS = 3
+#: Words that stop the agent from an interim transcript even alone, on top of ``ALWAYS_INTERRUPT``: polite Hindi
+#: forms of "wait"/"listen" and the English words Sarvam's partials use when they translate a correction.
+INTERIM_INTERRUPT_WORDS = frozenset({"rukiye", "rukie", "ruk", "suniye", "suno", "रुकिए", "रुकिये", "रुक", "सुनिए",
+                                     "सुनो", "hold", "listen", "not", "nope", "sorry", "cancel", "change"})
+#: Words that carry no request in an interim transcript: ``BACKCHANNELS`` plus Hindi go-ahead words and the English
+#: Sarvam's partials use when they translate an acknowledgement ("हाँ जी, बोलिए" arrives as "Yes, please tell me").
+#: Decision: a voice-side list for partials only, over widening ``BACKCHANNELS``, because a final transcript keeps the
+#: retailer's own words (a real "please tell me the price" must still interrupt there) while partials are translated.
+INTERIM_FILLERS = frozenset({
+    "yes", "yeah", "yep", "yup", "ya", "right", "sure", "fine", "alright", "all", "good", "great", "nice", "please",
+    "tell", "me", "go", "ahead", "on", "carry", "continue", "speak", "say", "listening", "i", "am", "m", "it", "is",
+    "that", "this", "a", "an", "the", "and", "so", "understood", "see", "got", "hello", "hi", "sir", "madam", "thank",
+    "thanks", "you", "boliye", "bolo", "bataiye", "batao", "bilkul", "sahi", "haanji", "na", "बोलिए", "बोलो",
+    "बताइए", "बताओ", "बिल्कुल", "सही"})
+#: After this much of the retailer's speech, one content word in an interim transcript is enough to barge in
+#: (backchannels such as "haan ji" last ~0.5 s; earlier, two content words are needed).
+INTERIM_LONG_SPEECH_S = 1.2
+#: A heard word counts as one of the agent's own words (possible echo) at this RapidFuzz ratio or above (0-100).
+ECHO_WORD_MIN_SCORE = 85.0
 #: A turn event waits for the reply's first audio (to report the listener-side latency) at most this long.
 TURN_EVENT_MAX_WAIT_S = 4.0
 #: Sarvam language used when a call language needs Gemini TTS but no Gemini key exists (same script family).
@@ -264,6 +290,54 @@ def should_barge_in(text: str) -> bool:
     if any(w in ALWAYS_INTERRUPT or w.isdigit() for w in words):
         return True
     return sum(w not in BACKCHANNELS for w in words) >= 2
+
+
+def _in_agent_lines(word: str, agent_words: set[str]) -> bool:
+    """Whether a heard word is one the agent itself just said (so it may be the agent's own voice leaking back).
+
+    Args:
+        word: A normalised word of the interim transcript.
+        agent_words: The normalised words of the agent's recent lines.
+
+    Returns:
+        True for an exact match, or a fuzzy match (``ECHO_WORD_MIN_SCORE``) for words of 4 characters or more
+        ("Safola" heard back from "Saffola").
+    """
+    if word in agent_words:
+        return True
+    return len(word) >= 4 and any(len(said) >= 4 and fuzz.ratio(word, said) >= ECHO_WORD_MIN_SCORE
+                                  for said in agent_words)
+
+
+def should_barge_in_early(text: str, agent_lines: Iterable[str] = (), *, speech_s: float = 0.0) -> bool:
+    """The early barge-in gate for an INTERIM transcript heard while the agent speaks (E33, E34).
+
+    Only words the agent did not just say count ("novel" words: a word of its own line heard back may be echo).
+    Rules: a novel stop word (``ALWAYS_INTERRUPT`` or ``INTERIM_INTERRUPT_WORDS``: "ruko", "nahi", "wait", "no",
+    "rukiye", "hold" ...) or digit interrupts at once; otherwise two novel content words are needed, or one once the
+    retailer has been speaking for ``INTERIM_LONG_SPEECH_S``. Backchannels, go-ahead words, the English of translated
+    acknowledgements (``INTERIM_FILLERS``) and one-letter fragments ("S" while Sarvam is still decoding "Saffola") are
+    never content.
+
+    Decision: stop on the first partial that carries a request, over waiting for three words (the earlier rule) or the
+    final, because Sarvam's partials arrive in ~0.5 s bursts: three words took the second or third burst (2.0-2.3 s in
+    the hosted test), while "Wait"/"Safola Gold" arrive in the first (~0.6-1.0 s). A backchannel stays a backchannel:
+    it has no content word, and its translation ("Yes, please tell me") is all fillers.
+
+    Args:
+        text: The interim transcript.
+        agent_lines: The agent's recent lines (the one being spoken and the one before).
+        speech_s: How long the retailer has been speaking in this utterance (0 when unknown).
+
+    Returns:
+        True to interrupt the agent now; the final transcript then becomes the turn as usual.
+    """
+    agent_words = {w for line in agent_lines for w in normalise_for_echo(line).split()}
+    novel = [w for w in normalise_for_echo(text).split() if w and not _in_agent_lines(w, agent_words)]
+    if any(w in ALWAYS_INTERRUPT or w in INTERIM_INTERRUPT_WORDS or w.isdigit() for w in novel):
+        return True
+    content = [w for w in novel if len(w) >= 2 and w not in BACKCHANNELS and w not in INTERIM_FILLERS]
+    return len(content) >= (1 if speech_s >= INTERIM_LONG_SPEECH_S else 2)
 
 
 def is_question_line(line: str) -> bool:
@@ -423,13 +497,27 @@ def stt_keyterms(env: dict[str, str] | None = None) -> list[str]:
     return list(KEYTERM_SETS.get(choice, KEYTERM_SETS[DEFAULT_KEYTERM_SET]))
 
 
+def stt_stream_type(env: dict[str, str] | None = None) -> str:
+    """Sarvam's realtime ``stream_type`` (how often partial transcripts are sent), from ``STT_STREAM_TYPE``.
+
+    Args:
+        env: Environment mapping (default ``os.environ``).
+
+    Returns:
+        ``fast`` (default, see ``DEFAULT_STT_STREAM_TYPE``) or ``balanced``; unknown values fall back to the default.
+    """
+    choice = (env if env is not None else os.environ).get("STT_STREAM_TYPE", DEFAULT_STT_STREAM_TYPE).strip().lower()
+    return choice if choice in STT_STREAM_TYPES else DEFAULT_STT_STREAM_TYPE
+
+
 def build_stt(settings: Settings, api_key: str, *, silence_ms: int) -> SarvamRealtimeSTTService:
     """Build the Sarvam realtime STT used by every voice channel (decision D03).
 
     Decisions: ``endpointing="vad"`` (Sarvam's server decides when the retailer finished: it covers all ten call
     languages, while Smart Turn is untrained on seven and a second turn-deciding VAD cost ~0.8 s); ``language=None``
     (auto-detect per utterance, which the language policy needs for S1; Pipecat's default would be en-IN);
-    ``should_interrupt=False`` (barge-in is gated in :class:`DialogueProcessor`, so a "haan" never cuts the agent off).
+    ``should_interrupt=False`` (barge-in is gated in :class:`DialogueProcessor`, so a "haan" never cuts the agent off);
+    ``stream_type`` from :func:`stt_stream_type` (``fast``: partials every ~0.5 s, so barge-in is decided sooner).
 
     Args:
         settings: Project settings (``stt.model``, ``stt.mode``).
@@ -442,7 +530,8 @@ def build_stt(settings: Settings, api_key: str, *, silence_ms: int) -> SarvamRea
     return SarvamRealtimeSTTService(
         api_key=api_key, endpointing="vad", keyterms=stt_keyterms() or None, should_interrupt=False,
         settings=SarvamRealtimeSTTService.Settings(model=settings.stt.model, language=None,
-                                                   mode=settings.stt.mode or "codemix", silence_duration_ms=silence_ms))
+                                                   mode=settings.stt.mode or "codemix", silence_duration_ms=silence_ms,
+                                                   stream_type=stt_stream_type()))
 
 
 def build_stt_stage(settings: Settings, sarvam_key: str, *, silence_ms: int,
@@ -575,8 +664,15 @@ class DialogueProcessor(FrameProcessor):
         self._pending_timer: asyncio.TimerHandle | None = None
         self._active_tts = tts.sarvam if tts else None
         self._tts_plan: TTSPlan | None = None
-        # No-response timer (E31): runs while nobody speaks and no turn is being handled.
+        # No-response timer (E31): runs while nobody speaks and no turn is being handled. The retailer counts as
+        # speaking while either voice-activity source says so: the local Silero VAD (``_user_speaking``) or Sarvam's
+        # server VAD (``_stt_speaking``); any sign of speech (either VAD, an interim or a final transcript) restarts
+        # the count (``_last_user_activity``), so the re-prompt never fires while the retailer is talking.
         self._user_speaking = False
+        self._stt_speaking = False
+        self._last_user_activity = float("-inf")
+        # When the current utterance began (barge-in needs less evidence once speech has gone on for a while).
+        self._speech_started_at: float | None = None
         self._turn_running = False
         self._silence_timer: asyncio.TimerHandle | None = None
         # TTS watchdog and failover (E45): the last line sent to TTS whose audio has not started yet.
@@ -739,6 +835,9 @@ class DialogueProcessor(FrameProcessor):
         if self._stt_failed_over:
             return
         self._stt_failed_over = True
+        # Sarvam's end-of-speech signal can no longer pass the switcher (it forwards the active service only), and the
+        # backup sends none: forget Sarvam's speech state, or the no-response timer would stay off for good (E31).
+        self._stt_speaking = False
         logger.warning(f"call {self.call_id}: Sarvam STT failed; {service.name} now transcribes the call")
         self._add_review_flag(STT_FAILOVER_FLAG)
         await self._emit({"type": "call.failover", "call_id": self.call_id, "service": "stt",
@@ -878,11 +977,21 @@ class DialogueProcessor(FrameProcessor):
             self._utterance_in_echo_window = self._bot_speaking or (
                 self._clock() - frame.start_secs - self._bot_stopped_at) <= ECHO_TAIL_S
             self._user_speaking = True
-            self._disarm_silence()
+            self._note_speech_start(self._clock() - frame.start_secs)  # Silero confirms speech start_secs late
+            self._note_user_activity()
         elif isinstance(frame, VADUserStoppedSpeakingFrame):
             self._user_stopped_wall = frame.timestamp - frame.stop_secs
             self._user_speaking = False
-            self._arm_silence()  # a turn that follows disarms it; speech that never becomes one leaves it running
+            self._on_speech_stopped()  # a turn that follows disarms the timer; speech that never becomes one leaves it
+        elif isinstance(frame, ProposedUserStartedSpeakingFrame):
+            # Sarvam's server VAD heard speech (~0.3 s after it began). It is not a barge-in by itself (a "haan" also
+            # starts one), but it is speech: the no-response timer must not run through it (E31).
+            self._stt_speaking = True
+            self._note_speech_start(self._clock())
+            self._note_user_activity()
+        elif isinstance(frame, ProposedUserStoppedSpeakingFrame):
+            self._stt_speaking = False
+            self._on_speech_stopped()
         elif isinstance(frame, ErrorFrame) and direction == FrameDirection.UPSTREAM:
             await self._on_tts_error(frame)
         elif isinstance(frame, BotStartedSpeakingFrame | BotStoppedSpeakingFrame):
@@ -926,6 +1035,58 @@ class DialogueProcessor(FrameProcessor):
         """
         return any(is_probable_echo(text, said) for said in self._agent_texts)
 
+    def _lines_being_spoken(self) -> list[str]:
+        """The agent's line now playing (and the one before it, while the newest has not started playing yet).
+
+        Decision: only the playing line, over every recent line, for the early barge-in's echo filter, because echo
+        is the sound now coming out of the phone; the opening's "... call nahi chahte ..." must not make a later "nahi"
+        look like echo.
+
+        Returns:
+            The lines whose words may be heard back right now.
+        """
+        lines = list(self._agent_texts)[-2:]
+        if len(lines) == 2 and self._unspoken_line != lines[-1]:
+            lines = lines[-1:]
+        return lines
+
+    def _note_speech_start(self, at: float) -> None:
+        """Remember when the current utterance began (the earliest sign of it), unless one is already open.
+
+        Args:
+            at: Monotonic time the speech began (or was first noticed).
+        """
+        if self._speech_started_at is None:
+            self._speech_started_at = at
+
+    def _speech_duration(self) -> float:
+        """Seconds the retailer has been speaking in the current utterance (0 when no utterance is open).
+
+        Returns:
+            Elapsed seconds.
+        """
+        return 0.0 if self._speech_started_at is None else max(0.0, self._clock() - self._speech_started_at)
+
+    def _note_user_activity(self) -> None:
+        """Any sign that the retailer is speaking: restart the no-response count from now (E31).
+
+        The timer is stopped and, unless a voice-activity source still reports speech, started again for the full
+        ``endpointing.no_response_s``: an interim transcript can arrive while the local VAD missed quiet speech, and
+        the re-prompt must never fire while the retailer is still talking or thinking aloud.
+        """
+        self._last_user_activity = self._clock()
+        self._disarm_silence()
+        self._arm_silence()
+
+    def _on_speech_stopped(self) -> None:
+        """One voice-activity source reports the end of speech: count it as activity and start the no-response timer.
+
+        The utterance is closed once neither source hears speech; a turn that follows stops the timer again.
+        """
+        if not (self._user_speaking or self._stt_speaking):
+            self._speech_started_at = None
+        self._note_user_activity()
+
     async def _on_interim(self, frame: InterimTranscriptionFrame) -> None:
         """Forward a throttled live caption; barge in early when real speech (not echo, not a backchannel) builds up.
 
@@ -935,14 +1096,20 @@ class DialogueProcessor(FrameProcessor):
         text = (frame.text or "").strip()
         if not text or self.session is None or self._agent_closed or self._aborted:
             return
+        self._note_speech_start(self._clock())
+        self._note_user_activity()  # E31: the retailer is talking, whatever the local VAD says
         echo_window = self._in_echo_window()
         if echo_window and self._is_echo(text):
             return
-        if (self._bot_speaking and not self._barged_in and not self._opening_playing and should_barge_in(text)
-                and len(normalise_for_echo(text).split()) >= INTERIM_BARGE_IN_MIN_TOKENS):
-            # Decision: barge in on a 3-word interim, over waiting for the final (after Sarvam's end-of-turn silence),
-            # so the agent stops within ~0.5 s; 1-2 words wait, since echo and backchannels look alike that short.
-            await self._barge_in()
+        if self._bot_speaking and not self._barged_in and not self._opening_playing:
+            speech_s = self._speech_duration()
+            if should_barge_in_early(text, self._lines_being_spoken(), speech_s=speech_s):
+                # Decision: interrupt on the first partial that carries a request (should_barge_in_early), over the
+                # final (which follows Sarvam's end-of-turn silence), so the agent stops ~0.6-1.0 s after the retailer
+                # starts; the phone has already lowered the agent's volume within ~0.2 s (audio.js, PcmPlayer).
+                logger.info(f"call {self.call_id}: barge-in on a partial transcript after {speech_s:.2f} s of "
+                            f"speech: {text!r}")
+                await self._barge_in()
         now = self._clock()
         last_text, last_at = self._last_interim
         if text != last_text and now - last_at >= INTERIM_CAPTION_MIN_S:
@@ -959,11 +1126,13 @@ class DialogueProcessor(FrameProcessor):
         if not text or self.session is None or self._agent_closed or self._aborted:
             return
         self._last_interim = ("", float("-inf"))
+        self._speech_started_at = None  # the utterance is complete
         self._stt_backup_errors = 0  # a transcript arrived, so speech-to-text works (E45 outage streak resets)
         if self._in_echo_window() and self._is_echo(text):
             logger.info(f"call {self.call_id}: echo of the agent's line ignored: {text!r}")
             await self._caption("retailer", "", final=True)  # clear the live line
             return
+        self._last_user_activity = self._clock()
         short = is_backchannel(text) or not should_barge_in(text)
         if self._opening_playing:
             if wants_do_not_call(text) or maybe_do_not_call(text):
@@ -1259,18 +1428,22 @@ class DialogueProcessor(FrameProcessor):
         sess = self.session
         return sess is not None and not sess.ended and not self._agent_closed and not self._aborted
 
-    def _arm_silence(self) -> None:
+    def _arm_silence(self, delay: float | None = None) -> None:
         """Start (or restart) the no-response timer, but only while nobody speaks and no turn is handled (E31).
 
         Decision: a timer in the channel over a VAD-only rule, because silence means "no turn arrived" and only the
-        channel sees both sides: the agent's audio, the retailer's VAD and the turns in flight.
+        channel sees both sides: the agent's audio, the retailer's speech (two VADs and the transcripts) and the turns
+        in flight.
+
+        Args:
+            delay: Seconds until it fires (default ``endpointing.no_response_s``).
         """
         self._disarm_silence()
-        if (not self._call_live() or self._bot_speaking or self._user_speaking or self._turn_running
-                or self._unspoken_line is not None):
+        if (not self._call_live() or self._bot_speaking or self._user_speaking or self._stt_speaking
+                or self._turn_running or self._unspoken_line is not None):
             return
         loop = asyncio.get_running_loop()
-        self._silence_timer = loop.call_later(self.cfg.endpointing.no_response_s,
+        self._silence_timer = loop.call_later(self.cfg.endpointing.no_response_s if delay is None else delay,
                                               lambda: self.create_task(self._on_silence(), name="no-response"))
 
     def _disarm_silence(self) -> None:
@@ -1293,8 +1466,13 @@ class DialogueProcessor(FrameProcessor):
         """
         self._silence_timer = None
         sess = self.session
-        if (sess is None or not self._call_live() or self._bot_speaking or self._user_speaking
+        if (sess is None or not self._call_live() or self._bot_speaking or self._user_speaking or self._stt_speaking
                 or self._turn_running):
+            return
+        quiet_s = self._clock() - self._last_user_activity
+        if quiet_s < self.cfg.endpointing.no_response_s:
+            # The retailer showed signs of speech after the timer was started: count the silence from then instead.
+            self._arm_silence(self.cfg.endpointing.no_response_s - quiet_s)
             return
         self._turn_running = True
         try:

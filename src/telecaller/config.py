@@ -1,6 +1,6 @@
 """Settings loader: ``config/settings.yaml`` into typed, validated models, plus safe key checks.
 
-Why a typed settings model: every business threshold is configuration (docs/BUSINESS_LOGIC.md section 9), so
+Why a typed settings model: every business threshold is configuration (docs/design/BUSINESS_LOGIC.md section 9), so
 a typo in YAML must fail loudly at start-up, not silently change a threshold mid-demo. Pydantic validates
 types and ranges once; the rest of the code reads attributes, never raw dicts.
 
@@ -36,7 +36,7 @@ class Weights(BaseModel):
 
 
 class BusinessSettings(BaseModel):
-    """Business-logic thresholds (docs/BUSINESS_LOGIC.md section 9)."""
+    """Business-logic thresholds (docs/design/BUSINESS_LOGIC.md section 9)."""
 
     due_threshold: float = 1.0
     replenish_candidate_threshold: float = 0.8
@@ -56,6 +56,9 @@ class BusinessSettings(BaseModel):
     weekly_attempt_cap: int = 6
     min_days_between_calls: int = 2
     stock_hold_ttl_seconds: int = 900
+    # Minutes after a retailer-requested callback falls due during which a hand-started call may ring outside the
+    # calling hours (the retailer asked for that hour; docs/adr/0024).
+    requested_callback_grace_min: int = Field(60, ge=0)
 
 
 class UnderstandingSettings(BaseModel):
@@ -154,6 +157,10 @@ class LLMSettings(BaseModel):
                                       thinking_level="medium")
     max_tokens: int = 300
     temperature: float = 0.2
+    # Structured understanding call for high-stakes or ambiguous turns (opt-out candidates, cancels, corrections):
+    # acts below this confidence are not acted on; the agent asks a clarifying question instead (docs/adr/0023).
+    adjudicate: bool = True
+    adjudication_min_confidence: float = Field(0.7, ge=0, le=1)
 
 
 class SpeechSettings(BaseModel):

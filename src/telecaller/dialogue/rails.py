@@ -14,9 +14,13 @@ from __future__ import annotations
 
 import re
 
+# Decision: the action-claim rail is the guard for a claimed cart change, over the number rail, because the number
+# rail now allows every figure the context pack showed the model (a quoted price or pack size is legitimate).
 BRANDS = ("parachute", "saffola", "livon", "set wet", "setwet", "nihar")
 ACTION_CLAIM = re.compile(r"\b(noted|note kar (liya|diya)|add kar (diya|di)|added|kar diya|confirm (ho gaya|kar diya)|"
-                          r"order (ho gaya|placed|confirmed)|bhej diya|booked|scheduled)\b|नोट कर|कर दिया|हो गया",
+                          r"order (ho gaya|placed|confirmed)|bhej diya|booked|scheduled|"
+                          r"likh (diya|diye|di|liya|liye|li)|"
+                          r"written down)\b|नोट कर|कर दिया|हो गया|लिख (दिया|दिए|दी|लिया|लिए|ली)",
                           re.IGNORECASE)
 GREETING = re.compile(r"\b(namaste|namaskar|namaskaram|vanakkam|hello|good (morning|evening))\b|नमस्ते|வணக்கம்",
                       re.IGNORECASE)

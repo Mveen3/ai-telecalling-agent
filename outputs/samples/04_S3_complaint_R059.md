@@ -14,6 +14,6 @@ Retailer R059 Sharma Agency, Patna (Hindi); outcome **COMPLAINT_LOGGED**; genera
 **Retailer**: sirf 3 mile  
 **Agent** [hi-IN]: नोट कर लिया, माफ़ कीजिए। हमारी team इसे देखेगी और आपको call करेगी। आज का order ले लूँ?  
 **Retailer**: nahi  
-**Agent** [hi-IN]: कोई बात नहीं। क्या मैं बाद में call करूँ? कब ठीक रहेगा?  
+**Agent** [hi-IN]: कोई बात नहीं। बाद में call करूँ, तो कौन सा समय ठीक रहेगा?  
 **Retailer**: nahi  
 **Agent** [hi-IN]: धन्यवाद, आपका दिन शुभ हो!  

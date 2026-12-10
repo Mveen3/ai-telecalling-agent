@@ -25,6 +25,9 @@ from telecaller.data.repository import SQLiteRepository
 from telecaller.domain.features import sku_states
 from telecaller.domain.recommender import cross_sell_candidates
 
+#: Callback reasons the engine books by itself (automatic retries): they never lift the calling-hours block.
+AUTO_RETRY_REASONS = ("call_dropped", "no_response")
+
 
 def _pct_rank(values: dict[str, int], key: str) -> float:
     """Percentile rank with average ranks for ties (equals pandas ``rank(pct=True)``).
@@ -60,7 +63,8 @@ def priority(repo: SQLiteRepository, retailer_id: str, window: str, s: BusinessS
         relationship: 1.0 when a callback is due or a complaint needs follow-up.
 
     Returns:
-        Dict with retailer, window, score, components and reasons.
+        Dict with retailer, window, score, components, reasons (sentences) and facts (the same numbers, structured:
+        due_skus, skus, top_due, oos_due, typical_order_inr, segment, cross_sell_options).
     """
     states = sku_states(repo, retailer_id)
     due = [st for st in states if st.is_due(s)]
@@ -88,10 +92,16 @@ def priority(repo: SQLiteRepository, retailer_id: str, window: str, s: BusinessS
     reasons.append(f"typical order Rs {my_tov:,} ({seg} segment)")
     if cs:
         reasons.append(f"{len(cs)} in-stock cross-sell candidate(s)")
+    # Decision: structured ``facts`` next to the sentence ``reasons``, over parsing the sentences in the console,
+    # because the planner view shows a short "why now" (counts, top products, no due ratios) and the sentences stay
+    # the full explanation (tooltip, golden fixture, docs).
+    facts = {"due_skus": len(due), "skus": len(states), "top_due": [repo.product(st.sku_id).display_name for st in top],
+             "oos_due": sum(st.stock == 0 for st in due), "typical_order_inr": my_tov, "segment": seg,
+             "cross_sell_options": len(cs)}
     return {"retailer": retailer_id, "window": window, "score": round(score, 2),
             "components": {"urgency": round(urgency, 3), "value": round(value, 3), "opportunity": round(opportunity, 3),
                            "relationship": relationship, "recency": recency, "oos_penalty_share": round(oos_share, 3)},
-            "reasons": reasons}
+            "reasons": reasons, "facts": facts}
 
 
 def in_window(window: str, clock: time) -> bool:
@@ -268,6 +278,8 @@ def plan_window(repo: SQLiteRepository, window: str, s: BusinessSettings,
         if last is not None:
             why.append(f"last completed call {last:%Y-%m-%d}")
         row["reasons"] = why + row["reasons"]
+        row["facts"].update({"callback_due": callback.isoformat() if callback is not None else None,
+                             "open_complaint": complaint, "last_call": last.date().isoformat() if last else None})
         ranked.append(row)
     ranked.sort(key=lambda p: (-p["score"], p["retailer"]))
     return {"window": window, "eligible": len(ranked), "plan": ranked, "suppressed": suppressed}
@@ -294,19 +306,33 @@ def precall_check(repo: SQLiteRepository, settings: Settings, retailer_id: str, 
 
     Returns:
         ``{"retailer_id", "allowed", "blocked": [{"code", "message"}], "warnings": [{"code", "message"}],
-        "callback_due"}``; ``allowed`` is False only when something blocks.
+        "callback_due", "audit_flags"}``; ``allowed`` is False only when something blocks. A retailer-requested
+        callback that fell due within ``business.requested_callback_grace_min`` minutes lifts the calling-hours
+        block (audit flag ``requested_callback_outside_hours``).
     """
     blocked: list[dict[str, str]] = []
     warnings: list[dict[str, str]] = []
+    audit: list[str] = []
     start, end = settings.calling_hours
     if repo.is_do_not_call(retailer_id):
         blocked.append({"code": "do_not_call", "message": "The retailer is on the do-not-call list."})
+    due_tasks = [t for t in repo.records("CallbackTask", retailer_id=retailer_id)
+                 if t.get("status", "OPEN") == "OPEN" and datetime.fromisoformat(t["due_at"]) <= now]
+    callback_due = bool(due_tasks)
+    grace = timedelta(minutes=settings.business.requested_callback_grace_min)
+    # A callback the retailer asked for (owner agent, not an automatic retry) that fell due within the grace period.
+    requested_due = [t for t in due_tasks if t.get("reason") not in AUTO_RETRY_REASONS
+                     and t.get("owner", "agent") == "agent" and now - datetime.fromisoformat(t["due_at"]) <= grace]
     if not start <= now.time() < end:
-        blocked.append({"code": "outside_calling_hours",
-                        "message": f"{now:%H:%M} is outside the permitted calling hours "
-                                   f"({start:%H:%M}-{end:%H:%M})."})
-    callback_due = any(t.get("status", "OPEN") == "OPEN" and datetime.fromisoformat(t["due_at"]) <= now
-                       for t in repo.records("CallbackTask", retailer_id=retailer_id))
+        if requested_due:
+            # Decision: the retailer chose this hour, so the call goes ahead outside the calling hours, with an
+            # audit flag; calls the planner starts on its own keep the calling hours (TRAI promotional-call hours),
+            # because nobody asked for them (docs/adr/0024).
+            audit.append("requested_callback_outside_hours")
+        else:
+            blocked.append({"code": "outside_calling_hours",
+                            "message": f"{now:%H:%M} is outside the permitted calling hours "
+                                       f"({start:%H:%M}-{end:%H:%M})."})
     if not callback_due:
         window = repo.preference(retailer_id).preferred_calling_window
         if not in_window(window, now.time()):
@@ -323,7 +349,7 @@ def precall_check(repo: SQLiteRepository, settings: Settings, retailer_id: str, 
                                         f"{last.get('outcome')}); the rule is one completed call every "
                                         f"{settings.business.min_days_between_calls} days."})
     return {"retailer_id": retailer_id, "allowed": not blocked, "blocked": blocked, "warnings": warnings,
-            "callback_due": callback_due}
+            "callback_due": callback_due, "audit_flags": audit}
 
 
 def override_flags(check: dict[str, Any]) -> list[str]:
@@ -333,6 +359,7 @@ def override_flags(check: dict[str, Any]) -> list[str]:
         check: A ``precall_check`` result.
 
     Returns:
-        ``["precall_override:<code>", ...]`` (empty when there were no warnings).
+        ``["precall_override:<code>", ...]`` plus the check's informational audit flags (for example
+        ``requested_callback_outside_hours``); empty when there were neither.
     """
-    return [f"precall_override:{w['code']}" for w in check["warnings"]]
+    return [f"precall_override:{w['code']}" for w in check["warnings"]] + list(check.get("audit_flags", []))

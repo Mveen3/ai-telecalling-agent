@@ -3,6 +3,8 @@
   Retailer phone app ("/retailer"): a phone browser joins as one dataset retailer and receives the AI agent's call.
   Screens: join (pick a shop) -> waiting (online, keep the screen on, test the microphone) -> incoming call
   (ringtone, vibration, Accept/Decline) -> in call (captions, speaking indicators, mute, end) -> call summary.
+  Messages (from the waiting screen or the header): the shop's text chat with the AI assistant (assets/messages.js);
+  an incoming call still takes over the screen, and the phone returns to Messages after the call.
   Presence travels over /ws/device; the call's audio over /ws/voice/{call_id} (PCM16, see assets/audio.js).
   No build step: plain HTML + CSS + ES modules. Add ?mock=1 to preview without a backend.
   Decision: a mobile web page over a native app, because a retailer can join from any phone browser with a link,
@@ -12,7 +14,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="light">
 <meta name="theme-color" content="#0b7368">
 <meta name="description" content="Join the Marico GT Voice Agent demo as a retailer and take the AI sales assistant's call.">
 <title>Retailer phone · Marico GT Voice Agent</title>
@@ -20,6 +22,7 @@
 <script src="/assets/theme-boot.js"></script>
 <link rel="stylesheet" href="/assets/base.css">
 <link rel="stylesheet" href="/assets/retailer.css">
+<link rel="stylesheet" href="/assets/messages.css">
 <script type="module" src="/assets/retailer.js"></script>
 </head>
 <body class="retailer-page">

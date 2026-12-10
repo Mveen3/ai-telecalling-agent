@@ -69,6 +69,10 @@ _TAMIL_PART_STEMS: tuple[tuple[str, time], ...] = (
     ("சாயந்திர", time(18, 0)), ("சாயந்தர", time(18, 0)), ("மாலை", time(18, 0)), ("இரவு", time(20, 0)),
     ("ராத்திரி", time(20, 0)), ("ராத்ரி", time(20, 0)), ("நைட்", time(20, 0)))
 _LUNCH_WORDS = {"lunch", _key("लंच")}
+#: "din mein" (in the daytime): a marker time; a clock hour of 7 or less with it is read as afternoon.
+_DAYTIME = time(12, 0, 1)
+_DAY_WORDS = {"din", _key("दिन")}
+_IN_WORDS = {"mein", "me", "main", _key("में"), _key("मे")}
 
 
 def _build_weekdays() -> dict[str, int]:
@@ -170,6 +174,9 @@ class CallbackTime:
     when: datetime | None
     adjusted: bool = False
     note: str = ""
+    # True when the retailer asked for a time outside the planner's calling hours and it was kept as asked
+    # (``keep_requested_hour``); the callback task carries the audit flag ``requested_outside_calling_hours``.
+    outside_hours: bool = False
 
 
 @dataclass(frozen=True)
@@ -413,6 +420,19 @@ def _resolve_day(toks: list[str], today: date, day_of_month: int | None) -> tupl
     return today, False
 
 
+def _is_count(toks: list[str], i: int) -> bool:
+    """True when token ``i`` is a number ("3", "teen", "do"), so "3 din mein" is a duration, not "in the daytime".
+
+    Args:
+        toks: Tokens.
+        i: Index.
+
+    Returns:
+        Whether a number reading ends at ``i``.
+    """
+    return any((r := read_number(toks, j)) is not None and r[1] == i + 1 for j in range(max(0, i - 2), i + 1))
+
+
 def _part_of_day(toks: list[str]) -> time | None:
     """The part of the day named ("shaam" = 18:00, "சாயங்காலம்" = 18:00, "lunch ke baad" = 14:00).
 
@@ -422,7 +442,14 @@ def _part_of_day(toks: list[str]) -> time | None:
     Returns:
         A representative time, or None.
     """
+    # Decision: the LAST part of the day named wins ("raat... kal din mein 2 baje" = 14:00), over the first,
+    # because a retailer who names two parts is correcting the first one (self-repair: last value wins, I10).
+    found: time | None = None
     for i, tok in enumerate(toks):
+        if tok in _DAY_WORDS and i + 1 < len(toks) and toks[i + 1] in _IN_WORDS \
+                and not (i > 0 and _is_count(toks, i - 1)):
+            found = _DAYTIME  # "din mein" / "दिन में" = in the daytime (never "do din" = two days)
+            continue
         part = PART_OF_DAY.get(tok)
         if part is None:
             part = next((at for stem, at in _TAMIL_PART_STEMS if tok.startswith(stem)), None)
@@ -430,9 +457,10 @@ def _part_of_day(toks: list[str]) -> time | None:
             continue
         if tok in _LUNCH_WORDS and ({"baad", _key("बाद")} & set(toks[i + 1:i + 3])
                                     or "after" in toks[max(0, i - 2):i]):
-            return time(14, 0)  # "lunch ke baad" / "after lunch": shops reopen after the lunch break
-        return part
-    return None
+            found = time(14, 0)  # "lunch ke baad" / "after lunch": shops reopen after the lunch break
+            continue
+        found = part
+    return found
 
 
 def _hour_minute(toks: list[str], skip: set[int]) -> tuple[int, int, str | None] | None:
@@ -489,7 +517,7 @@ def _is_any_time(toks: list[str]) -> bool:
 
 
 def resolve_callback_time(text: str, now: datetime, calling_hours: tuple[time, time] = (time(9), time(21)),
-                          default_time: time = time(10, 0)) -> CallbackTime:
+                          default_time: time = time(10, 0), *, keep_requested_hour: bool = False) -> CallbackTime:
     """Resolve the retailer's callback words to a demo-clock datetime inside permitted hours.
 
     Rules, in order: a duration in minutes or hours ("aadhe ghante baad", "in 2 hours") is counted from now; a
@@ -504,6 +532,10 @@ def resolve_callback_time(text: str, now: datetime, calling_hours: tuple[time, t
         now: Demo-clock now.
         calling_hours: Permitted hours (09:00-21:00).
         default_time: Time used when only a day is given (the retailer's window start).
+        keep_requested_hour: True for a time the retailer asked for: it is kept as said, even outside calling
+            hours ("subah 5 baje" stays 05:00, flagged ``outside_hours``). Decision: an AI agent can call at any
+            hour the retailer chooses, so a retailer-requested time is never moved or refused; only times the agent
+            picks itself (the default slot, automatic retries) stay inside the TRAI promotional calling hours.
 
     Returns:
         The resolved time; ``when`` is None for "baad mein" with no time, so the agent asks for one.
@@ -529,7 +561,7 @@ def resolve_callback_time(text: str, now: datetime, calling_hours: tuple[time, t
         delta = timedelta(seconds=int(seconds))
         bare_ok = hm is None and part is None and not day_named and delta >= _BARE_DURATION_MIN
         if relative or bare_ok:
-            return _into_hours(now + delta, now, calling_hours)
+            return _fit(now + delta, now, calling_hours, keep_requested_hour)
     days = [span for span in spans if span.kind in ("day", "week")]
     if days and (relative or not day_named):
         total = sum(span.amount * (7 if span.kind == "week" else 1) for span in days)
@@ -552,19 +584,40 @@ def resolve_callback_time(text: str, now: datetime, calling_hours: tuple[time, t
             hour += 12
         elif meridiem == "am":
             hour %= 12  # "8 am" stays morning (moved to 09:00 below), never 20:00
+        elif part == _DAYTIME and hour < 12:
+            hour += 12 if hour <= 7 else 0  # "din mein 2 baje" = 14:00, "din mein 11 baje" = 11:00
+        elif part is not None and part >= time(20) and hour <= 4:
+            pass  # "raat 2 baje" = 02:00 (after midnight), never 14:00
         elif part is not None and part.hour >= 12 and hour < 12:
             hour += 12  # "shaam 6" = 18:00
         elif part is None and meridiem is None and hour < calling_hours[0].hour and hour + 12 < 24:
             hour += 12  # "6 baje" with no part of day: the permitted reading is 18:00
         when = datetime.combine(day, time(hour, minute))
     else:
-        when = datetime.combine(day, part or default_time)
+        when = datetime.combine(day, time(13, 0) if part == _DAYTIME else (part or default_time))
     if when <= now and day == today:
         if hm is not None and words & _AFTER_WORDS:
             when = now  # "after 5 PM" said at 17:30 means any time from now
         else:
             when += timedelta(days=1)
-    return _into_hours(when, now, calling_hours)
+    return _fit(when, now, calling_hours, keep_requested_hour)
+
+
+def _fit(when: datetime, now: datetime, hours: tuple[time, time], keep: bool) -> CallbackTime:
+    """Keep a retailer-requested time as said (flagged when outside hours), or move it into calling hours.
+
+    Args:
+        when: Candidate time.
+        now: Demo-clock now.
+        hours: (start, end) calling hours.
+        keep: True to keep the requested hour (see ``resolve_callback_time``).
+
+    Returns:
+        The callback time.
+    """
+    if keep:
+        return CallbackTime(when, outside_hours=not hours[0] <= when.time() < hours[1])
+    return _into_hours(when, now, hours)
 
 
 def _into_hours(when: datetime, now: datetime, hours: tuple[time, time]) -> CallbackTime:

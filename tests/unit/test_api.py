@@ -119,7 +119,8 @@ def test_E03_precall_check_blocks_dnc_and_closed_hours_and_warns_outside_the_win
     """
     clock = settings.demo_clock
     assert precall_check(repo, settings, "R059", clock) == {
-        "retailer_id": "R059", "allowed": True, "blocked": [], "warnings": [], "callback_due": False}
+        "retailer_id": "R059", "allowed": True, "blocked": [], "warnings": [], "callback_due": False,
+        "audit_flags": []}
     r064 = precall_check(repo, settings, "R064", clock)
     assert r064["allowed"] and [w["code"] for w in r064["warnings"]] == ["outside_window"]
     assert override_flags(r064) == ["precall_override:outside_window"]

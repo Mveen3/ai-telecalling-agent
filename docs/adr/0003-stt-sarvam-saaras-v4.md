@@ -36,7 +36,7 @@ Entity accuracy on real retailer audio falls below 85%.
 - **Change.** The hint list sent to Sarvam at connect is chosen by the environment variable `STT_KEYTERMS`: `none` (the default, no hints), `brands` (the 6 brand names Marico, Parachute, Saffola, Livon, Nihar, Set Wet) or `full` (the 21 brand and product phrases sent before this change). Code: `stt_keyterms()` in `src/telecaller/channels/dialogue_processor.py`.
 - **Evidence (live runs, 2026-12-09).** With the full 21-phrase list, Sarvam returned a slice of the hint list as the transcript. Runs without hints transcribed "Livon serum 100 ml के 12 piece भेज दीजिए।" correctly. The same sentence is turn 2 of the hosted end-to-end test (`scripts/e2e_live_demo.py`, default settings, 13/13 checks), which put Livon Serum 100 ml x 12 (P012) in the cart.
 - **Why the default is `none`.** Brand near-misses ("Safola", "Libon", "निहाल") are already repaired after recognition by the phonetic SKU resolver and confirm-before-commit (ADR 0009), which do not depend on hints; a hint list that can replace the retailer's words is the larger risk. Sarvam fixes the list when the socket opens, so it cannot be changed mid-call.
-- **Still open.** `brands` and `full` remain available to compare brand accuracy on replayed real calls (assumption A20 in `docs/ASSUMPTIONS.md`). Details: `docs/MODEL_SELECTION.md` section 9.4.
+- **Still open.** `brands` and `full` remain available to compare brand accuracy on replayed real calls (assumption A20 in `docs/business/ASSUMPTIONS.md`). Details: `docs/design/MODEL_SELECTION.md` section 9.4.
 
 ## Update 2026-12-09: a backup for outages during a call
 

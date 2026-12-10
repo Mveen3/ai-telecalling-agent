@@ -12,7 +12,7 @@ Retailer R059 Sharma Agency, Patna (Hindi); outcome **ORDER_PLACED**; generated 
 **Retailer**: haan 200 ml wala  
 **Agent** [hi-IN]: Parachute Coconut Oil 200 ml कितने पीस चाहिए?  
 **Retailer**: 8  
-**Agent** [hi-IN]: Parachute Coconut Oil 200 ml, 8 पीस, ठीक है। एक छोटा suggestion: Set Wet Hair Gel 250 g आपके यहाँ जाता है; MRP 125, आपका rate 100, 25 रुपये margin। 7 भेज दूँ?  
+**Agent** [hi-IN]: Parachute Coconut Oil 200 ml, 8 पीस, ठीक है। एक छोटा suggestion: Set Wet Hair Gel 250 g भी रख लीजिए, इस पर 25 रुपये margin है। 7 भेज दूँ?  
 **Retailer**: nahi  
 **Agent** [hi-IN]: कोई बात नहीं। Order एक बार confirm कर लूँ: Parachute Coconut Oil 200 ml, 8 पीस. Total 672 रुपये। Confirm कर दूँ?  
 **Retailer**: haan  

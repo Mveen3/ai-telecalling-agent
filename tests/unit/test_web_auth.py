@@ -92,6 +92,7 @@ def test_D26_auth_on_console_and_oms_routes_require_sign_in(client: TestClient,
     for method, path in PROTECTED:
         assert client.request(method, path, json={}).status_code == 401, (method, path)
     assert client.get("/healthz").status_code == 200
+    assert client.get("/health").json() == {"ok": True}  # the path Cloud Run lets through
     assert client.get("/api/public/config").json()["auth_required"] is True
     assert len(client.get("/api/public/retailers").json()) == 100
     with client.websocket_connect("/ws/device?retailer_id=R059") as device:  # phones never sign in

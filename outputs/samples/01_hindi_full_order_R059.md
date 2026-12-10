@@ -12,11 +12,11 @@ Retailer R059 Sharma Agency, Patna (Hindi); outcome **ORDER_PLACED**; generated 
 **Retailer**: haan, 200 ml wala  
 **Agent** [hi-IN]: Parachute Coconut Oil 200 ml कितने पीस चाहिए?  
 **Retailer**: das  
-**Agent** [hi-IN]: Parachute Coconut Oil 200 ml, 10 पीस, ठीक है। एक छोटा suggestion: Set Wet Hair Gel 250 g आपके यहाँ जाता है; MRP 125, आपका rate 100, 25 रुपये margin। 7 भेज दूँ?  
+**Agent** [hi-IN]: Parachute Coconut Oil 200 ml, 10 पीस, ठीक है। एक छोटा suggestion: Set Wet Hair Gel 250 g भी रख लीजिए, इस पर 25 रुपये margin है। 7 भेज दूँ?  
 **Retailer**: Livon serum 50 ml ke 10  
 **Agent** [hi-IN]: Livon Serum 50 ml, 10 पीस, ठीक है। और कुछ?  
 **Retailer**: 10 nahi, 15 kar do  
-**Agent** [hi-IN]: ठीक है, Livon Serum 50 ml अब 15 पीस। और कुछ?  
+**Agent** [hi-IN]: ठीक है, Livon Serum 50 ml अब 15 पीस। और कुछ चाहिए?  
 **Retailer**: bas  
 **Agent** [hi-IN]: Order एक बार confirm कर लूँ: Parachute Coconut Oil 200 ml, 10 पीस; Livon Serum 50 ml, 15 पीस. Total 2100 रुपये। Confirm कर दूँ?  
 **Retailer**: haan  

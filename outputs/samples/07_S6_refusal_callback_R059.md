@@ -8,6 +8,6 @@ Retailer R059 Sharma Agency, Patna (Hindi); outcome **CALLBACK_SCHEDULED**; gene
 **Retailer**: haan  
 **Agent** [hi-IN]: Livon Serum 50 ml के 11 पीस भेज दूँ?  
 **Retailer**: aaj order nahi karna  
-**Agent** [hi-IN]: कोई बात नहीं। क्या मैं बाद में call करूँ? कब ठीक रहेगा?  
+**Agent** [hi-IN]: कोई बात नहीं। बाद में call करूँ, तो कौन सा समय ठीक रहेगा?  
 **Retailer**: haan, kal shaam 6 baje call karna  
 **Agent** [hi-IN]: ठीक है, कल शाम 6 बजे call करूँगी। धन्यवाद!  

@@ -77,7 +77,7 @@ R074 (Ganesh Provision Store, Vijayawada, Telugu): 35 x 0.85 + 25 x 0.672 + 15 x
 
 **Retries.** A call that gets no answer (silence after two re-prompts) or drops after identity books an automatic retry 30 minutes later, inside the retailer's window and 09:00-21:00 (`retry_gap_min: 30`). The retry points at the unconfirmed draft, and its call offers the draft back; nothing is confirmed without a fresh read-back. After 2 automatic retries in a day (`max_auto_retries: 2`) the task goes to a person. A drop during the opening, or a hang-up by the operator, books no retry. The weekly cap of 6 attempts (`weekly_attempt_cap`) is a setting for production dialling; the prototype does not dial retries by itself (they are listed as callback tasks).
 
-**Calls started by hand.** The console (ring or text call) and the text simulator run the same rules before dialling (`precall_check`). Do-not-call and calls outside 09:00-21:00 are refused. Outside the retailer's window, or within 2 days of a completed call (`min_days_between_calls: 2`; dropped and unanswered calls do not count), the operator sees a warning and can choose "Call anyway" (`--override` in the simulator); the call log then carries `precall_override:outside_window` or `precall_override:recent_call`. A due callback waives both warnings. `scripts/reset_demo_state.py` (or the console's reset, `POST /api/reset`) re-seeds the store before each rehearsal, because confirmed orders reduce available stock (see section 5).
+**Calls started by hand.** The console (a ring, or a text message sent by hand) and the command-line text simulator run the same rules before dialling (`precall_check`). Do-not-call and calls outside 09:00-21:00 are refused. Outside the retailer's window, or within 2 days of a completed call (`min_days_between_calls: 2`; dropped and unanswered calls do not count), the operator sees a warning and can choose "Call anyway" (`--override` in the simulator); the call log then carries `precall_override:outside_window` or `precall_override:recent_call`. A due callback waives both warnings. `scripts/reset_demo_state.py` (or the console's reset, `POST /api/reset`) re-seeds the store before each rehearsal, because confirmed orders reduce available stock (see section 5).
 
 ## 4. What to recommend
 
@@ -146,6 +146,21 @@ The last row is why exact arithmetic matters: in floating point, 13.8 − 7.8 is
 
 **Phrasing, anchored to history:** "Pichhli baar 9 liye the, 32 din ho gaye. Is baar 13 bhej doon?" The retailer's stated quantity always wins, subject to stock (I2) and the sanity check (I5). "Pichhli baar jitna" uses the last-order quantity and confirms the number; "thoda zyada" gets a request for an exact number, never a guess (CS11).
 
+**"Why this quantity?" (since 2026-12-10).** A question about the suggestion never changes the order. The agent answers from `recommender.explain_quantity`, which returns the same numbers the suggestion used, then asks again. Worked example: R004 (Anand Traders, Indore), Livon Serum 50 ml (P013), as of 2026-11-20:
+
+| Step | Value |
+|---|---|
+| Last 18, Prev 22, Avg 18 per month, 38 days since the last order | from the workbook |
+| daily_rate = 18 / 30 | 0.6 a day |
+| cover_days = Last / daily_rate = 18 / 0.6 | 30 days |
+| target = Last + 7 x Avg / 30 = 18 + 4.2 | 22.2 (horizon 30 + 7 = 37 days) |
+| est_on_hand = max(0, 18 − 0.6 x 38) | 0 |
+| raw = ceil(22.2 − 0) | 23 |
+| cap = min(ceil(1.5 x max(18, 22)) = 33, available_now 49) | 33 |
+| suggested = clamp(23, 1, 33) | **23** |
+
+The agent says: "पिछली बार 18 लिए थे, 38 दिन पहले; आप महीने में करीब 18 बेचते हैं। इसलिए अगले 37 दिन के लिए 23 ठीक रहेंगे।" The suggestion that follows the line, Nihar Naturals Coconut Oil 500 ml (P018: Last 4, Prev 8, Avg 7, 25 days), is 6 pieces, with a margin of Rs 37 (MRP 185, billing price 148). "Why this product?" (`explain_product`) gives the reason tier (section 7) in one sentence.
+
 ## 6. Sanity check (invariant I5)
 
 A quantity **the retailer states** is re-confirmed ("pachaas bola ya pandrah?") when it exceeds:
@@ -156,7 +171,7 @@ line limit  = max(6, 3 x max(Last, Prev, Avg))           SKU with history at thi
 order limit = 3 x max(Typical_Order_Value_INR, B)        B = sum over bought SKUs of Last x billing price
 ```
 
-The agent's own suggestions are already capped at 1.5 x history, so they are not re-confirmed. A confirmed order above the order limit also gets a low-urgency review flag (section 8).
+The agent's own suggestions are already capped at 1.5 x history, so they are not re-confirmed. **Order of checks (since 2026-12-10):** for a retailer-stated number the sanity check runs before the stock cap. "15000" first gets "15000? You usually take 18; did you mean 15?". Only when the retailer insists does the agent say how many are in stock and ask how many to send. It never silently puts the whole remaining stock in the order. A guess drops trailing zeros (15000 → 15). A replacement phrase at an open offer ("6 mat bhejo, 3 bhejo", "6 ke jagah 3", "3 instead of 6") sets the offered line to the new number (`quantity.replacement_pair`). A confirmed order above the order limit also gets a low-urgency review flag (section 8).
 
 | Case | Limit |
 |---|---|
@@ -232,6 +247,8 @@ File: `config/settings.yaml` (section `business`, plus `calling_hours` and `esca
 | Key | Default | Meaning |
 |---|---|---|
 | `due_threshold` | 1.0 | due_ratio for "due" (integer test) |
+| `requested_callback_grace_min` | 60 | Minutes after a retailer-requested callback falls due during which it may run outside the calling hours (ADR 0024) |
+| `llm.adjudicate`, `llm.adjudication_min_confidence` | true, 0.7 | Structured LLM check for ambiguous opt-outs, and the confidence below which its answer is ignored (ADR 0023) |
 | `replenish_candidate_threshold` | 0.8 | due_ratio for the repeat list and for trade-up eligibility |
 | `safety_days` | 7 | extra days of cover in the target |
 | `clamp_multiplier` | 1.5 | suggestion cap: x max(Last, Prev) |

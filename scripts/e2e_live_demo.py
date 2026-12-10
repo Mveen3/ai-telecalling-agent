@@ -2,7 +2,8 @@
 """End-to-end self-test of the hosted demo: a scripted "phone" and a scripted "Marico console" place a real call.
 
 What it checks, in order (each step prints PASS/FAIL with timings):
-1. the server is up (``/healthz``) and the console sign-in works (when a passcode is required);
+1. the server is up (``/health``; Cloud Run reserves ``/healthz``) and the console sign-in works (when a
+   passcode is required);
 2. a phone joins as a retailer over ``/ws/device`` and the console feed (``/ws/console``) shows it online;
 3. ``POST /api/live/call`` rings that phone; the ring arrives with a single-use token;
 4. the phone answers on ``/ws/voice/{call_id}``: hello frame, then the agent's opening audio;
@@ -250,7 +251,7 @@ async def run(base: str, passcode: str | None, sarvam_key: str, out_dir: Path) -
     lines = [synthesise_16k(t, sarvam_key) for t in RETAILER_LINES]
     readback_pcm, barge_pcm = synthesise_16k(READBACK_LINE, sarvam_key), synthesise_16k(BARGE_IN_LINE, sarvam_key)
     async with httpx.AsyncClient(base_url=base, timeout=20) as http:
-        rep.check("healthz", (await http.get("/healthz")).status_code == 200)
+        rep.check("health", (await http.get("/health")).status_code == 200)
         me = (await http.get("/api/auth/me")).json()
         headers: dict[str, str] = {}
         if me.get("auth_required"):
@@ -391,7 +392,7 @@ def main() -> None:
     try:
         for _ in range(120):
             with contextlib.suppress(httpx.HTTPError):
-                if httpx.get(f"{base}/healthz", timeout=1).status_code == 200:
+                if httpx.get(f"{base}/health", timeout=1).status_code == 200:
                     break
             time.sleep(0.5)
         ok = asyncio.run(run(base, passcode, sarvam_key, tmp / "out" / "voice"))

@@ -5,7 +5,7 @@
 
 ## Context
 
-The demo must show an outbound call without real phone numbers: the owner skipped telephony in Q3.
+The demo must show an outbound call without real phone numbers: the project owner chose not to use real telephony (ADR 0012).
 
 The owner proposed this flow:
 1. The Marico user signs in on a laptop.
@@ -37,7 +37,7 @@ The system should run behind one public URL on Google Cloud, with Gemini on Vert
   - One instance with session affinity.
   - Keys in Secret Manager.
   - Gemini through Vertex AI with a dedicated service account (`roles/aiplatform.user` only).
-  - The script is `scripts/deploy_gcp.sh`; the guide is `docs/DEPLOYMENT.md`.
+  - The script is `scripts/deploy_gcp.sh`; the guide is `docs/operations/DEPLOYMENT.md`.
 
 ## Why
 
@@ -52,7 +52,7 @@ The system should run behind one public URL on Google Cloud, with Gemini on Vert
 | WebRTC (SmallWebRTC) on Cloud Run | No inbound UDP; would need a TURN relay service and its credentials |
 | A managed WebRTC room service (Daily, LiveKit Cloud) | New vendor account and keys one day before the deadline |
 | WebRTC on a Compute Engine VM | Needs a domain, TLS certificates and firewall rules for UDP ranges; more to operate |
-| Real phone calls through a telephony provider | KYC, DLT/A2P registration and cost; skipped by the owner (Q3) |
+| Real phone calls through a telephony provider | KYC, DLT/A2P registration and cost; not used by decision of the project owner (ADR 0012) |
 | No login at all | The URL is public and every call spends API credit; anyone could start calls |
 
 ## Consequences
@@ -68,4 +68,4 @@ The system should run behind one public URL on Google Cloud, with Gemini on Vert
 
 ## Related
 
-ADR 0012 (local WebRTC demo), ADR 0014 (console stack), ADR 0018 (Gemini on Vertex), `docs/DEPLOYMENT.md`
+ADR 0012 (local WebRTC demo), ADR 0014 (console stack), ADR 0018 (Gemini on Vertex), `docs/operations/DEPLOYMENT.md`

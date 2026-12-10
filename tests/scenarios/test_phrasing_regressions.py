@@ -287,10 +287,11 @@ def test_FR10_whole_order_cancel_after_two_lines_places_nothing(call, repo) -> N
 
 
 def test_E60_bare_yes_after_what_to_change_goes_back_to_the_read_back(call) -> None:
-    """"Nahi" at the read-back, then "haan", "haan": the agent asks once what to change, then reads back again."""
+    """At the read-back "nahi", then "haan" twice: asks what to change (reworded), then reads back again."""
     sess, rs = call("R059", TO_READBACK + ["nahi", "haan", "haan"])
-    assert rs[-2].text.endswith("क्या बदलना है?") and rs[-1].phase == "READ_BACK"
-    assert len([r for r in rs if r.text.endswith("क्या बदलना है?")]) == 2
+    asked = ("क्या बदलना है?", "क्या ठीक करूँ?")  # the second ask is a varied wording, never the same line twice
+    assert rs[-2].text.endswith(asked[1]) and rs[-1].phase == "READ_BACK"
+    assert len([r for r in rs if r.text.endswith(asked)]) == 2
 
 
 # ----------------------------------------------------------------- short English answers switch at once

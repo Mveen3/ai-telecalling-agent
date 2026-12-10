@@ -1014,3 +1014,78 @@ def is_same_as_last_time(text: str) -> bool:
     REQ: E11, E12.
     """
     return bool(_SAME_AS_LAST.search(normalise(text)))
+
+
+#: Words between two numbers that mark the first as the value being replaced: "6 ki jagah 3", "6 nahi 3",
+#: "6 mat bhejo, 3 bhejo", "6 ke badle 3". Decision: a closed word list over the LLM, because the routing of the new
+#: number (the open offer or a cart line) depends only on which number is replaced, which code can then match.
+_REPLACED_MARKERS = {_nfc(word) for word in (
+    "jagah", "jageh", "jgah", "जगह", "badle", "badley", "बदले", "nahi", "nahin", "nai", "नहीं", "नही", "mat", "मत",
+    "na", "ना", "பதிலா", "பதிலாக", "வேண்டாம்", "బదులు", "ಬದಲು", "പകരം", "ऐवजी", "બદલે", "বদলে", "ବଦଳରେ")}
+#: English markers whose number AFTER them is the replaced one: "3 instead of 6", "3 rather than 6", "3, not 6".
+_REPLACED_AFTER_EN = {"instead", "rather", "not"}
+
+
+def _count_spans(text: str) -> list[tuple[int, int, Fraction]]:
+    """Token spans of the counts ``parse_quantity`` found, in order: ``(first token, token after, value)``.
+
+    Args:
+        text: The raw utterance.
+
+    Returns:
+        One span per entry of ``parse_quantity(text).mentions`` that could be located in the tokens.
+    """
+    mentions = list(parse_quantity(text).mentions)
+    toks = _quantity_tokens(text)
+    spans: list[tuple[int, int, Fraction]] = []
+    i = k = 0
+    while i < len(toks) and k < len(mentions):
+        read = None if _is_non_number_use(toks, i) else _read_number(toks, i)
+        if read is not None and read[0] == mentions[k]:
+            spans.append((i, read[1], read[0]))
+            k += 1
+            i = read[1]
+            continue
+        i += 1
+    return spans
+
+
+def replacement_pair(text: str) -> tuple[int, int] | None:
+    """The (old, new) quantities of a replacement: "6 ki jagah 3", "6 mat bhejo, 3 bhejo", "3 instead of 6".
+
+    Rules: the last two counts of the turn are compared ("Livon 23 theek hai, but 6 ke jagah 3" -> (6, 3)). A
+    Hindi-style marker between them ("jagah", "nahi", "mat", "badle") makes the FIRST the replaced value; an English
+    "instead of" / "rather than" / "not" right before the second makes the SECOND the replaced value ("3, not 6"),
+    and "not 6 but 3" (the marker before the first) the first; a marker only after the second ("6 bhejo, 3 mat")
+    makes the second the replaced value. No marker, fewer than two counts or a fraction gives None.
+
+    Decision: return both numbers and let the engine match ``old`` against the open offer and the cart lines, over
+    deciding the target here, because only the engine knows what was offered and what is in the cart.
+
+    Args:
+        text: The raw utterance.
+
+    Returns:
+        ``(old, new)`` as whole numbers, or None.
+
+    REQ: S4, E56.
+    """
+    spans = _count_spans(text)
+    if len(spans) < 2:
+        return None
+    (a0, a1, a), (b0, b1, b) = spans[-2], spans[-1]
+    if a.denominator != 1 or b.denominator != 1 or a == b:
+        return None
+    toks = _quantity_tokens(text)
+    between = toks[a1:b0]
+    before_a = toks[max(0, a0 - 2):a0]
+    after_b = toks[b1:b1 + 3]
+    if between and between[-1] in _REPLACED_AFTER_EN or {"instead", "rather"} & set(between):
+        return int(b), int(a)
+    if "not" in before_a:
+        return int(a), int(b)
+    if set(between) & _REPLACED_MARKERS:
+        return int(a), int(b)
+    if set(after_b) & _REPLACED_MARKERS:
+        return int(b), int(a)
+    return None

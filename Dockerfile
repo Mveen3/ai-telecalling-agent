@@ -5,7 +5,7 @@
 # Decision: no secrets in the image: keys arrive at runtime from Secret Manager (scripts/deploy_gcp.sh), and the
 #   build context is an allowlist (.dockerignore; deploys upload a staged copy), so .env never enters it.
 # Decision: SQLite in /tmp (Cloud Run's writable in-memory filesystem), re-seeded from the synthetic workbook at start,
-#   over Cloud SQL for the demo; a production deployment swaps the repository for Cloud SQL (docs/DEPLOYMENT.md).
+#   over Cloud SQL for the demo; a production deployment swaps the repository for Cloud SQL (docs/operations/DEPLOYMENT.md).
 FROM python:3.14-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \

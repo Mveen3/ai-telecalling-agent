@@ -88,7 +88,7 @@ Out-of-stock SKUs by distributor (`A09.oos_by_distributor`): D001 P012; D002 P00
 
 ## 8. Second-pass findings (independent sweep, 2026-12-08)
 
-A second analysis script, written without reusing `scripts/audit_data.py` or the business-logic reference, re-derived the audit's numbers (no contradictions) and recomputed the golden business-logic fixture (no mismatches). It also found the traps below. Each changed the design; the decision IDs refer to `docs/ARCHITECTURE.md` section 2.15.
+A second analysis script, written without reusing `scripts/audit_data.py` or the business-logic reference, re-derived the audit's numbers (no contradictions) and recomputed the golden business-logic fixture (no mismatches). It also found the traps below. Each changed the design; the decision IDs refer to `docs/design/ARCHITECTURE.md` section 2.15.
 
 | # | Finding (evidence) | Design response |
 |---|---|---|
@@ -105,6 +105,6 @@ A second analysis script, written without reusing `scripts/audit_data.py` or the
 | T29 | R023 is not a clean stock-constraint fixture: its own P001 sanity limit (6) is below the stock (11) | CS13 uses R081/P002 (stock 8, limit 54) |
 | T30 | Sheet text defects: CS08 and CS18 expected-behaviour cells end in ";" (likely truncated); CS16 is named "Callback not consented" but describes do-not-call | CS16 is mapped to the do-not-call flow; the cells are quoted as they are |
 | T31 | "Rural / Semi-urban" retailers are all in metro cities; 39 of 57 type-bearing shop names contradict `Outlet_Type` | Never verify by outlet type; never infer language from state; segment is a size tier |
-| T32 | Two of five planner terms are constant on day one (no call history: recency 1.0, relationship 0.0 for everyone) | Documented in `docs/BUSINESS_LOGIC.md`; they differentiate once calls exist |
+| T32 | Two of five planner terms are constant on day one (no call history: recency 1.0, relationship 0.0 for everyone) | Documented in `docs/design/BUSINESS_LOGIC.md`; they differentiate once calls exist |
 | T33 | Monthly Marico value per outlet differs by ~40% by method (sum of Avg x billing: median Rs 16,676; TOV x 30 / frequency: Rs 11,987) | The impact model states which baseline it uses |
 | T34 | Two audit checks stored `passed` as the string "True" (numpy booleans serialised by `json.dumps`) | Fixed in `scripts/audit_data.py`; 83/83 are JSON booleans |

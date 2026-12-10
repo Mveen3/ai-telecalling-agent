@@ -12,7 +12,7 @@ Retailer R064 Mahalaxmi Agency, Indore (Hindi); outcome **ORDER_PLACED**; genera
 **Retailer**: Haan, theek hai  
 **Agent** [hi-IN]: Parachute Coconut Oil 1 litre कितने पीस चाहिए?  
 **Retailer**: 10  
-**Agent** [hi-IN]: Parachute Coconut Oil 1 litre, 10 पीस, ठीक है। Parachute Coconut Oil 500 ml, 15 पीस, ठीक है। एक छोटा suggestion: Saffola Gold 1 litre आपके यहाँ जाता है; MRP 210, आपका rate 168, 42 रुपये margin। 13 भेज दूँ?  
+**Agent** [hi-IN]: Parachute Coconut Oil 1 litre, 10 पीस, ठीक है। Parachute Coconut Oil 500 ml, 15 पीस, ठीक है। एक छोटा suggestion: Saffola Gold 1 litre भी रख लीजिए, इस पर 42 रुपये margin है। 13 भेज दूँ?  
 **Retailer**: bas  
 **Agent** [hi-IN]: कोई बात नहीं। Order एक बार confirm कर लूँ: Parachute Coconut Oil 500 ml, 15 पीस; Parachute Coconut Oil 1 litre, 10 पीस. Total 5920 रुपये। Confirm कर दूँ?  
 **Retailer**: Haan, bhej do  

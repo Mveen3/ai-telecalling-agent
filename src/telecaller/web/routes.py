@@ -2,7 +2,8 @@
 
 Endpoints (shapes are fixed by the shared live-demo contract; the pages in ``ui/`` use only these):
 * ``/api/auth/me``, ``/api/auth/login``, ``/api/auth/logout``: the Marico sign-in (see ``web.auth``);
-* ``/api/public/config``, ``/api/public/retailers``, ``/healthz``: no sign-in (synthetic data and settings only);
+* ``/api/public/config``, ``/api/public/retailers``, ``/health`` (and ``/healthz``): no sign-in (synthetic data and
+  settings only);
 * ``/api/live/devices``, ``/api/live/calls``, ``POST /api/live/call``, ``POST /api/live/hangup/{call_id}``: the
   console's live controls (signed in when sign-in is enabled);
 * ``/ws/device``: a phone's presence (welcome, ring, ring_cancelled, call_event, ping);
@@ -185,9 +186,13 @@ def public_retailers(request: Request) -> list[dict[str, Any]]:
             for r in repo.retailers()]
 
 
+@router.get("/health")
 @router.get("/healthz")
 async def healthz() -> dict[str, bool]:
-    """Liveness probe for Cloud Run.
+    """Liveness probe: ``/health`` on Cloud Run, ``/healthz`` locally.
+
+    Decision: serve both paths, because Cloud Run's front end reserves some URL paths that end in "z" and answers
+    ``/healthz`` with its own 404 before the request reaches the container (seen on the first deployment).
 
     Returns:
         ``{"ok": true}``.

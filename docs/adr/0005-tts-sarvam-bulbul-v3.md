@@ -14,7 +14,7 @@ Bulbul v3 with the female voice `priya` over WebSocket, sentence by sentence, na
 ## Why
 
 - Indian-built voices with stated provenance; the same speaker in every Bulbul language.
-- Whole-line REST synthesis took p50 5.8 s in our test, so streaming and pre-rendered fixed lines are required (`docs/MODEL_SELECTION.md` 4.2).
+- Whole-line REST synthesis took p50 5.8 s in our test, so streaming and pre-rendered fixed lines are required (`docs/design/MODEL_SELECTION.md` 4.2).
 
 ## Alternatives considered
 

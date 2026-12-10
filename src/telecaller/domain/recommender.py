@@ -288,3 +288,64 @@ def due_states(repo: SQLiteRepository, retailer_id: str, s: BusinessSettings,
 
 __all__ = ["REASON_TIERS", "SUBSTITUTES", "TIER", "TRADE_UPS", "cross_sell_candidates", "due_states", "frac",
            "label_premise", "oos_alternatives", "pack_volume", "peer_white_space", "replenishment_candidates"]
+
+
+def explain_quantity(repo: SQLiteRepository, retailer_id: str, sku_id: str, s: BusinessSettings,
+                     call_id: str | None = None) -> dict[str, Any] | None:
+    """The inputs and steps behind the suggested quantity of one SKU, for "why this many?" (never changes it).
+
+    Reads the same ``suggested_qty`` the offer used, so the explanation and the offer cannot disagree:
+    target = Last + safety_days x Avg / 30; est_on_hand = max(0, Last - Avg / 30 x Days);
+    suggested = clamp(ceil(target - est_on_hand), 1, min(ceil(clamp_multiplier x max(Last, Prev)), stock)).
+
+    Args:
+        repo: Repository.
+        retailer_id: Retailer.
+        sku_id: The SKU asked about.
+        s: Business settings.
+        call_id: The call (its own stock holds count as available).
+
+    Returns:
+        ``{"sku", "last", "previous", "avg", "days", "daily_rate", "cover_days", "horizon_days", "target",
+        "est_on_hand", "raw", "cap", "stock", "suggested", "capped"}`` (numbers rounded for speech), or None for a
+        SKU the retailer never bought (no history to explain).
+    """
+    state = next((st for st in sku_states(repo, retailer_id, call_id) if st.sku_id == sku_id), None)
+    if state is None:
+        return None
+    r = state.record
+    sug = suggested_qty(state, s)
+    return {"sku": sku_id, "last": r.last_qty, "previous": r.previous_qty, "avg": r.avg_monthly_qty,
+            "days": r.days_since_last_order, "daily_rate": round(float(state.daily_rate), 2),
+            "cover_days": round(float(state.cover_days), 1),
+            "horizon_days": round(float(state.cover_days) + s.safety_days),
+            "target": round(float(sug.target), 2), "est_on_hand": round(float(sug.est_on_hand)),
+            "raw": sug.raw, "cap": sug.cap, "stock": state.stock, "suggested": sug.suggested,
+            "capped": sug.raw > sug.cap}
+
+
+def explain_product(repo: SQLiteRepository, retailer_id: str, sku_id: str, s: BusinessSettings,
+                    call_id: str | None = None) -> dict[str, Any] | None:
+    """Why a SKU is suggested to this retailer, for "why this product?": its reason code and short evidence.
+
+    Order: a cross-sell candidate's reason tier (HISTORY_DUE_OTHER_CATEGORY, PACK_TRADE_UP,
+    PREFERRED_BRAND_NEVER_BOUGHT, PEER_WHITE_SPACE, LABEL_PREMISE_HOLDS); else ``DUE`` for a bought SKU whose
+    due ratio reaches the repeat-list threshold; else None.
+
+    Args:
+        repo: Repository.
+        retailer_id: Retailer.
+        sku_id: The SKU asked about.
+        s: Business settings.
+        call_id: The call.
+
+    Returns:
+        ``{"sku", "reason", "note", "days"}`` or None.
+    """
+    for c in cross_sell_candidates(repo, retailer_id, s, call_id=call_id):
+        if c["sku"] == sku_id:
+            return {"sku": sku_id, "reason": c["reason"], "note": c["note"], "days": None}
+    state = next((st for st in sku_states(repo, retailer_id, call_id) if st.sku_id == sku_id), None)
+    if state is not None and state.is_candidate(s):
+        return {"sku": sku_id, "reason": "DUE", "note": "", "days": state.record.days_since_last_order}
+    return None

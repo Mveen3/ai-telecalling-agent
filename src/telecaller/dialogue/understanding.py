@@ -28,7 +28,7 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 
-from telecaller.domain.quantity import normalise
+from telecaller.domain.quantity import normalise, parse_quantity
 
 #: Characters that count as part of a word for whole-word matching: ASCII word characters and every Indic block from
 #: Devanagari to Malayalam (U+0900-U+0DFF), including combining vowel signs and viramas.
@@ -479,7 +479,8 @@ BUSY = _P(r"\b(busy|baad mein|baad me|later|abhi nahi|time nahi|free nahi|call b
 REFUSE = _P(r"\b(nahi chahiye|nahin chahiye|nai chahiye|kuch nahi chahiye|order nahi|order nahin|interested nahi|"
             r"not interested|don'?t want|no order|zarurat nahi|jarurat nahi|zaroorat nahi|abhi nahi chahiye|"
             r"mat bhejo|nahi lena|nahi lenge|nahi lunga|no thanks|no thank you|not today|order nahi dena)\b",
-            r"(?<!aur )\bkuch nahi\b", r"नहीं चाहिए|ऑर्डर नहीं|जरूरत नहीं|नहीं लेना|मत भेजो",
+            r"(?<!aur )\bkuch nahi\b", r"\b(aaj|abhi) (rehne|rahne) (do|dijiye)\b", r"(आज|अभी) रहने (दो|दीजिए)",
+            r"नहीं चाहिए|ऑर्डर नहीं|जरूरत नहीं|नहीं लेना|मत भेजो",
             r"(?<!और )कुछ नहीं", r"ஒன்னும் வேண்டாம்|எதுவும் வேண்டாம்|ஆர்டர் இல்லை|வேண்டாம்", r"వద్దు", r"ಬೇಡ",
             r"വേണ്ട", r"काही नको", r"नको", r"નથી જોઈતું|ના જોઈએ", r"লাগবে না|চাই না", r"ଦରକାର ନାହିଁ", r"নালাগে")
 
@@ -562,7 +563,7 @@ def is_abusive(text: str) -> bool:
     Returns:
         Whether the turn is abusive.
     """
-    return _has(text, ABUSE)
+    return _has(text, ABUSE) or _has(text, ABUSE_SLURS)
 
 
 def is_busy(text: str) -> bool:
@@ -853,7 +854,16 @@ def is_done(text: str) -> bool:
     Returns:
         Whether the retailer is done listing items.
     """
-    return _has(text, DONE)
+    if not _has(text, DONE):
+        return False
+    # "Ho gaya" closes a list only in a short turn: "wife se ladai ho gaya" is a sentence, not "that's all".
+    if len(text.split()) > 4 and not _has(_strip(text, HO_GAYA), DONE):
+        return False
+    return True
+
+
+#: "Ho gaya" / "हो गया": "done" only in a short turn (see ``is_done``).
+HO_GAYA = _P(_w("ho gaya", "ho gya", "हो गया"))
 
 
 def says_nothing_else(text: str) -> bool:
@@ -1242,7 +1252,7 @@ BACKCHANNELS = {"haan", "haa", "han", "haanji", "hanji", "ji", "jee", "achha", "
                 "है", "हम्म", "ओके", "சரி", "ஆமா", "అవును", "ಹೌದು", "ശരി", "हो", "হ্যাঁ", "হয়"}
 #: Words that always interrupt the agent, even alone (E33).
 ALWAYS_INTERRUPT = {"nahi", "nahin", "ruko", "wait", "galat", "illa", "vaddu", "beda", "venda", "nako", "no", "stop",
-                    "नहीं", "रुको", "गलत", "இல்லை", "వద్దు", "ಬೇಡ", "വേണ്ട", "नको"}
+                    "rukiye", "suniye", "नहीं", "रुको", "रुकिए", "सुनिए", "गलत", "இல்லை", "వద్దు", "ಬೇಡ", "വേണ്ട", "नको"}
 
 
 def is_backchannel(text: str) -> bool:
@@ -1257,3 +1267,367 @@ def is_backchannel(text: str) -> bool:
     toks = [t.strip(".,!?।") for t in normalise(text).split()]
     toks = [t for t in toks if t]
     return 0 < len(toks) <= 3 and all(t in BACKCHANNELS for t in toks) and not set(toks) & ALWAYS_INTERRUPT
+
+
+# ---------------------------------------------------------------------------------------------- opt-out adjudication
+# A live call recorded do-not-call for "abhi mat call karo ... kal din mein 2 baje call karna": the retailer asked
+# for a later call. Opt-out candidates are therefore split into three kinds before anything is recorded.
+#: Words that make an opt-out permanent ("dobara", "kabhi", "aage se", "never", "aisi calls", "number hata do").
+PERMANENT_OPT_OUT = _P(
+    _w("dobara", "dubara", "phir se", "fir se", "aage se", "kabhi", "kabhi bhi", "ab se", "abse", "abhi se",
+       "aaj se", "aaj ke baad", "hamesha ke liye", "never", "again", "anymore", "any more", "ever", "forever",
+       "permanently", "from now on", "दोबारा", "फिर से", "आगे से", "कभी", "कभी भी", "अब से", "अभी से", "आज से",
+       "आज के बाद", "हमेशा के लिए", "இனி", "இனிமேல்", "ఇకపై", "ఇక", "ಇನ್ನು", "ಇನ್ನುಮುಂದೆ", "ഇനി", "परत", "यापुढे",
+       "હવે", "ફરી", "আর", "আবার", "ଆଉ", "আৰু"),
+    r"\b(aisi|aise|ye|yeh|such|these|your)\s+(\S+\s+)?calls?\b", r"(ऐसी|ऐसे|ये|यह)\s*(कॉल|call|फोन)",
+    rf"{_L}(?:mera|mere|hamara|humara|meri)\s+(?:number|no|mobile number|phone number)\s+(?:\S+\s+){{0,3}}"
+    rf"(?:hata|hatao|hata do|hata dijiye|delete|remove|nikal|nikalo|nikal do){_R}",
+    r"(मेरा|हमारा)\s+(नंबर|नम्बर)\s+.*(हटा|डिलीट|निकाल)", r"\b(remove|delete) my (number|name)\b",
+    r"\btake (me|my number|my name) off\b", r"\bunsubscribe\b", r"\bdo not disturb\b",
+    r"\b(stop|no more)\s+(these\s+|such\s+|your\s+)?calls\b", r"\bdon'?t want (these|any|such|your) calls\b",
+    rf"{_CALL}\S*\s+(?:karna\s+|करना\s+)?(?:band|bandh|बंद)")
+#: Words that limit a refusal to now ("abhi", "aaj", "filhaal", "right now"); "aaj se" / "ab se" are stripped first.
+NOT_NOW = _P(_w("abhi", "abhee", "aaj", "is waqt", "is samay", "filhaal", "filhal", "right now", "now", "today",
+                "at the moment", "अभी", "आज", "इस वक्त", "इस समय", "फिलहाल", "இப்போ", "இப்போது", "இன்னைக்கு",
+                "ఇప్పుడు", "ఈరోజు", "ಈಗ", "ಇವತ್ತು", "ഇപ്പോൾ", "ഇന്ന്", "आत्ता", "અત્યારે", "આજે", "এখন", "আজ",
+                "ଏବେ", "ଆଜି", "এতিয়া", "আজি"))
+_FROM_NOW = _P(_w("aaj se", "ab se", "abse", "abhi se", "aaj ke baad", "from now on", "from today", "अब से", "अभी से",
+                  "आज से", "आज के बाद"))
+#: "Call later" words that need no call verb ("baad mein", "kisi aur din", "some other time").
+LATER_WORDS = _P(_w("baad mein", "baad me", "later", "kisi aur din", "kisi aur time", "kisi aur samay",
+                    "kisi aur waqt", "dusre din", "doosre din", "some other time", "another time", "another day",
+                    "बाद में", "किसी और दिन", "किसी और समय", "किसी और वक्त", "दूसरे दिन", "அப்புறம்", "பிறகு",
+                    "తర్వాత", "ನಂತರ", "പിന്നെ", "नंतर", "પછી", "পরে", "ପରେ", "পিছত"))
+#: A positive request for a call: a call word followed (within two words) by a "do it" verb ("call karna",
+#: "phone kar lena", "call பண்ணுங்க"). Negations around it are checked in code (``_call_request_spans``).
+_CALL_ANY = r"(?:call|calls|phone|fon|ring|फोन|कॉल|काल|கால்|போன்|ఫోన్|కాల్|ಫೋನ್|ಕಾಲ್|ফোন|কল|ଫୋନ|କଲ)"
+CALL_REQUEST = re.compile(_fold_chars(
+    rf"{_L}{_CALL_ANY}\s+((?:\S+\s+){{0,2}}?)(karna|kar lena|kar dena|kar do|kijiye|kariye|karein|karen|karo|kar|"
+    rf"karke|karna ji|करना|कर लेना|कर देना|कर दो|कीजिए|कीजिये|करिए|करें|करो|कर|करके|பண்ணுங்க|பண்ணுங்கள்|"
+    rf"செய்யுங்க|చేయండి|ಮಾಡಿ|ചെയ്യൂ|ചെയ്യുക|करा|કરજો|કરો|করবেন|করুন|କରନ୍ତୁ|কৰিব){_R}"))
+_CALL_EN = re.compile(r"\b(call|ring|phone) (me )?(back|later|tomorrow|again later|after|at|in|on|around|"
+                      r"some ?time)\b|\bcall ?back\b")
+_NEG_TOKENS = {"mat", "na", "nahi", "nahin", "nai", "मत", "ना", "नहीं", "नही", "band", "bandh", "बंद", "don't", "dont",
+               "not", "never", "no", "stop", "না", "ନାହିଁ", "வேண்டாம்", "ବନ୍ଦ"}
+#: Bare "STOP" / "UNSUBSCRIBE" replies: an opt-out on text channels only (in voice "stop" means "stop talking").
+TEXT_STOP = _P(r"^\s*(stop|unsubscribe|stop all|stop messages|end)\s*[.!]*\s*$", r"^\s*(स्टॉप|बंद करो)\s*$")
+
+
+def _call_request_spans(text: str) -> bool:
+    """True when some call word + verb in the turn is not negated ("call karna" yes; "call mat karo" no).
+
+    Args:
+        text: Utterance.
+
+    Returns:
+        Whether a positive call request is present.
+    """
+    t = fold(text)
+    for m in CALL_REQUEST.finditer(t):
+        gap = m.group(1).split()
+        before = t[:m.start()].split()[-1:]
+        after = t[m.end():].split()[:2]
+        if not (set(gap) | set(before) | set(after)) & _NEG_TOKENS:
+            return True
+    for m in _CALL_EN.finditer(t):
+        if not set(t[:m.start()].split()[-2:]) & _NEG_TOKENS:
+            return True
+    return False
+
+
+def wants_later_call(text: str) -> bool:
+    """A request to be called later: "kal din mein 2 baje call karna", "baad mein", "call me tomorrow".
+
+    Decision: any positive call request in the turn vetoes a do-not-call reading, over the first phrase winning,
+    because live retailers often say "abhi mat karo" and then the time they want, in one breath.
+
+    Args:
+        text: Utterance.
+
+    Returns:
+        Whether the retailer asked for a later call.
+    """
+    return _call_request_spans(text) or _has(text, LATER_WORDS)
+
+
+def is_not_now(text: str) -> bool:
+    """A refusal limited to now ("abhi", "aaj", "filhaal"); "aaj se" / "ab se" (from now on) do not count.
+
+    Args:
+        text: Utterance.
+
+    Returns:
+        Whether a "not now" qualifier is present.
+    """
+    stripped = _strip(text, _FROM_NOW)
+    return any(p.search(stripped) for p in NOT_NOW)
+
+
+def opt_out_kind(text: str, *, text_channel: bool = False) -> str | None:
+    """Classify a possible opt-out: ``permanent``, ``not_now``, ``candidate`` or None (no opt-out words).
+
+    Rules, in order: no opt-out words -> None; a positive request for a later call or a time -> ``not_now`` (never
+    an opt-out, whatever else was said); a permanence word ("dobara", "kabhi", "aage se", "never", "aisi calls",
+    "number hata do") with no "not now" word -> ``permanent`` (recorded at once); a "not now" word -> ``not_now``;
+    anything else ("call mat karo", "calls nahi chahiye") -> ``candidate``: the LLM adjudicates, else the agent asks.
+    On text channels a bare "STOP" / "UNSUBSCRIBE" is ``permanent``.
+
+    Decision: record only unambiguous permanent opt-outs without a question, over recording every "call mat karo",
+    because a false do-not-call silently loses a customer for good, while one extra question costs a few seconds.
+
+    Args:
+        text: Utterance.
+        text_channel: True for text channels (STOP keywords count).
+
+    Returns:
+        The kind, or None. REQ: C-1, C-3, CS16, S6.
+    """
+    stop = text_channel and _has(text, TEXT_STOP)
+    if not (stop or _has(text, DNC) or _has(text, MAYBE_DNC)):
+        return None
+    if stop:
+        return "permanent"
+    if wants_later_call(text):
+        return "not_now"
+    not_now = is_not_now(text)
+    if _has(text, PERMANENT_OPT_OUT) and not not_now:
+        return "permanent"
+    return "not_now" if not_now else "candidate"
+
+
+#: Answers to "no more calls at all, or another time?" that pick "no more calls".
+OPT_OUT_YES = _P(_w("band", "bandh", "band karo", "mat karna", "mat karo", "nahi karna", "never", "no more",
+                    "permanently", "bilkul nahi", "bilkul mat", "mat hi karna", "aage se mat", "बंद", "मत करना",
+                    "मत करो", "नहीं करना", "बिल्कुल नहीं", "बिल्कुल मत", "don't call", "no calls"))
+
+
+def picks_permanent_opt_out(text: str) -> bool:
+    """True when the answer to the opt-out question clearly chooses "no more calls" ("band karo", "mat karna").
+
+    Args:
+        text: Utterance.
+
+    Returns:
+        Whether the opt-out is confirmed in words (a bare "haan" is not: the question offered two options).
+    """
+    return (_has(text, OPT_OUT_YES) or _has(text, PERMANENT_OPT_OUT)) and not wants_later_call(text)
+
+
+# ---------------------------------------------------------------------------------------------- live-call intents
+WHY = _P(_w("kyon", "kyun", "kyu", "kyo", "kyoon", "why", "how come", "kis liye", "kisliye", "reason", "wajah",
+            "kaaran", "क्यों", "क्यूं", "क्यो", "किस लिए", "वजह", "कारण", "ஏன்", "ఎందుకు", "ಯಾಕೆ", "എന്തിന്",
+            "કેમ", "কেন", "କାହିଁକି", "কিয়"))
+_QTY_WORDS = _P(_w("itna", "itne", "itni", "kitne", "kitna", "quantity", "qty", "many", "much", "so many", "zyada",
+                   "jyada", "kam", "इतना", "इतने", "इतनी", "कितने", "कितना", "ज्यादा", "कम", "இவ்வளவு", "எத்தனை"))
+
+
+def asks_why(text: str) -> bool:
+    """A "why?" question ("23 hi kyon?", "ye kyun bhej rahe ho?", "why this one?"); "kyun nahi" (why not) is a yes.
+
+    Args:
+        text: Utterance.
+
+    Returns:
+        Whether the retailer asked for a reason.
+    """
+    return _has(text, WHY) and not _has(text, WHY_NOT)
+
+
+def why_target(text: str) -> str:
+    """What a "why?" is about: ``qty`` when it carries a number or a quantity word, else ``product``.
+
+    Args:
+        text: Utterance (a why-question).
+
+    Returns:
+        ``qty`` or ``product``.
+    """
+    return "qty" if re.search(r"\d", fold(text)) or _has(text, _QTY_WORDS) else "product"
+
+
+CATALOG = _P(r"\bkya[- ]?kya\s+(hai|h|hain|milta|milega|milte|available|rakhte|bechte|products?|items?|maal|mal|"
+             r"saman|samaan|aata|aate|bhejte|de sakte)\b", r"\bkaun[- ]?kaun\s+se\b",
+             r"\bkaun ?se (products?|items?)\b",
+             r"\bwhat (all )?(do you have|products|items|do you sell|can you send|is available)\b",
+             r"\b(products?|items?|maal) (kya|kaun|konse|kaunse) (hai|h|hain)\b", r"\b(catalog|catalogue|list)\b",
+             r"\b(khane|khaane|khane ka|khaane ka|food|eatable|edible)\b.*\b(item|items|cheez|chiz|wala|waala|kuch|"
+             r"product|kya)\b", r"\bkuch (khane|khaane) (wala|waala|ka)\b",
+             r"क्या[- ]?क्या\s*(है|हैं|मिलता|मिलेगा|रखते|आता|भेजते|products?)", r"कौन[- ]?कौन\s*से",
+             r"(खाने|खाने का|खाने वाला)\s*.*(आइटम|item|चीज|वाला|कुछ|क्या)", r"कुछ खाने",
+             r"என்னென்ன இருக்கு|என்ன இருக்கு|என்ன products",
+             # "kya-kya tumhare paas hai?": up to three words between "kya-kya" and "hai".
+             r"\bkya[- ]?kya(\s+\S+){0,3}\s+(hai|hain|h)\b", r"क्या[- ]?क्या(\s+\S+){0,3}\s+(है|हैं)")
+_FOOD = _P(_w("khane", "khaane", "khana", "food", "eat", "eatable", "edible", "nashta", "breakfast", "cooking",
+              "खाने", "खाना", "नाश्ता", "சாப்பிட"))
+
+
+def asks_catalog(text: str) -> bool:
+    """"Kya-kya hai?", "what do you have?", "kuch khane wala item?": answered from the catalogue and stock.
+
+    Args:
+        text: Utterance.
+
+    Returns:
+        Whether the retailer asked what the agent can offer.
+    """
+    return _has(text, CATALOG)
+
+
+def catalog_filter(text: str) -> str | None:
+    """A category filter for a catalogue question: ``food`` for "khane wala", else None.
+
+    Args:
+        text: Utterance.
+
+    Returns:
+        ``food`` or None.
+    """
+    return "food" if _has(text, _FOOD) else None
+
+
+LAST_ORDERS_Q = _P(r"\b(pichhl\w*|pichl\w*|pichle|last|previous|pehle)\s+(baar|bar|time|order|dafa)\b.*\b(kya|kaun|"
+                   r"kitna|kitne|what|which)\b", r"\b(kya|kaun|what|which)\b.*\b(pichhl\w*|pichl\w*|last time|"
+                   r"last order|previous order|pehle)\b.*\b(order|liya|liye|li|mangaya|mangwaya|kiya|bought)\b",
+                   r"\bwhat did i (order|buy) (last|before|previous)", r"\bmy (last|previous|recent) orders?\b",
+                   r"पिछल\S*\s+(बार|ऑर्डर|order).*(क्या|कौन|कितना)", r"(क्या|कौन).*पिछल\S*.*(ऑर्डर|order|लिया|मंगाया|किया)",
+                   r"போன (முறை|தடவை) என்ன")
+
+
+def asks_last_orders(text: str) -> bool:
+    """"Maine pichhli baar kya order kiya tha?": the recent orders, read from the purchase history.
+
+    Args:
+        text: Utterance.
+
+    Returns:
+        Whether the retailer asked about its previous orders (answered only after identity is verified).
+    """
+    return _has(text, LAST_ORDERS_Q)
+
+
+FRUSTRATED = _P(r"\b(samajh|samaj|samjh)\s+(hi\s+)?(nahi|nahin|nai)\s+(rahe|rahi|raha|paa|pa)\b",
+                r"\b(tum|aap)\s+(kuch\s+)?(samajh|samjh)\w*\s+(nahi|nahin)\b", r"\bkitni (baar|bar|dafa)\b",
+                r"\bbaar baar\b", r"\b(you|u) (don'?t|do not|are not|aren'?t) (understand|understanding|listening)\b",
+                r"\bnot listening\b", r"\bsun (hi )?nahi (rahe|rahi)\b",
+                r"\bgalat (samajh|samjh|likh)\w* (rahe|rahi)\b",
+                r"\bdhyan se sun\w*\b", r"समझ\s+(ही\s+)?नहीं\s+(रहे|रही|रहा|पा)", r"कितनी बार", r"बार[- ]बार",
+                r"सुन\s+(ही\s+)?नहीं\s+(रहे|रही)", r"गलत\s+(समझ|लिख)\S*\s+(रहे|रही)", r"ध्यान से सुन",
+                r"புரியலையா|புரிஞ்சுக்கல")
+
+
+def is_frustrated(text: str) -> bool:
+    """Frustration with the agent ("tum samajh nahi rahe ho", "kitni baar bolun", "you don't understand").
+
+    Args:
+        text: Utterance.
+
+    Returns:
+        Whether to apologise, restate the cart and ask what to fix (checked before a plain repeat request).
+    """
+    return _has(text, FRUSTRATED)
+
+
+PERSONAL = _P(r"\b(tabiyat|tabiat|tabeeyat)\b", r"\b(bimar|beemar|sick|unwell|not feeling well|fever|bukhar)\b",
+              r"\b(hospital|accident|death|expired|guzar|gujar|funeral|shaadi|shadi|wedding)\b",
+              r"\b(pareshan|pareshaan|tension|tensed|dukhi|udaas|udas|thak gaya|thak gayi|tired|upset|stressed)\b",
+              r"\bmood (kharab|off|theek nahi)\b", r"तबीयत|तबियत|बीमार|बुखार|अस्पताल|हॉस्पिटल|गुज़र|गुजर|शादी|परेशान|"
+              r"टेंशन|दुखी|उदास|थक गया|थक गई|मूड")
+OFF_TOPIC = _P(r"\b(cricket|match|score|weather|mausam|joke|chutkula|song|gaana|gana|movie|film|picture|news|"
+               r"khabar|politics|election|chunav|recipe|loan|job|naukri|bitcoin|share market|stock market|lottery|"
+               r"horoscope|rashifal)\b", r"\b(tumhari|aapki|your) (shaadi|umar|umra|age|salary|ghar|family)\b",
+               r"\b(kahan se ho|where are you from|kya khaya|what did you eat|tum kaisi ho|how are you)\b",
+               r"क्रिकेट|मौसम|चुटकुला|गाना|फिल्म|खबर|चुनाव|नौकरी|लोन|तुम्हारी (शादी|उम्र)|कहां से हो|क्या खाया")
+
+
+#: Family words ("wife se ladai", "beta bimar", "ghar mein"): personal when the turn carries no number (no order).
+FAMILY = _P(r"\b(wife|biwi|biwee|bibi|patni|husband|pati|beta|beti|bachche|bachcha|bachchon|bete|maa|mummy|papa|"
+            r"pitaji|bhai|behen|bahan|family|parivaar|parivar|gharwali|gharwale|ghar wale|ghar mein)\b",
+            r"पत्नी|बीवी|बीबी|पति|बेटा|बेटी|बच्चे|बच्चा|मम्मी|पापा|पिताजी|भाई|बहन|परिवार|घरवाली|घरवाले|घर में")
+#: Conflict and mood words ("ladai ho gayi", "jhagda", "fight", "thak gaya hoon").
+CONFLICT = _P(r"\b(ladai|ladaai|larai|jhagda|jhagada|jhagra|fight|argument|gussa|naraz|naaraz|thaka|thaki|neend)\b",
+              r"लड़ाई|लडाई|झगड़ा|झगडा|गुस्सा|नाराज़|नाराज|थका|थकी|नींद")
+
+
+def is_personal_share(text: str) -> bool:
+    """A personal remark ("tabiyat theek nahi", "wife se ladai ho gayi"): one kind line, then back to business.
+
+    Decision: family and conflict words count only in a turn with no number, over always, because "bhai 5 bhej do"
+    is an order with a friendly address, not a personal remark.
+
+    Args:
+        text: Utterance.
+
+    Returns:
+        Whether the retailer shared something personal.
+    """
+    if _has(text, PERSONAL) or _has(text, CONFLICT):
+        return True
+    return _has(text, FAMILY) and not re.search(r"\d", text) and parse_quantity(text).value is None
+
+
+def mentions_later(text: str) -> bool:
+    """"Baad mein baat karunga", "later", "kisi aur din": the retailer wants to talk at another time.
+
+    Args:
+        text: Utterance.
+
+    Returns:
+        Whether a "later" phrase is present.
+    """
+    return _has(text, LATER_WORDS)
+
+
+def is_off_topic(text: str) -> bool:
+    """A request or question unrelated to the order ("cricket score?", "ek gaana sunao", "tumhari umar?").
+
+    Args:
+        text: Utterance.
+
+    Returns:
+        Whether to decline politely and steer back.
+    """
+    return _has(text, OFF_TOPIC)
+
+
+DROP_ORDER = _P(r"\b(mat (karo|karna|bhejo|bhejna|lagao|daalo|dalo)|rehne do|rahne do|rehne dijiye|rahne dijiye|"
+                r"cancel|nahi (karna|bhejna|chahiye)|order (nahi|nahin|mat)|chhodo|chhod do|don'?t (place|send)|"
+                r"leave it|forget it|no order)\b", r"मत (करो|करना|भेजो|भेजना)|रहने (दो|दीजिए)|कैंसल|नहीं (करना|भेजना|"
+                r"चाहिए)|छोड़ो|छोड़ दो", r"வேண்டாம்|அனுப்ப வேண்டாம்|கேன்சல்")
+
+
+def wants_drop_order(text: str) -> bool:
+    """At the read-back: "kuch nahi, mat karo", "rehne do", "cancel karo", "mat bhejo" (do not place the order).
+
+    Args:
+        text: Utterance.
+
+    Returns:
+        Whether the retailer asked not to place the order.
+    """
+    return _has(text, DROP_ORDER) and not wants_later_call(text)
+
+
+KEEP_WORDS = _P(_w("theek", "thik", "theek hai", "thik hai", "sahi", "sahi hai", "ok", "okay", "fine", "chalega",
+                   "rehne do", "same", "wahi", "ठीक", "ठीक है", "सही", "चलेगा", "वही", "சரி", "சரியா இருக்கு"))
+
+
+def says_keep(text: str) -> bool:
+    """True when a clause says a value stands ("Livon 23 theek hai", "wahi sahi hai").
+
+    Args:
+        text: A clause of the utterance.
+
+    Returns:
+        Whether it keeps a value unchanged.
+    """
+    return _has(text, KEEP_WORDS)
+
+
+ABUSE_SLURS = _P(_w("madarchod", "maderchod", "bhenchod", "behenchod", "bhanchod", "harami", "haramkhor", "haraamkhor",
+                    "kutte", "kutta", "kamina", "kamine", "saala", "saale", "fuck", "fucking", "f off", "bloody fool",
+                    "मादरचोद", "भेनचोद", "बहनचोद", "चूतिया", "हरामी", "हरामखोर", "कुत्ते", "कुत्ता", "कमीना", "कमीने",
+                    "साला", "साले")) + _P(
+    # Insults aimed at the agent or the company ("tum log bekaar ho", "bakwas service"), not at a product.
+    r"\b(tum|aap|tum log|aap log|tumhari company|aapki company)\s+(log\s+)?(bekar|bekaar|nikamme|nikamma|faltu|"
+    r"bakwas|ghatiya|bewakoof|bevkoof)\b", r"\b(bakwas|ghatiya|bekar|bekaar|faltu) (service|company|log)\b",
+    r"(तुम|आप)\s+(लोग\s+)?(बेकार|निकम्मे|फालतू|बकवास|घटिया|बेवकूफ)", r"(बकवास|घटिया|बेकार|फालतू) (सर्विस|service|कंपनी|लोग)")

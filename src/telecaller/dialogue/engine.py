@@ -39,7 +39,16 @@ from typing import Any
 from telecaller.config import Settings
 from telecaller.data.repository import SQLiteRepository
 from telecaller.dialogue import understanding as U
+from telecaller.dialogue.brief import BriefService, CallBrief
 from telecaller.dialogue.language import LanguagePolicy, LocalLanguageDetector, resolve_detection
+from telecaller.dialogue.phrasebook import OR_WORDS, time_phrase
+from telecaller.dialogue.prompts import (
+    UNDERSTANDING_ACTS,
+    brief_facts,
+    build_context,
+    render_context,
+    understanding_prompt,
+)
 from telecaller.dialogue.rails import check_reply
 from telecaller.dialogue.templates import LANGUAGE_CODES, T, has_template, say, unit_word
 from telecaller.domain import recommender
@@ -61,9 +70,35 @@ from telecaller.domain.outcomes import (
     RetailerStockNote,
     escalation_due_at,
 )
-from telecaller.domain.quantity import is_same_as_last_time, is_vague_quantity, normalise, parse_quantity
-from telecaller.providers.llm import LLMChain
+from telecaller.domain.quantity import (
+    is_same_as_last_time,
+    is_vague_quantity,
+    normalise,
+    parse_quantity,
+    replacement_pair,
+)
+from telecaller.providers.llm import LLMChain, parse_json_reply
 
+#: Typed channels: identity comes from the channel for text messages; nothing is said about hearing or the line.
+TEXT_CHANNELS = frozenset({"text_sim", "text_msg"})
+#: Template keys whose line mentions hearing, the voice or the phone line; text channels use ``<key>_text``.
+VOICE_ONLY_KEYS = frozenset({"repeat", "repeat_2", "repeat_short", "repeat_short_2", "repeat_short_3",
+                             "low_understanding"})
+#: Template keys that speak of "calling" the retailer; text messages use ``<key>_text`` ("messages", "STOP").
+CALL_WORDING_KEYS = frozenset({"who_am_i", "dnc_ack", "dnc_confirm"})
+#: Prompts that are rotated when the agent would say the same one again in the next turn (2-3 variants each).
+VARIANTS: dict[str, tuple[str, ...]] = {
+    "anything_else": ("anything_else", "anything_else_2", "anything_else_3"),
+    "ask_order": ("ask_order", "ask_order_2"),
+    "callback_ask_time": ("callback_ask_time", "callback_ask_time_2"),
+    "decline_ack": ("decline_ack", "decline_ack_2"),
+    "what_to_change": ("what_to_change", "what_to_change_2"),
+    "repeat_short": ("repeat_short", "repeat_short_2", "repeat_short_3"),
+}
+#: Food categories, for "kuch khane wala item?" (catalogue answers).
+FOOD_CATEGORIES = frozenset({"Edible oil", "Foods"})
+#: Most items named in one catalogue or history answer (a spoken list longer than this is hard to follow).
+MAX_SPOKEN_ITEMS = 4
 #: Languages the agent can speak (every language with a template table); an STT label outside it never switches.
 SUPPORTED_LANGUAGES = frozenset(T)
 #: Callback reasons booked by the engine itself (not asked for by the retailer); their next call offers to resume.
@@ -174,6 +209,21 @@ class Session:
     voice_id: str = "sanchita"
     agent_name: str = "Sanchita"
     gender: str = "female"
+    # Quantities the agent itself proposed per SKU (offers, suggestions): "12 box" right after "12 पीस भेज दूँ?"
+    # is read as those pieces and checked once, never multiplied by a guessed box size (CS07, E06).
+    proposed: dict[str, int] = field(default_factory=dict)
+    # Facts gathered once at start (profile, history, due SKUs with their quantity inputs, in-stock catalogue,
+    # open callbacks and complaints) for the LLM prompt and the data answers (docs/adr/0023).
+    context: dict[str, Any] = field(default_factory=dict)
+    # The ready pre-call brief, refreshed every turn (the console snapshot shows it; advisory only).
+    brief: CallBrief | None = None
+    # Abusive turns in this call: the first gets an apology and an offer of a person, a repeat closes the call (E39).
+    abuse_count: int = 0
+
+    @property
+    def text_channel(self) -> bool:
+        """True for typed channels (text simulator, text messages): no voice, line or silence wording."""
+        return self.channel in TEXT_CHANNELS
 
     @property
     def language(self) -> str:
@@ -185,7 +235,7 @@ class DialogueEngine:
     """Runs calls: ``start`` opens one, ``handle`` processes each retailer turn."""
 
     def __init__(self, repo: SQLiteRepository, settings: Settings, llm: LLMChain | None = None,
-                 clock: Callable[[], datetime] | None = None) -> None:
+                 clock: Callable[[], datetime] | None = None, brief_service: BriefService | None = None) -> None:
         """Wire the engine.
 
         Args:
@@ -193,23 +243,51 @@ class DialogueEngine:
             settings: Validated settings (business thresholds, understanding limits, voices).
             llm: LLM chain for open-ended turns (None = rules only, e.g. offline tests).
             clock: Demo clock (defaults to the configured demo time).
+            brief_service: Pre-call brief service (default ``BriefService()``); used only when an LLM is configured.
         """
         self.repo, self.s, self.llm = repo, settings, llm
         self.clock = clock or (lambda: settings.demo_clock)
         self.detector = LocalLanguageDetector()
+        # Decision: the strongest model (gemini-3.1-pro-preview by default) writes an advisory pre-call brief once
+        # per call in the background; live turns stay on the fast model for latency. The brief only adds talking
+        # points to the prompt: it never changes the cart, the offers or the flow (docs/adr/0023).
+        self.brief_service = (brief_service if brief_service is not None else BriefService()) if llm is not None \
+            else None
+
+    def call_brief(self, sess: Session) -> CallBrief | None:
+        """The ready pre-call brief for this call's retailer, if any (advisory talking points for the LLM prompt).
+
+        Args:
+            sess: The call.
+
+        Returns:
+            The brief when its status is ``ready``, else None.
+        """
+        if self.brief_service is None:
+            return None
+        brief = self.brief_service.get(sess.retailer_id)
+        return brief if brief is not None and brief.status == "ready" else None
 
     # ================================================================== call lifecycle
     def start(self, retailer_id: str, channel: str = "text_sim", voice: str | None = None,
-              call_id: str | None = None, audit_flags: list[str] | None = None) -> tuple[Session, Reply]:
+              call_id: str | None = None, audit_flags: list[str] | None = None,
+              opening: bool = True) -> tuple[Session, Reply]:
         """Open a call: eligibility, then greeting, AI disclosure, recording notice, opt-out line and identity question.
+
+        On the ``text_msg`` channel the channel itself identifies the shop (the message thread belongs to its
+        number), so there is no identity question and no recording notice: the first message is the greeting as
+        Marico's AI assistant, the personalised purpose (the most-due product with its suggested quantity) and the
+        opt-out line ("reply STOP"). With ``opening=False`` (a thread the retailer started) the reply text is empty
+        and the session is ready for ``handle``.
 
         Args:
             retailer_id: Retailer to call (by ID only).
-            channel: text_sim, voice_webrtc, voice_ws or pstn.
+            channel: text_sim, text_msg, voice_webrtc, voice_ws or pstn.
             voice: Voice preset id from ``tts.voices`` (None = the configured default); it sets the agent's name
                 and the grammatical gender of its lines.
             call_id: An ID created before the call was answered (the console's ring flow), else a new one.
             audit_flags: Pre-call rules the operator overrode for this call (E03); stored on the call log.
+            opening: False to skip the first message (text messages started by the retailer).
 
         Returns:
             The session and the opening reply.
@@ -229,10 +307,63 @@ class DialogueEngine:
         sess = Session(call_id, retailer_id, channel, policy, cart, started_at=self.clock().isoformat(),
                        voice_id=voice_id, agent_name=preset.agent_name, gender=preset.gender,
                        audit_flags=list(audit_flags or []), resume=self._find_resume(retailer_id))
-        reply = self._ask(sess, "identity", "opening", {"shop": r.retailer_name, "city": r.city}, ["greet_disclose",
-                                                                                                    "verify_identity"])
-        self._log(sess, "agent", reply.text, reply.moves)
+        if self.llm is not None:
+            # The context pack is built once per call (the LLM prompt reads it every turn); the rules path does not
+            # need it, so offline runs skip the work.
+            sess.context = build_context(self, retailer_id, call_id)
+            if self.brief_service is not None and self.brief_service.enabled:
+                facts, skus = brief_facts(sess.context)
+                self.brief_service.request(retailer_id, facts, skus)  # non-blocking; ready a few seconds later
+                sess.brief = self.call_brief(sess)  # a cached brief from an earlier call is ready at once
+        if channel == "text_msg":
+            reply = self._text_opening(sess, opening)
+        else:
+            reply = self._ask(sess, "identity", "opening", {"shop": r.retailer_name, "city": r.city},
+                              ["greet_disclose", "verify_identity"])
+        if reply.text:
+            self._log(sess, "agent", reply.text, reply.moves)
         return sess, reply
+
+    def _text_opening(self, sess: Session, opening: bool) -> Reply:
+        """First text message: greeting as Marico's AI assistant, personalised purpose with a quantity, opt-out line.
+
+        Decision: no identity question on ``text_msg``, over the voice opening, because the thread belongs to the
+        shop's registered number (the channel verified it); purchase history may be used from the first message.
+
+        Args:
+            sess: The new session (channel ``text_msg``).
+            opening: False when the retailer started the thread: no message, the session waits for ``handle``.
+
+        Returns:
+            The first message (pending offer of the most-due SKU, or the open order question), or an empty reply.
+        """
+        sess.phase = "ORDER_CAPTURE"
+        self._close_retries(sess)
+        if not opening:
+            return Reply("", sess.phase, sess.language, [])
+        r = self.repo.retailer(sess.retailer_id)
+        greet = self._say(sess, "text_greeting", shop=r.retailer_name)
+        opt_out = self._say(sess, "text_opt_out")
+        top = recommender.replenishment_candidates(self.repo, sess.retailer_id, self.s.business, sess.call_id)
+        if top and top[0]["suggested"]:
+            c = top[0]
+            sku = c["sku"]
+            qty = min(c["suggested"], sess.cart.available(sku))
+            sess.purpose_sku, sess.purpose_qty, sess.context_sku = sku, qty, sku
+            sess.offered.add(sku)
+            self._record("RecommendationEvent", sess, RecommendationEvent(
+                retailer_id=sess.retailer_id, call_id=sess.call_id, sku_id=sku, kind="replenishment",
+                reason_code="PURPOSE_DUE"))
+            ask = self._ask(sess, "offer", "text_purpose", {**self._names(sess, sku), "qty": qty, "last": c["last"],
+                                                            "days": c["days_since"]},
+                            ["greet_disclose", "recommend_replenishment"],
+                            data={"sku": sku, "qty": qty, "kind": "purpose", "source": "recommendation"})
+            sess.pending.prompt_key = "purpose_offer"  # a re-ask is the short offer, not the whole first message
+            sess.pending.prompt_values = {**self._names(sess, sku), "qty": qty}
+        else:
+            ask = self._ask(sess, "order", "text_purpose_generic", {}, ["greet_disclose", "ask_quantity"])
+            sess.pending.prompt_key = "ask_order"
+        return Reply(f"{greet} {ask.text} {opt_out}", sess.phase, sess.language, ask.moves)
 
     def handle(self, sess: Session, text: str, language: str | None = None, confidence: float | None = None) -> Reply:
         """Process one final retailer transcript.
@@ -251,15 +382,48 @@ class DialogueEngine:
         if not text.strip():
             return self.handle_silence(sess)
         sess.silence_count = 0
+        sess.brief = self.call_brief(sess)
         self._log(sess, "retailer", text, [])
         if sess.pending is None or sess.pending.kind not in ("brand_qty", "choose_sku"):
             sess.context_skus = []
         reply = self._drain_queue(sess, self._handle(sess, text.strip(), language, confidence))
-        reply = self._maybe_suggest(sess, reply)
+        reply = self._vary(sess, self._maybe_suggest(sess, reply))
         if reply.text:
             self._log(sess, "agent", reply.text, reply.moves)
         if reply.end:
             self._finish(sess)
+        return reply
+
+    def _vary(self, sess: Session, reply: Reply) -> Reply:
+        """Rotate a closing prompt that the agent said at the end of its previous turn too ("और कुछ?" twice).
+
+        Decision: rotate 2-3 hand-written variants of the common prompts (``VARIANTS``), over letting the LLM
+        rephrase them, because these prompts follow state changes whose wording must stay exact and instant; only
+        variants with a native template in the call language are used (no English fallback mid-sentence).
+
+        Args:
+            sess: The call (its transcript so far, before this reply is logged).
+            reply: The reply about to be said.
+
+        Returns:
+            The reply, with its closing prompt swapped for the next variant when it would repeat.
+        """
+        if not reply.text:
+            return reply
+        prev = next((t["text"] for t in reversed(sess.turns) if t["role"] == "agent"), "")
+        for keys in VARIANTS.values():
+            usable = [k for k in keys if k == keys[0] or has_template(sess.language, k)]
+            if len(usable) < 2:
+                continue
+            lines = [self._say(sess, k) for k in usable]
+            tail = next((ln for ln in lines if reply.text.endswith(ln)), None)
+            if tail is None:
+                continue
+            if not prev.endswith(tail):
+                return reply
+            nxt = lines[(lines.index(tail) + 1) % len(lines)]
+            return Reply(reply.text[:-len(tail)] + nxt, reply.phase, reply.language, reply.moves, reply.events,
+                         reply.end)
         return reply
 
     def handle_silence(self, sess: Session) -> Reply:
@@ -282,6 +446,9 @@ class DialogueEngine:
         """
         if sess.ended:
             return Reply("", sess.phase, sess.language, end=True)
+        if sess.text_channel:
+            # A typed conversation has no "can you hear me?": an empty message is ignored and nothing is booked.
+            return Reply("", sess.phase, sess.language)
         sess.silence_count += 1
         self._log(sess, "retailer", "(silence)", ["silence"])
         if sess.silence_count > self.s.understanding.max_silence_reprompts:
@@ -360,18 +527,30 @@ class DialogueEngine:
             if explicit and self._only_language_request(text):
                 return self._reprompt(sess, ["switch_language"], prefix="language_switched")
         # ---- global interrupts (code-decided, every phase)
-        if U.wants_do_not_call(text):
-            self._record("DNCUpdate", sess, DNCUpdate(retailer_id=sess.retailer_id, call_id=sess.call_id,
-                                                       reason="retailer asked", utterance=text,
-                                                       created_at=self.clock().isoformat()))
-            return self._end(sess, "DNC", "dnc_ack", moves + ["back_off"])
-        if U.maybe_do_not_call(text) and not (sess.pending and sess.pending.kind == "dnc_confirm"):
-            # C-1: "call nahi chahiye" may be an opt-out or only "not now"; one question settles it before any record.
-            return self._ask(sess, "dnc_confirm", "dnc_confirm", {}, moves + ["clarify"],
-                             data={"previous": sess.pending})
+        # Opt-outs are split three ways (docs/adr/0023): a permanent opt-out is recorded at once; "not now" or any
+        # request for a later call goes to the callback flow and is NEVER recorded as do-not-call; anything else is
+        # adjudicated by the LLM's understanding check when available, else confirmed with a two-option question.
+        in_dnc_question = sess.pending is not None and sess.pending.kind == "dnc_confirm"
+        opt_out = U.opt_out_kind(text, text_channel=sess.text_channel)
+        if opt_out == "permanent":
+            return self._record_dnc(sess, text, "retailer asked", moves)
+        if opt_out == "not_now" and not in_dnc_question:
+            return self._not_now(sess, text, moves)
+        if opt_out == "candidate" and not in_dnc_question:
+            return self._opt_out_candidate(sess, text, moves)
+        if U.wants_later_call(text) and not in_dnc_question \
+                and resolve_sku(self.repo, text, sess.retailer_id).status not in ("RESOLVED", "AMBIGUOUS"):
+            # "5 baje subah call karna" while an offer is open: a callback request, never a quantity of 5.
+            when = self._resolve_when(sess, text)
+            if when.when is not None and when.note != "any_time":
+                return self._not_now(sess, text, moves)
+            if parse_quantity(text).value is None and (U.is_not_now(text) or U.mentions_later(text)) \
+                    and not re.search(r"\b(baaki|baki|baqi|rest)\b|बाकी|बाक़ी", U.fold(text)):
+                # "Baaki baad mein" closes today's list (the rest later): the read-back path handles it, not a callback.
+                # "Abhi mat, main baad mein baat karunga": not now, talk later -> ask when, whatever was pending.
+                return self._not_now(sess, text, moves)
         if U.is_abusive(text):
-            self._escalate(sess, "abuse", "high", ["Retailer was abusive; call closed politely."])
-            return self._end(sess, "ESCALATED", "closing", moves + ["escalate", "close"])
+            return self._abuse(sess, moves)
         # Decision: "are you a robot / a human?" before a request for a person, because "kya aap insaan ho?" asks
         # about the agent; answering it honestly beats escalating a request nobody made (E04).
         if U.asks_if_robot(text):
@@ -382,6 +561,10 @@ class DialogueEngine:
             sess.phase = "ORDER_CAPTURE"
             return self._ask(sess, "continue_order", "human_ack", {}, moves + ["escalate"])
         pk = sess.pending.kind if sess.pending else None
+        if sess.phase != "OPENING" and U.is_personal_share(text) and not self._has_order_line(sess, text) \
+                and not U.refers_to_past_order(text):
+            # Checked before complaints: "tabiyat kharab hai" is about the retailer, not a damaged product.
+            return self._side_remark(sess, text, "personal_ack", moves + ["acknowledge"])
         if sess.phase != "OPENING" and pk not in ("complaint_sku", "complaint_qty") and U.is_complaint(text):
             # Decision: a complaint outranks every pending question and the order path, so "5 ki jagah 3 hi aaye"
             # is never read as an order for 3 or as a change to the current line (S3, CS06).
@@ -395,11 +578,24 @@ class DialogueEngine:
             if sess.pending is not None:
                 sess.pending.data["held"] = True
             return Reply(self._say(sess, "hold_ack"), sess.phase, sess.language, moves + ["back_off"])
+        if U.is_frustrated(text) and sess.phase != "OPENING":
+            # Checked before a plain repeat request: "tum samajh nahi rahe ho" needs an apology and the cart, not
+            # the same question again.
+            return self._frustrated(sess, moves)
         if U.wants_repeat(text) and not self._has_order_line(sess, text) and not U.asks_for_this_call(text) \
                 and not U.wants_repeat_all(text) and parse_quantity(text).value is None:
             # "Dobara bolo" / "samjha nahi": the retailer asked the agent to repeat, so the move is answer_question;
             # ask_repeat is kept for turns the agent did not understand, so the unclear-turn rate stays accurate.
             return self._reprompt(sess, moves + ["answer_question"])
+        # ---- "X nahi Y" / "X ki jagah Y": always a quantity correction, never a refusal (checked before the
+        # pending question, whose "nahi" rules would otherwise read it as a "no").
+        out = self._replacement(sess, text, moves)
+        if out is not None:
+            return out
+        # ---- questions the database answers (never a cart change), then off-topic requests
+        out = self._data_question(sess, text, moves)
+        if out is not None:
+            return out
         # ---- pending question
         if sess.pending is not None:
             out = self._on_pending(sess, text, moves)
@@ -448,6 +644,15 @@ class DialogueEngine:
                 total = p.data["boxes"] * self._box_size(text)
                 return self._ask(sess, "box_total", "box_total", {**self._names(sess, p.data["sku"]), "qty": total},
                                  moves + ["clarify"], data={"sku": p.data["sku"], "qty": total})
+            if p.data.get("max") and q.value is None and (U.is_confirmation(text, lang) or re.search(
+                    r"jitna hai|jitne hai|sab|saare|sare|all of|जितना है|जितने हैं|सब|सारे", U.fold(text))):
+                sess.pending = None  # "jitne hain utne bhej do" after the stock line: the units in stock
+                return self._apply(sess, p.data["sku"], p.data["max"], "set", p.data.get("source", "retailer"), text,
+                                   moves)
+            if q.value is None and self.llm is not None and U.states_shelf_count(text):
+                # "Livon abhi bhi thoda pada hai": a remark about the shelf, not a vague quantity ("thoda"); the LLM
+                # answers it from the context pack and the quantity question stays open.
+                return None
             if q.value is not None or q.reason in ("MULTI_UNIT", "HOMOPHONE", "FRACTION", "RANGE") \
                     or is_same_as_last_time(text) or is_vague_quantity(text):
                 sess.pending = None
@@ -460,6 +665,15 @@ class DialogueEngine:
                 if sess.cart.lines:
                     return self._next_after_capture(sess, moves)
                 return self._ask(sess, "order", "ask_order", {}, moves + ["back_off"])
+            if U.asks_price(text):
+                # "Livon ka rate badh gaya kya?" while a quantity is asked: answer the price, then ask again.
+                return self._reprompt(sess, moves + ["answer_question"], prefix="price_answer",
+                                      prefix_values=self._price_values(p.data["sku"]))
+            if self.llm is not None and len(text.split()) >= 4:
+                # Decision: a full sentence with no number is something else (a remark, a question, a shelf note),
+                # so it goes on to the phase rules and the LLM with the context pack, over a clarify that repeats
+                # "kitne bhejoon?" word for word (live calls). The quantity question stays pending.
+                return None
             return self._clarify_again(sess, "quantity", moves)
         if k == "box_total":
             if U.is_confirmation(text, lang):
@@ -541,10 +755,14 @@ class DialogueEngine:
             if q.value is not None and q.value != p.data["qty"] and not q.needs_clarification:
                 sess.pending = None
                 return self._apply(sess, sku, q.value, "set", "retailer", text, moves)
-            if U.is_confirmation(text, lang) or q.value == p.data["qty"]:
+            guess = p.data.get("guess")
+            if guess and U.is_confirmation(text, lang) and q.value is None:
+                sess.pending = None  # "15 kehna tha?" -> "haan": the likely number
+                return self._apply(sess, sku, guess, "set", "retailer", text, moves)
+            if (U.is_confirmation(text, lang) and not guess) or q.value == p.data["qty"]:
+                # The large number is confirmed: only now is it checked against the stock (I5 before I2).
                 sess.pending = None
-                sess.cart.confirm_pending(sku)
-                return self._line_ok(sess, sku, p.data["qty"], moves, changed=False)
+                return self._apply(sess, sku, p.data["qty"], "set", "retailer", text, moves, sanity_confirmed=True)
             if U.is_negative(text):
                 sess.cart.apply(sku, 0, "remove")
                 return self._ask(sess, "quantity", "ask_quantity", self._names(sess, sku), moves + ["clarify"],
@@ -600,11 +818,19 @@ class DialogueEngine:
             sess.pending = None
             return self._log_complaint(sess, p.data, reported, text, moves)
         if k == "dnc_confirm":
-            if U.is_confirmation(text, lang):
-                self._record("DNCUpdate", sess, DNCUpdate(retailer_id=sess.retailer_id, call_id=sess.call_id,
-                                                           reason="confirmed opt-out", utterance=text,
-                                                           created_at=self.clock().isoformat()))
-                return self._end(sess, "DNC", "dnc_ack", moves + ["back_off"])
+            # "No more calls at all, or another time?": a later time or "kisi aur samay" is a callback; a clear
+            # "band karo" / "mat karna" records the opt-out; a bare "haan" (which option?) is asked once more as a
+            # plain yes/no before anything is recorded.
+            when = self._resolve_when(sess, text)
+            if U.wants_later_call(text) or U.opt_out_kind(text) == "not_now" \
+                    or (when.when is not None and when.note != "any_time"):
+                sess.pending = p.data.get("previous")
+                return self._not_now(sess, text, moves)
+            if U.picks_permanent_opt_out(text) or (p.data.get("asked_yes") and U.is_confirmation(text, lang)):
+                return self._record_dnc(sess, text, "confirmed opt-out", moves)
+            if U.is_confirmation(text, lang) and not p.data.get("asked_yes"):
+                return self._ask(sess, "dnc_confirm", "dnc_confirm_yes", {}, moves + ["clarify"],
+                                 data={**p.data, "asked_yes": True})
             # Not an opt-out after all: go back to the question the retailer was answering.
             sess.pending = p.data.get("previous")
             if sess.phase == "OPENING":
@@ -616,6 +842,30 @@ class DialogueEngine:
             if sess.pending is None:
                 return self._ask(sess, "continue_order", "continue_order", {}, moves)
             return self._reprompt(sess, moves)
+        if k == "cancel_check":
+            # "So shall I place the order, or leave it?": a send word reads the order back for a proper yes; a no or
+            # "rehne do" drops it (nothing reaches the OMS).
+            if U.wants_drop_order(text) or U.wants_cancel_order(text) or (U.is_negative(text)
+                                                                         and not U.has_go_verb(text)):
+                return self._drop_order(sess, text, moves)
+            if U.has_go_verb(text) or U.is_confirmation(text, lang):
+                sess.pending = None
+                return self._read_back(sess, moves)
+            if self._has_order_line(sess, text) or self._other_intent(text):
+                sess.pending = None
+                return None
+            return self._clarify_again(sess, "intent", moves)
+        if k == "abuse_offer":
+            # After the apology: a yes hands the retailer to a person; a no closes politely; else the call goes on.
+            if U.wants_human(text) or self._accepts(text, lang) or U.is_affirmative(text, lang):
+                self._escalate(sess, "human_requested", "normal",
+                               ["Retailer accepted a call from a person after an abusive turn."],
+                               callback_owner="human")
+                return self._end(sess, "ESCALATED", "abuse_handoff", moves + ["escalate", "close"])
+            if U.is_negative(text) or U.is_refusal(text) or U.is_done(text):
+                return self._end(sess, "ESCALATED", "closing", moves + ["close"])
+            sess.pending = p.data.get("previous")
+            return None
         if k == "intent_confirm":
             return self._on_intent_confirm(sess, text, moves)
         if k == "repeat_all":
@@ -799,7 +1049,7 @@ class DialogueEngine:
             if U.mentions_call(text):
                 # S6: "stock bhara hai, 10 din baad call karna": the time is already given, so it is booked at once,
                 # over offering a callback and asking "when?" again.
-                when = resolve_callback_time(text, self.clock(), self.s.calling_hours, self._window_start(sess))
+                when = self._resolve_when(sess, text)
                 if when.when is not None:
                     return self._book_callback(sess, text, when, "stocked up", moves + ["acknowledge"])
             return self._ask(sess, "callback_offer", "stock_noted", {}, moves + ["acknowledge"],
@@ -944,6 +1194,15 @@ class DialogueEngine:
         lang = sess.language
         q = parse_quantity(text)
         named = self._has_order_line(sess, text)
+        p = sess.pending
+        if p is not None and p.prompt_key in ("what_to_change", "what_to_change_2") and sess.cart.lines \
+                and not named and q.value is None:
+            # E24: "kya badalna hai?" after a "no" at the read-back. "Kuch nahi, mat karo" / "rehne do" / "cancel"
+            # means do not place the order; a bare "kuch nahi" (nothing to change? or nothing at all?) is asked once.
+            if U.wants_drop_order(text) or U.wants_cancel_order(text):
+                return self._drop_order(sess, text, moves)
+            if U.says_nothing_else(text) or U.is_refusal(text) or U.is_done(text):
+                return self._ask(sess, "cancel_check", "cancel_check", {}, moves + ["clarify"])
         if (U.is_done(text) or U.rest_later(text)) and not named and q.value is None:
             sess.pending = None
             if not sess.cart.lines:
@@ -1166,14 +1425,14 @@ class DialogueEngine:
             if focus is not None:
                 return self._availability_answer(sess, focus, moves)
         if U.is_busy(text) and not named:
-            when = resolve_callback_time(text, self.clock(), self.s.calling_hours, self._window_start(sess))
+            when = self._resolve_when(sess, text)
             if when.when is not None:
                 return self._book_callback(sess, text, when, "busy", moves)
             return self._ask(sess, "callback_time", "busy", {}, moves + ["schedule_callback"],
                              data={"reason": "busy"})
         if U.mentions_call(text) and not named:
             # "Kal 11 baje call karna": a callback request with a time, also without a busy word (S6).
-            when = resolve_callback_time(text, self.clock(), self.s.calling_hours, self._window_start(sess))
+            when = self._resolve_when(sess, text)
             if when.when is not None:
                 return self._book_callback(sess, text, when, "retailer request", moves)
         if U.is_refusal(text) and not named:
@@ -1565,8 +1824,16 @@ class DialogueEngine:
                 # I4: no box/case conversion exists; the number of boxes is kept in case the retailer then says how
                 # many pieces a box holds ("ek box mein 12": E-13).
                 boxes = int(q.mentions[-1]) if q.mentions and q.mentions[-1].denominator == 1 else None
-                return self._ask(sess, "quantity", "ask_unit", names, moves + ["clarify"],
-                                 data={"sku": sku, "boxes": boxes, "source": source})
+                if boxes is not None and sess.proposed.get(sku) == boxes:
+                    # "12 box" right after "12 पीस भेज दूँ?": the retailer is repeating the agent's number with the
+                    # wrong unit word; it is checked once as pieces, never multiplied by a guessed box size.
+                    return self._ask(sess, "box_total", "unit_proposed_check", {**names, "qty": boxes},
+                                     moves + ["clarify"], data={"sku": sku, "qty": boxes})
+                # Repeated box words for the same product get a varied line with examples, never the same question.
+                n = sess.clarify_counts.get(f"unit:{sku}", 0) + 1
+                sess.clarify_counts[f"unit:{sku}"] = n
+                return self._ask(sess, "quantity", "ask_unit" if n == 1 else "ask_unit_2", names,
+                                 moves + ["clarify"], data={"sku": sku, "boxes": boxes, "source": source})
             if q.reason in ("HOMOPHONE", "RANGE") and q.alternatives:
                 # A confusable number ("pandrah/pachaas") or a range ("das-barah") is asked as a two-option
                 # question; a single candidate is asked back on its own ("20 bola?").
@@ -1605,7 +1872,7 @@ class DialogueEngine:
             or self._apply(sess, sku, q.value, action, source, text, moves)
 
     def _apply(self, sess: Session, sku: str, qty: int, action: str, source: str, text: str,
-               moves: list[str], stated: bool | None = None) -> Reply:
+               moves: list[str], stated: bool | None = None, sanity_confirmed: bool = False) -> Reply:
         """Apply one cart change and say the outcome (stock limit, sanity re-confirmation or confirmation).
 
         Args:
@@ -1617,13 +1884,14 @@ class DialogueEngine:
             text: The utterance behind the change (audit trail).
             moves: Moves taken so far this turn.
             stated: True when the number is the retailer's own (a counter quantity to an offer); see ``Cart.apply``.
+            sanity_confirmed: True when the retailer has just confirmed a quantity above the sanity limit.
 
         Returns:
             The implicit confirmation; a stock-limited offer (I2, with a DemandGap record); a sanity re-confirmation
             (I5); the out-of-stock path; or a quantity question.
         """
         existed = sku in sess.cart.lines
-        r = sess.cart.apply(sku, qty, action, source, text, stated=stated)
+        r = sess.cart.apply(sku, qty, action, source, text, stated=stated, sanity_confirmed=sanity_confirmed)
         names = self._names(sess, sku)
         if r.code == "OK":
             return self._line_ok(sess, sku, r.data["quantity"], moves, changed=existed)
@@ -1631,16 +1899,19 @@ class DialogueEngine:
             self._record("DemandGap", sess, DemandGap(retailer_id=sess.retailer_id, call_id=sess.call_id, sku_id=sku,
                                                        requested_qty=r.data["requested"], reason="STOCK_LIMIT",
                                                        distributor_id=sess.cart.distributor_id))
-            return self._ask(sess, "offer", "stock_limit", {**names, "available": r.data["available"]},
-                             moves + ["offer_alternative"], data={"sku": sku, "qty": r.data["available"],
-                                                                  "kind": "stock_limit", "source": source})
+            # Decision: say how many are in stock and ask how many, over proposing the whole remaining stock,
+            # because "only 65 left, send 65?" pushes the retailer to empty the distributor's shelf (I2).
+            return self._ask(sess, "quantity", "stock_limit", {**names, "available": r.data["available"]},
+                             moves + ["ask_quantity"], data={"sku": sku, "max": r.data["available"],
+                                                             "source": source})
         if r.code == "SANITY_CONFIRM":
-            return self._sanity_question(sess, sku, r.data["quantity"], moves)
+            return self._sanity_question(sess, sku, r.data["quantity"], moves, limit=r.data.get("limit"))
         if r.code == "OUT_OF_STOCK":
             return self._out_of_stock(sess, sku, text, moves)
         return self._ask(sess, "quantity", "ask_quantity", names, moves + ["ask_quantity"], data={"sku": sku})
 
-    def _sanity_question(self, sess: Session, sku: str, qty: int, moves: list[str]) -> Reply:
+    def _sanity_question(self, sess: Session, sku: str, qty: int, moves: list[str],
+                         limit: float | None = None) -> Reply:
         """Re-confirm a stated quantity above the sanity limit (I5, D19), with the usual quantity when there is one.
 
         Args:
@@ -1648,13 +1919,22 @@ class DialogueEngine:
             sku: The line's SKU (held as PENDING in the cart).
             qty: The stated quantity.
             moves: Moves taken so far this turn.
+            limit: The sanity limit; when dropping trailing zeros gives a number within it ("15000" -> "15"), that
+                number is offered as the likely meaning.
 
         Returns:
-            "{qty} bola, sahi hai? Aamtaur par aap {usual} lete hain." or, for a product never bought, "{qty} bola,
-            sahi hai?" (pending ``sanity``).
+            "{qty}? Aap aamtaur par {usual} lete hain, {guess} kehna tha?", "{qty} {unit}? ... sahi hai?" or, for a
+            product never bought, "{qty} bola, sahi hai?" (pending ``sanity``).
         """
         usual = self._last_qty(sess, sku)
         names = self._names(sess, sku)
+        guess = qty
+        while limit is not None and guess > limit and guess % 10 == 0:
+            guess //= 10
+        if usual is not None and limit is not None and guess != qty and 0 < guess <= limit:
+            return self._ask(sess, "sanity", "sanity_confirm_guess", {**names, "qty": qty, "usual": usual,
+                                                                      "guess": guess},
+                             moves + ["clarify"], data={"sku": sku, "qty": qty, "guess": guess})
         if usual is None:
             return self._ask(sess, "sanity", "sanity_confirm_new", {**names, "qty": qty}, moves + ["clarify"],
                              data={"sku": sku, "qty": qty})
@@ -1764,10 +2044,12 @@ class DialogueEngine:
         res = resolve_sku(self.repo, text, sess.retailer_id, sess.context_sku)
         sku = res.sku
         if sku is None and res.candidates:
-            # "yeh serum" refers to the product just discussed, or the one matching line in the cart.
+            # "yeh serum" refers to the product just discussed, or the one matching line in the cart. Decision: no
+            # guess beyond that, because a brand-wide question ("Parachute naya kya?") should get no price line for
+            # an arbitrary pack (live call).
             in_cart = [k for k in res.candidates if k in sess.cart.lines]
             sku = sess.context_sku if sess.context_sku in res.candidates else \
-                (in_cart[0] if len(in_cart) == 1 else res.candidates[0])
+                (in_cart[0] if len(in_cart) == 1 else None)
         self._escalate(sess, "unanswerable_query", "low", [f"Product question beyond catalogue data: {text}"])
         if sku is None:
             return self._reprompt(sess, moves + ["answer_question"], prefix="unanswerable")
@@ -1804,10 +2086,26 @@ class DialogueEngine:
         lang = sess.language
         q = parse_quantity(text)
         other = resolve_sku(self.repo, text, sess.retailer_id)
+        # A clause that keeps a cart line as it is ("Livon 23 theek hai, but ...") is set aside: numbers anchored to a
+        # product bind to that product, and the rest of the turn answers the offer.
+        rest, kept = self._drop_kept_clauses(sess, text, sku)
+        if kept:
+            if not rest.strip():
+                k0 = kept[0]
+                return self._reprompt(sess, moves + ["acknowledge"], prefix="kept_line",
+                                      prefix_values={**self._names(sess, k0), "qty": sess.cart.lines[k0].quantity})
+            text, q, other = rest, parse_quantity(rest), resolve_sku(self.repo, rest, sess.retailer_id)
+        pair = replacement_pair(text)
+        if pair is not None and (other.status not in ("RESOLVED", "AMBIGUOUS", "MEASURE")
+                                 or sku in (other.candidates or (other.sku,))):
+            return self._replace_at_offer(sess, text, pair, moves)
         if other.status in ("RESOLVED", "AMBIGUOUS", "MEASURE") and sku not in (other.candidates or (other.sku,)):
             # The retailer named another product (or a family the offered SKU is not in): they moved on, and a
-            # number in the same words belongs to that product, never to the offer (CS12).
-            sess.pending = None
+            # number in the same words belongs to that product, never to the offer (CS12). A question about another
+            # product with no number ("Parachute naya kya la rahe hain?") keeps the offer open, so the answer can
+            # re-ask it instead of the generic "what should I send?".
+            if not (U.is_question(text) and q.value is None):
+                sess.pending = None
             return None
         if (U.asks_price(text) or U.is_price_objection(text)) and q.value is None:
             offer_qty = p.data.get("qty")
@@ -1871,7 +2169,7 @@ class DialogueEngine:
             return self._order_line(sess, text, sku=previous, moves=moves + ["back_off"])
         qty: int | None = None
         if q.value is not None and not q.needs_clarification and not refused and not U.states_shelf_count(text) \
-                and not U.is_past_claim(text):
+                and not U.is_past_claim(text) and not U.asks_why(text):
             qty = q.value  # a counter quantity is an answer: "nahi, sirf 5" (E-21)
         elif q.reason == "MEASURE_ONLY" and q.measures and not refused:
             qty = self._units_for_volume(sku, text)
@@ -1910,8 +2208,8 @@ class DialogueEngine:
             sess.pending = None
             self._offer_outcome(sess, sku, kind, "declined")
             sess.declined.add(sku)
-            if sess.cart.lines and U.is_refusal(text) and U.mentions_call(text) and resolve_callback_time(
-                    text, self.clock(), self.s.calling_hours, self._window_start(sess)).when is not None:
+            if sess.cart.lines and U.is_refusal(text) and U.mentions_call(text) and self._resolve_when(
+                    sess, text).when is not None:
                 # S6: "nahi, kuch nahi chahiye, Monday ko phone karna" with a line already taken: nothing is placed,
                 # the lines stay a draft and the callback at the stated time offers them back (as at the read-back).
                 return self._confirm_later(sess, text, moves + ["back_off"])
@@ -1934,6 +2232,138 @@ class DialogueEngine:
         if self._other_intent(text) or U.is_question(text):
             return None
         return self._unclear(sess)
+
+    def _drop_kept_clauses(self, sess: Session, text: str, offer_sku: str) -> tuple[str, list[str]]:
+        """Split off clauses that keep a cart line unchanged ("Livon serum 23 theek hai") while an offer is open.
+
+        A clause is kept-and-dropped when it names a product already in the cart (not the offered one), says a
+        keep word ("theek", "sahi", "ok", "wahi") and carries no number or exactly that line's quantity.
+
+        Args:
+            sess: The call.
+            text: The retailer's words.
+            offer_sku: The offered SKU.
+
+        Returns:
+            ``(rest, kept_skus)``: the remaining words (the whole text when nothing was dropped) and the cart SKUs
+            whose lines were confirmed unchanged.
+        """
+        parts = re.split(r"\s*(?:[,;।.!]|(?<!\S)(?:but|lekin|par|magar|लेकिन|पर|मगर|बट)(?!\S))\s*", text)
+        if len(parts) == 1 and not U.says_keep(text):
+            return text, []
+        rest, kept = [], []
+        for part in parts:
+            res = resolve_sku(self.repo, part, sess.retailer_id) if part.strip() else None
+            sku = res.sku if res is not None and res.status == "RESOLVED" else None
+            if res is not None and res.status == "AMBIGUOUS":
+                in_cart = [c for c in res.candidates if c in sess.cart.lines]
+                sku = in_cart[0] if len(in_cart) == 1 else None  # "Livon 23" = the Livon already in the order
+            line = sess.cart.lines.get(sku) if sku else None
+            nums = parse_quantity(part).mentions
+            if line is not None and sku != offer_sku and U.says_keep(part) and all(n == line.quantity for n in nums):
+                kept.append(sku)
+                continue
+            rest.append(part)
+        return (" ".join(p for p in rest if p.strip()), kept) if kept else (text, [])
+
+    def _replacement(self, sess: Session, text: str, moves: list[str]) -> Reply | None:
+        """"5 nahi 15000 bhej do", "6 ki jagah 3": a quantity correction in any phase after the opening (S4).
+
+        Decision: a replacement phrase is routed by code before the pending question, over leaving it to each
+        handler, because several handlers read the "nahi" in "5 nahi 15000" as a refusal (live call R007).
+        Target: the open offer; else the cart line holding the replaced number; else the product the agent last
+        proposed with that number (the purpose offer). A turn naming a product is left to the order-line path.
+
+        Args:
+            sess: The call.
+            text: The retailer's words.
+            moves: Moves taken so far this turn.
+
+        Returns:
+            The corrected line (sanity and stock rules apply), or None when the turn is not a correction.
+        """
+        pk = sess.pending.kind if sess.pending else None
+        if sess.phase == "OPENING" or pk not in (None, "offer", "order", "more", "callback_offer"):
+            return None
+        pair = replacement_pair(text)
+        if pair is None or resolve_sku(self.repo, text, sess.retailer_id).status in ("RESOLVED", "AMBIGUOUS"):
+            return None
+        if pk == "offer":
+            return self._replace_at_offer(sess, text, pair, moves)
+        old, new = pair
+        line = self._latest_line_with(sess, old)
+        target = line or (sess.purpose_sku if sess.purpose_qty == old else None) or sess.context_sku
+        if target is None:
+            return None
+        sess.pending = None
+        sess.declined.discard(target)
+        sess.context_sku, sess.phase = target, "ORDER_CAPTURE"
+        return self._apply(sess, target, new, "set", "retailer", text, moves, stated=True)
+
+    @staticmethod
+    def _latest_line_with(sess: Session, qty: int, exclude: str | None = None) -> str | None:
+        """The cart line a bare "X nahi Y" correction refers to: the most recent line holding quantity ``X``.
+
+        Decision: the line in focus (the one just captured or changed), else the most recently added line, over the
+        first line found, because a retailer correcting "10 nahi, 15" means the line just spoken about; the first-found
+        rule changed an older line when two lines held 10 (sample call R059, S4).
+
+        Args:
+            sess: The call.
+            qty: The quantity being replaced.
+            exclude: A SKU to skip (the open offer's product).
+
+        Returns:
+            The SKU id, or None when no cart line holds ``qty``.
+        """
+        matches = [k for k, ln in sess.cart.lines.items() if ln.quantity == qty and k != exclude]
+        if not matches:
+            return None
+        return sess.context_sku if sess.context_sku in matches else matches[-1]
+
+    def _replace_at_offer(self, sess: Session, text: str, pair: tuple[int, int], moves: list[str]) -> Reply:
+        """"6 mat bhejo, 3 bhejo" / "6 ki jagah 3" while an offer is open: a correction, never a refusal (S4).
+
+        Routing by the replaced number: the offered quantity -> the offer is taken at the new number; a cart line's
+        quantity (and not the offer's) -> that line changes; both -> one two-option question; neither -> the offered
+        product (the turn names no other product).
+
+        Args:
+            sess: The call; ``sess.pending`` is the offer.
+            text: The retailer's words.
+            pair: ``(old, new)`` from ``replacement_pair``.
+            moves: Moves taken so far this turn.
+
+        Returns:
+            The captured or changed line (sanity and stock rules apply to the retailer's new number), or the question.
+        """
+        p = sess.pending
+        assert p is not None
+        sku, kind, source = p.data["sku"], p.data["kind"], p.data.get("source", "recommendation")
+        old, new = pair
+        latest = self._latest_line_with(sess, old, exclude=sku)
+        lines = [latest] if latest else []
+        if lines and old == p.data.get("qty"):
+            cands = [sku, lines[0]]
+            opts = [self.repo.product(k).display_name for k in cands]
+            return self._ask(sess, "choose_sku", "number_which",
+                             {"qty": new, "options": self._join_options(sess, opts)}, moves + ["clarify"],
+                             data={"candidates": cands, "qty_text": str(new), "offer_kind": kind})
+        if lines:
+            sess.pending = None
+            self._offer_outcome(sess, sku, kind, "declined")
+            sess.declined.add(sku)
+            sess.context_sku, sess.phase = lines[0], "ORDER_CAPTURE"
+            return self._apply(sess, lines[0], new, "set", "retailer", text, moves + ["back_off"])
+        sess.pending = None
+        if kind in ("cross_sell", "upsell"):
+            sess.cross_sell_accepted += 1
+        self._offer_outcome(sess, sku, kind, "accepted")
+        reply = self._stock_full_check(sess, sku, new, "set", source, text, moves) \
+            or self._apply(sess, sku, new, "set", source, text, moves, stated=True)
+        if kind in ("replenishment", "cross_sell") and reply.text and sess.pending and sess.pending.kind == "more":
+            return self._continue_after_offer(sess, reply, kind)
+        return reply
 
     @staticmethod
     def _not_an_offer_answer(text: str, kind: str) -> bool:
@@ -2187,10 +2617,12 @@ class DialogueEngine:
         named = self._has_order_line(sess, text)
         if U.wants_cancel_order(text) and self._removal_target(sess, text) is None:
             return self._cancel_order(sess, text, moves)
+        if U.wants_drop_order(text) and not named and q.value is None and not U.wants_later_call(text):
+            return self._drop_order(sess, text, moves)  # "mat bhejo" / "mat karo" to "confirm kar doon?"
         if (U.defers(text) or U.is_busy(text)) and not named and q.value is None:
             return self._confirm_later(sess, text, moves)
         if U.mentions_call(text) and not named:
-            when = resolve_callback_time(text, self.clock(), self.s.calling_hours, self._window_start(sess))
+            when = self._resolve_when(sess, text)
             if when.when is not None:
                 return self._confirm_later(sess, text, moves)
         changing = U.has_change_words(text) or named or U.wants_removal(text) \
@@ -2351,17 +2783,363 @@ class DialogueEngine:
         Returns:
             "OK, I won't confirm now; I'll call {when} to confirm" and the close. REQ: CS17, I6.
         """
-        when = resolve_callback_time(text, self.clock(), self.s.calling_hours, self._window_start(sess))
+        when = self._resolve_when(sess, text)
         if when.when is None or when.note == "any_time":
             when = self._default_callback(sess)
         task = CallbackTask(retailer_id=sess.retailer_id, call_id=sess.call_id, due_at=when.when.isoformat(),
                             reason="confirm_later", requested_text=text, adjusted_into_hours=when.adjusted,
                             resume_call_id=sess.call_id)
-        self._record("CallbackTask", sess, task)
+        flags = ["requested_outside_calling_hours"] if getattr(when, "outside_hours", False) else []
+        # Same audit rule as _book_callback: a requested hour outside 09:00-21:00 is kept and flagged (ADR 0024).
+        self.repo.add_record("CallbackTask", {**task.model_dump(), "audit_flags": flags},
+                             retailer_id=sess.retailer_id, call_id=sess.call_id)
         rep = self._end(sess, "CALLBACK_SCHEDULED", "confirm_later", moves + ["schedule_callback", "close"],
                         values={"when": self._spoken_when(sess, when.when)})
         rep.events.append({"tool": "schedule_callback", "due_at": task.due_at, "reason": "confirm_later"})
         return rep
+
+    # ================================================================== opt-outs, side remarks and data answers
+    def _record_dnc(self, sess: Session, text: str, reason: str, moves: list[str]) -> Reply:
+        """Record a do-not-call request and close the call (CS16, C-3).
+
+        Args:
+            sess: The call.
+            text: The retailer's words (stored on the record).
+            reason: Why it was recorded ("retailer asked", "confirmed opt-out", ...).
+            moves: Moves taken so far this turn.
+
+        Returns:
+            The acknowledgement (``end=True``).
+        """
+        self._record("DNCUpdate", sess, DNCUpdate(retailer_id=sess.retailer_id, call_id=sess.call_id, reason=reason,
+                                                   utterance=text, created_at=self.clock().isoformat()))
+        return self._end(sess, "DNC", "dnc_ack", moves + ["back_off"])
+
+    def _not_now(self, sess: Session, text: str, moves: list[str]) -> Reply:
+        """"Abhi mat karo ... kal 2 baje call karna": a callback at the time asked, else a time question; never DNC.
+
+        Args:
+            sess: The call.
+            text: The retailer's words.
+            moves: Moves taken so far this turn.
+
+        Returns:
+            The booking and close (an open cart stays a draft offered back on that call), or "when shall I call?".
+            REQ: C-1, CS02, S6.
+        """
+        when = self._resolve_when(sess, text)
+        if when.when is not None and when.note != "any_time":
+            if sess.cart.lines and sess.cart.status == "OPEN":
+                return self._confirm_later(sess, text, moves + ["back_off"])
+            return self._book_callback(sess, text, when, "retailer request", moves + ["back_off"])
+        return self._ask(sess, "callback_time", "busy", {}, moves + ["back_off", "schedule_callback"],
+                         data={"reason": "not now"})
+
+    def _opt_out_candidate(self, sess: Session, text: str, moves: list[str]) -> Reply:
+        """An opt-out that is not unambiguous ("call mat karo", "calls nahi chahiye"): adjudicate, else ask.
+
+        Decision: the LLM's structured understanding decides between "never call" and "call later" when available,
+        over recording at once, because live calls showed "not now" phrased as "call mat karo"; with no LLM, or a
+        low-confidence answer, a two-option question ("no calls at all, or another time?") settles it.
+
+        Args:
+            sess: The call.
+            text: The retailer's words.
+            moves: Moves taken so far this turn.
+
+        Returns:
+            The callback flow, the recorded opt-out (adjudicated), or the two-option question.
+        """
+        acts = self._adjudicate(sess, text)
+        types = {a["type"] for a in acts or []}
+        if types & {"callback", "not_now"}:
+            return self._not_now(sess, text, moves)
+        if "do_not_call" in types:
+            return self._record_dnc(sess, text, "retailer asked (understanding check)", moves)
+        return self._ask(sess, "dnc_confirm", "dnc_confirm", {}, moves + ["clarify"], data={"previous": sess.pending})
+
+    def _adjudicate(self, sess: Session, text: str) -> list[dict[str, Any]] | None:
+        """Structured LLM understanding of a high-stakes or ambiguous turn, validated by code (docs/adr/0023).
+
+        The model returns ``{"acts": [...], "confidence": c}`` through the ordinary hedged chain (no tools). Code then
+        keeps only known act types, drops a quantity that is not in the retailer's own words and a SKU the resolver
+        does not find in them, and ignores the whole answer below ``llm.adjudication_min_confidence``.
+
+        Args:
+            sess: The call.
+            text: The retailer's words.
+
+        Returns:
+            The validated acts, or None (no LLM, adjudication off, failure, invalid JSON or low confidence).
+        """
+        if self.llm is None or not self.s.llm.adjudicate:
+            return None
+        question = next((t["text"] for t in reversed(sess.turns) if t["role"] == "agent"), "")
+        try:
+            res = self.llm.chat(understanding_prompt(self, sess, question), [{"role": "user", "content": text}], [])
+        except Exception:  # noqa: BLE001 - a failed check falls back to the rules' question
+            return None
+        data = parse_json_reply(res.text) if res is not None else None
+        if not data:
+            return None
+        try:
+            confidence = float(data.get("confidence") or 0)
+        except (TypeError, ValueError):
+            return None
+        if confidence < self.s.llm.adjudication_min_confidence:
+            return None
+        said = {int(m) for m in parse_quantity(text).mentions if m.denominator == 1}
+        resolved = resolve_sku(self.repo, text, sess.retailer_id)
+        acts = []
+        for act in data.get("acts") or []:
+            if not isinstance(act, dict) or act.get("type") not in UNDERSTANDING_ACTS:
+                continue
+            qty = act.get("qty")
+            qty = qty if isinstance(qty, int) and qty in said else None
+            sku = act.get("sku") if resolved.status == "RESOLVED" and act.get("sku") == resolved.sku else None
+            acts.append({**act, "qty": qty, "sku": sku})
+        return acts or None
+
+    def _abuse(self, sess: Session, moves: list[str]) -> Reply:
+        """Abuse (E39): apologise, offer a person, log the escalation; a repeat closes the call politely.
+
+        Decision: one sincere apology and an offer of a person, over hanging up at the first insult, because an
+        angry retailer is often reacting to a real mistake; the agent never argues, and a second insult ends the call.
+
+        Args:
+            sess: The call.
+            moves: Moves taken so far this turn.
+
+        Returns:
+            The apology with the offer (pending ``abuse_offer``), or the polite close.
+        """
+        sess.abuse_count += 1
+        if sess.abuse_count > 1:
+            return self._end(sess, "ESCALATED", "abuse_close", moves + ["close"])
+        self._escalate(sess, "abuse", "high", ["Retailer was abusive; the agent apologised and offered a person."])
+        return self._ask(sess, "abuse_offer", "abuse_apology", {}, moves + ["handle_objection", "escalate"],
+                         data={"previous": sess.pending})
+
+    def _answer_then_ask(self, sess: Session, answer: str, moves: list[str]) -> Reply:
+        """Say an answer line, then the open question again (the purpose line without its opening "thank you!").
+
+        Args:
+            sess: The call.
+            answer: The answer text (already rendered).
+            moves: Moves for this turn.
+
+        Returns:
+            The combined reply.
+        """
+        rep = self._reprompt(sess, moves)
+        ask = rep.text
+        if sess.pending is not None and sess.pending.prompt_key in ("purpose", "purpose_generic") \
+                and "!" in ask[:20]:
+            ask = ask.split("!", 1)[1].strip()
+        return Reply(f"{answer} {ask}".strip(), rep.phase, rep.language, rep.moves, rep.events)
+
+    def _side_remark(self, sess: Session, text: str, key: str, moves: list[str]) -> Reply:
+        """A personal remark or an off-topic request: one kind line, then the open question again.
+
+        The line comes from the LLM when available (checked by the output rails), else from the template.
+
+        Args:
+            sess: The call.
+            text: The retailer's words.
+            key: ``personal_ack`` or ``off_topic`` (template fallback and the instruction to the LLM).
+            moves: Moves taken so far this turn.
+
+        Returns:
+            The line and the re-asked question.
+        """
+        return self._answer_then_ask(sess, self._llm_line(sess, text, key) or self._say(sess, key), moves)
+
+    def _llm_line(self, sess: Session, text: str, key: str) -> str | None:
+        """One short LLM sentence for a side remark, or None (no LLM, failure, or blocked by a rail).
+
+        Args:
+            sess: The call.
+            text: The retailer's words.
+            key: ``personal_ack`` (empathy) or ``off_topic`` (polite refusal).
+
+        Returns:
+            The sentence, or None.
+        """
+        if self.llm is None:
+            return None
+        from telecaller.dialogue.prompts import system_prompt
+
+        task = ("Reply with ONE short, kind sentence about what the retailer shared. No question, no products."
+                if key == "personal_ack" else
+                "Reply with ONE short, polite sentence saying you can only help with Marico orders. No question.")
+        try:
+            res = self.llm.chat(system_prompt(self, sess) + "\n" + task, [{"role": "user", "content": text}], [])
+        except Exception:  # noqa: BLE001 - the template line is used instead
+            return None
+        line = (res.text or "").strip() if res is not None else ""
+        ok, _ = check_reply(line, self._allowed_facts(sess, text), had_state_change=False)
+        return line if ok and len(line.split()) <= 20 and "?" not in line else None
+
+    def _frustrated(self, sess: Session, moves: list[str]) -> Reply:
+        """"Tum samajh nahi rahe ho": a short apology, the cart in one line, and "what should I fix?".
+
+        Args:
+            sess: The call.
+            moves: Moves taken so far this turn.
+
+        Returns:
+            The apology with the restated cart (pending ``more``), or with "what should I send?" when it is empty.
+        """
+        sess.unclear_streak = 0
+        lines = [self._say(sess, "readback_line", **self._names(sess, k), qty=ln.quantity)
+                 for k, ln in sorted(sess.cart.lines.items())]
+        if not lines:
+            rep = self._ask(sess, "order", "frustration_empty", {}, moves + ["acknowledge", "clarify"])
+            sess.pending.prompt_key = "ask_order"
+            return rep
+        rep = self._ask(sess, "more", "frustration", {"lines": ", ".join(lines)}, moves + ["acknowledge", "clarify"])
+        sess.pending.prompt_key, sess.pending.prompt_values = "what_to_change_2", {}
+        return rep
+
+    def _data_question(self, sess: Session, text: str, moves: list[str]) -> Reply | None:
+        """Questions the database answers, and off-topic requests; a question never changes the cart.
+
+        Order: "why this many / why this product?" (recommender explanations); "what did I order last time?"
+        (history, after identity: CS15); "what do you have?" (in-stock catalogue, due items first); off-topic.
+
+        Args:
+            sess: The call.
+            text: The retailer's words.
+            moves: Moves taken so far this turn.
+
+        Returns:
+            The answer followed by the open question, or None when the turn is not such a question.
+        """
+        if sess.phase == "OPENING":
+            return None
+        if U.asks_why(text) and not U.asks_price(text) and not U.is_price_objection(text):
+            out = self._why(sess, text, moves)
+            if out is not None:
+                return out
+        if self._has_order_line(sess, text):
+            return None
+        if U.asks_last_orders(text) and not U.wants_repeat_all(text):
+            return self._last_orders(sess, moves)
+        if U.asks_catalog(text) and not re.search(r"naya|new|नया", U.fold(text)):
+            return self._catalog(sess, text, moves)
+        if U.is_off_topic(text) and not U.asks_price(text):
+            return self._side_remark(sess, text, "off_topic", moves + ["back_off"])
+        return None
+
+    def _why(self, sess: Session, text: str, moves: list[str]) -> Reply | None:
+        """Explain a quantity or a product from the recommender's real inputs, then re-ask the open question.
+
+        The SKU is the one named, else the one whose offered or ordered quantity the retailer quoted ("23 kyon?"),
+        else the open offer, else the product in focus.
+
+        Args:
+            sess: The call.
+            text: The why-question.
+            moves: Moves taken so far this turn.
+
+        Returns:
+            The explanation and the re-asked question, or None when there is nothing to explain.
+            REQ: FR-05, FR-06.
+        """
+        p = sess.pending
+        offer_sku = p.data.get("sku") if p is not None and p.kind == "offer" else None
+        offer_qty = p.data.get("qty") if offer_sku else None
+        q = parse_quantity(text)
+        res = resolve_sku(self.repo, text, sess.retailer_id)
+        sku = res.sku if res.status == "RESOLVED" else None
+        if sku is None and q.value is not None:
+            sku = offer_sku if q.value == offer_qty else next(
+                (k for k, ln in sess.cart.lines.items() if ln.quantity == q.value), None)
+        sku = sku or offer_sku or sess.context_sku or next(reversed(sess.cart.lines), None)
+        if sku is None:
+            return None
+        names = self._names(sess, sku)
+        line = sess.cart.lines.get(sku)
+        parts: list[str] = []
+        if U.why_target(text) == "qty":
+            shown = offer_qty if sku == offer_sku and offer_qty else (line.quantity if line else None)
+            info = recommender.explain_quantity(self.repo, sess.retailer_id, sku, self.s.business, sess.call_id)
+            if line is not None and sku != offer_sku and line.source == "retailer":
+                parts.append(self._say(sess, "why_qty_yours", qty=line.quantity))
+            elif info is not None and (shown is None or shown == info["suggested"]):
+                key = "why_qty_stock" if info["est_on_hand"] > 0 else "why_qty"
+                parts.append(self._say(sess, key, last=info["last"], days=info["days"], avg=info["avg"],
+                                       horizon=info["horizon_days"], on_hand=info["est_on_hand"],
+                                       qty=shown or info["suggested"]))
+                if info["capped"]:
+                    parts.append(self._say(sess, "why_qty_capped"))
+        if not parts:
+            why = recommender.explain_product(self.repo, sess.retailer_id, sku, self.s.business, sess.call_id)
+            if why is not None:
+                parts.append(self._say(sess, f"why_{why['reason']}", **names, brand=self.repo.product(sku).brand,
+                                       days=why["days"] or ""))
+            elif U.why_target(text) == "qty":
+                parts.append(self._say(sess, "why_qty_none"))
+        if not parts:
+            return None
+        return self._answer_then_ask(sess, " ".join(parts), moves + ["answer_question"])
+
+    def _catalog(self, sess: Session, text: str, moves: list[str]) -> Reply:
+        """"Kya-kya hai?": up to four in-stock products, personalised (due items first, then preferred brands).
+
+        Args:
+            sess: The call.
+            text: The question ("kuch khane wala?" limits it to food).
+            moves: Moves taken so far this turn.
+
+        Returns:
+            The list and "shall I send any of these?", or "nothing like that in stock".
+        """
+        food = U.catalog_filter(text) == "food"
+        due = [c["sku"] for c in recommender.replenishment_candidates(self.repo, sess.retailer_id, self.s.business,
+                                                                     sess.call_id)]
+        pref = set(self.repo.preference(sess.retailer_id).preferred_brands)
+        others = [p.sku_id for p in sorted(self.repo.products(), key=lambda p: (p.brand not in pref, p.sku_id))]
+        items: list[str] = []
+        for sku in dict.fromkeys(due + others):
+            if food and self.repo.product(sku).category not in FOOD_CATEGORIES:
+                continue
+            if sku in sess.cart.lines or sess.cart.available(sku) <= 0:
+                continue
+            items.append(sku)
+            if len(items) == MAX_SPOKEN_ITEMS:
+                break
+        if sess.phase == "PURPOSE":
+            sess.phase = "ORDER_CAPTURE"
+        if not items:
+            return self._reprompt(sess, moves + ["answer_question"], prefix="catalog_none")
+        names = ", ".join(self.repo.product(k).display_name for k in items)
+        return self._ask(sess, "order", "catalog_answer", {"items": names}, moves + ["answer_question"])
+
+    def _last_orders(self, sess: Session, moves: list[str]) -> Reply:
+        """"Maine pichhli baar kya liya tha?": up to three recent SKUs with dates, newest first, then the question.
+
+        Only reached after identity is verified (``_data_question`` skips the opening), so no history is disclosed
+        to an unverified person (CS15).
+
+        Args:
+            sess: The call.
+            moves: Moves taken so far this turn.
+
+        Returns:
+            The recent orders and the re-asked open question.
+        """
+        states = sorted(sku_states(self.repo, sess.retailer_id), key=lambda st: (st.record.order_date, st.sku_id),
+                        reverse=True)[:3]
+        items = [self._say(sess, "last_order_item", date=st.record.order_date.strftime("%-d %B"),
+                           name=self.repo.product(st.sku_id).display_name, qty=st.record.last_qty) for st in states]
+        if sess.pending is None or sess.pending.kind in ("order", "more", "callback_offer"):
+            # Decision: a short "any of these again?" after the history, over re-asking the open question, because
+            # the open question was often the whole catalogue list (live call R007: two lists in one reply).
+            return self._ask(sess, "order", "last_orders_q", {"items": "; ".join(items)},
+                             moves + ["answer_question"])
+        return self._answer_then_ask(sess, self._say(sess, "last_orders", items="; ".join(items)),
+                                     moves + ["answer_question"])
 
     # ================================================================== callbacks, refusals, complaints
     def _refusal(self, sess: Session, moves: list[str], text: str = "") -> Reply:
@@ -2385,7 +3163,7 @@ class DialogueEngine:
         # A call whose main event was a logged complaint keeps that outcome (end_call enum: COMPLAINT_LOGGED).
         sess.outcome = "COMPLAINT_LOGGED" if sess.complaint_logged else "NOT_INTERESTED"
         sess.phase, sess.refused = "NOT_INTERESTED", True
-        when = resolve_callback_time(text, self.clock(), self.s.calling_hours, self._window_start(sess)) \
+        when = self._resolve_when(sess, text) \
             if text else None
         if when is not None and when.when is not None and when.note != "any_time":
             sess.callback_offered = True
@@ -2424,7 +3202,7 @@ class DialogueEngine:
                 return self._confirm_intent_after_refusal(sess, text, moves)
             sess.pending = None
             return None
-        when = resolve_callback_time(text, self.clock(), self.s.calling_hours, self._window_start(sess))
+        when = self._resolve_when(sess, text)
         if when.when is not None and when.note != "any_time":
             return self._book_callback(sess, text, when, reason, moves)
         proposed = p.data.get("proposed")
@@ -2445,6 +3223,10 @@ class DialogueEngine:
         n = sess.clarify_counts.get("callback_time", 0) + 1
         sess.clarify_counts["callback_time"] = n
         if n >= self.s.understanding.max_clarifications_per_slot:
+            if p.kind == "callback_offer":
+                # The retailer never accepted a callback: close politely and book nothing (a callback nobody asked
+                # for is an unwanted call).
+                return self._end(sess, sess.outcome or "NOT_INTERESTED", "closing", moves + ["close"])
             # Decision: book the default time over asking a third time, because the retailer agreed to a callback
             # and the exact hour matters less than not looping; the time is said aloud.
             return self._book_callback(sess, text, self._default_callback(sess), reason, moves, accepted=True)
@@ -2486,6 +3268,29 @@ class DialogueEngine:
         return self._ask(sess, "callback_offer", "order_cancelled", {}, moves + ["back_off", "schedule_callback"],
                          data={"reason": "order cancelled"}, events=[{"tool": "cancel_order", "text": text}])
 
+    def _drop_order(self, sess: Session, text: str, moves: list[str]) -> Reply:
+        """"Kuch nahi, mat karo" at the read-back: nothing is placed, the draft is kept as CANCELLED, polite close.
+
+        Decision: close without a callback offer, over the order-cancel flow's "shall I call later?", because the
+        retailer has just said not to go ahead and a further question after that is pushy (CS09).
+
+        Args:
+            sess: The call (its cart has lines).
+            text: The retailer's words.
+            moves: Moves taken so far this turn.
+
+        Returns:
+            The close (``end=True``); no order reaches the OMS. REQ: E24, I6.
+        """
+        r = sess.cart.cancel()
+        self.repo.add_record("OrderDraft", r.data["draft"], retailer_id=sess.retailer_id, call_id=sess.call_id)
+        sess.cart = Cart(self.repo, self.s, sess.retailer_id, sess.call_id, channel=sess.channel,
+                         language=sess.language)
+        sess.queued_lines = []
+        rep = self._end(sess, "NO_ORDER", "order_dropped", moves + ["back_off", "close"])
+        rep.events.append({"tool": "cancel_order", "text": text})
+        return rep
+
     def _book_callback(self, sess: Session, text: str, when: Any, reason: str, moves: list[str],
                        *, accepted: bool = False) -> Reply:
         """Create the callback task and close (CS02, S6, E38); a time moved into calling hours is proposed first.
@@ -2510,7 +3315,10 @@ class DialogueEngine:
                          moves + ["schedule_callback"])
         task = CallbackTask(retailer_id=sess.retailer_id, call_id=sess.call_id, due_at=when.when.isoformat(),
                             reason=reason, requested_text=text, adjusted_into_hours=when.adjusted)
-        self._record("CallbackTask", sess, task)
+        flags = ["requested_outside_calling_hours"] if getattr(when, "outside_hours", False) else []
+        # The audit flag rides on the stored record (the CallbackTask model has no flags field yet).
+        self.repo.add_record("CallbackTask", {**task.model_dump(), "audit_flags": flags},
+                             retailer_id=sess.retailer_id, call_id=sess.call_id)
         outcome = "CALLBACK_SCHEDULED" if not sess.cart.lines else sess.outcome or "CALLBACK_SCHEDULED"
         rep = self._end(sess, outcome, "callback_booked", moves + ["schedule_callback"], values={"when": spoken})
         rep.events.append({"tool": "schedule_callback", "due_at": task.due_at})
@@ -2709,7 +3517,7 @@ class DialogueEngine:
             if name == "cancel_order" and sess.cart.lines and U.wants_cancel_order(text):
                 return self._cancel_order(sess, text, moves)
             if name == "schedule_callback":
-                when = resolve_callback_time(text, self.clock(), self.s.calling_hours, self._window_start(sess))
+                when = self._resolve_when(sess, text)
                 if when.when is not None:
                     return self._book_callback(sess, text, when, "retailer request", moves)
                 return self._ask(sess, "callback_time", "callback_ask_time", {}, moves + ["schedule_callback"])
@@ -2758,6 +3566,12 @@ class DialogueEngine:
                 nums |= {str(h.last_qty), str(h.previous_qty), str(h.days_since_last_order)}
         if sess.purpose_qty:
             nums.add(str(sess.purpose_qty))
+        if sess.context:
+            # Decision: the rails allow exactly what the prompt showed (the context pack, rendered with the same
+            # identity rule), over a separate list, so a fact the model was given can be quoted and nothing else.
+            shown = render_context(sess.context, sess.phase != "OPENING")
+            nums |= set(re.findall(r"\d+", shown))
+            brands |= {p.brand.lower() for p in self.repo.products() if p.brand.lower() in shown.lower()}
         nums |= set(re.findall(r"\d+", text))
         return {"numbers": nums, "brands": brands | {b.lower() for b in self._brands_in(text)}}
 
@@ -3193,6 +4007,8 @@ class DialogueEngine:
             The reply; ``sess.pending`` holds the question so it can be re-asked, also in a new language.
         """
         sess.pending = Pending(kind, data or {}, then_key or key, {} if then_key else values)
+        if kind == "offer" and data and data.get("sku") and data.get("qty"):
+            sess.proposed[data["sku"]] = data["qty"]  # "12 box" after this is read as these pieces (CS07)
         text = self._say(sess, key, **values)
         if then_key:
             text = f"{text} {self._say(sess, then_key)}"
@@ -3321,7 +4137,8 @@ class DialogueEngine:
         sess.outcome, sess.phase, sess.pending, sess.ended = outcome, "CLOSE", None, True
         text = self._say(sess, key, **(values or {}))
         if key not in ("closing", "dnc_ack", "wrong_party", "callback_booked", "confirmed", "low_understanding",
-                       "silence_end", "confirm_later", "callback_default"):
+                       "silence_end", "confirm_later", "callback_default", "abuse_close", "abuse_handoff",
+                       "order_dropped"):
             text = f"{text} {self._say(sess, 'closing')}"
         return Reply(text, "CLOSE", sess.language, moves, end=True)
 
@@ -3372,11 +4189,14 @@ class DialogueEngine:
         Args:
             sess: The call.
             sku: The offered SKU.
-            kind: The offer kind (stock_limit, alternative, replenishment, cross_sell, upsell).
+            kind: The offer kind (purpose, stock_limit, alternative, replenishment, cross_sell, upsell).
             outcome: ``accepted`` or ``declined``.
         """
+        # The opening "purpose" offer is the most overdue SKU from the retailer's own history: a repeat order, so its
+        # answer belongs with the replenishment offers (it was counted as an upsell before, which hid every accepted
+        # repeat order from the suggestion funnel).
         k = {"stock_limit": "alternative", "alternative": "alternative", "replenishment": "replenishment",
-             "cross_sell": "cross_sell"}.get(kind, "upsell")
+             "purpose": "replenishment", "cross_sell": "cross_sell"}.get(kind, "upsell")
         self._record("RecommendationEvent", sess, RecommendationEvent(
             retailer_id=sess.retailer_id, call_id=sess.call_id, sku_id=sku, kind=k, reason_code=kind,
             outcome=outcome))
@@ -3419,12 +4239,14 @@ class DialogueEngine:
                                  call_id=sess.call_id)
         self.repo.release_holds(sess.call_id)
         lang0 = sess.turns[0]["language"] if sess.turns else sess.language
-        self._record("CallLog", sess, CallLog(call_id=sess.call_id, retailer_id=sess.retailer_id, channel=sess.channel,
-                                              language_start=lang0, language_end=sess.language,
-                                              outcome=sess.outcome or "NO_ORDER", started_at=sess.started_at,
-                                              ended_at=self.clock().isoformat(), turns=sess.turns,
-                                              audit_flags=sess.audit_flags,
-                                              review_flags=list(sess.cart.review_flags)))
+        log = CallLog(call_id=sess.call_id, retailer_id=sess.retailer_id, channel=sess.channel,
+                      language_start=lang0, language_end=sess.language, outcome=sess.outcome or "NO_ORDER",
+                      started_at=sess.started_at, ended_at=self.clock().isoformat(), turns=sess.turns,
+                      audit_flags=sess.audit_flags, review_flags=list(sess.cart.review_flags))
+        brief = self.call_brief(sess)
+        # The advisory pre-call brief is kept with the call log for review (the model has no field for it yet).
+        self.repo.add_record("CallLog", {**log.model_dump(), "brief": brief.as_dict() if brief else None},
+                             retailer_id=sess.retailer_id, call_id=sess.call_id)
 
     def _say(self, sess: Session, key: str, lang: str | None = None, **values: Any) -> str:
         """Render a template in the call's language with the active voice's name and grammatical gender.
@@ -3441,7 +4263,14 @@ class DialogueEngine:
         Returns:
             The spoken line.
         """
-        return say(lang or sess.language, key, gender=sess.gender, agent=sess.agent_name, **values)
+        lang = lang or sess.language
+        typed = (sess.text_channel and key in VOICE_ONLY_KEYS) or (sess.channel == "text_msg"
+                                                                   and key in CALL_WORDING_KEYS)
+        if typed and (has_template(lang, f"{key}_text") or not has_template(lang, key)):
+            # Decision: typed channels get their own wording for lines about hearing or the line ("type it again"),
+            # over the voice line, because "the line is unclear" makes no sense in a chat.
+            key = f"{key}_text"
+        return say(lang, key, gender=sess.gender, agent=sess.agent_name, **values)
 
     def _names(self, sess: Session, sku: str) -> dict[str, Any]:
         """Template values for a SKU: full name and unit word in the current language.
@@ -3511,10 +4340,29 @@ class DialogueEngine:
             opts: Spoken option names.
 
         Returns:
-            The options joined for speech ("A या B", "A or B"; " / " in other languages).
+            The options joined for speech ("A या B", "A or B", and the phrasebook's "or" in the other languages).
         """
-        word = {"hi-IN": " या ", "ta-IN": " அல்லது ", "en-IN": " or "}.get(sess.language, " / ")
+        word = {"hi-IN": " या ", "ta-IN": " அல்லது ", "en-IN": " or "}.get(sess.language)
+        if word is None:
+            word = f" {OR_WORDS[sess.language].strip()} " if sess.language in OR_WORDS else " / "
         return word.join(opts)
+
+    def _resolve_when(self, sess: Session, text: str) -> CallbackTime:
+        """Resolve the retailer's callback words, keeping the hour they asked for (any hour: docs/adr/0024).
+
+        Decision: a retailer-requested time is kept as said, even before 09:00 or after 21:00 (flagged
+        ``outside_hours``), over moving it into calling hours and asking again, because the retailer chose the hour
+        and an AI agent can call then; times the agent picks itself (default slot, retries) stay inside the hours.
+
+        Args:
+            sess: The call (its preferred window start is the default time of day).
+            text: The retailer's words.
+
+        Returns:
+            The resolved time (``when`` None when no time was given).
+        """
+        return resolve_callback_time(text, self.clock(), self.s.calling_hours, self._window_start(sess),
+                                     keep_requested_hour=True)
 
     def _spoken_when(self, sess: Session, when: datetime) -> str:
         """Speak a callback time relative to the demo clock ("kal shaam 6 baje", "tomorrow at 6 PM").
@@ -3527,11 +4375,15 @@ class DialogueEngine:
             The time phrase for the confirmation line.
         """
         days = (when.date() - self.clock().date()).days
+        native = time_phrase(sess.language, days, when.hour, when.minute, when.strftime("%-d %B"))
+        if native is not None:
+            return native  # the phrasebook languages have their own day and part-of-day words
         h12 = when.hour % 12 or 12
         mins = f":{when.minute:02d}" if when.minute else ""
         if sess.language == "hi-IN":
             day = {0: "आज", 1: "कल", 2: "परसों"}.get(days, when.strftime("%-d %B"))
-            part = "सुबह" if when.hour < 12 else "दोपहर" if when.hour < 16 else "शाम" if when.hour < 20 else "रात"
+            part = "रात" if when.hour < 4 else "सुबह" if when.hour < 12 else "दोपहर" if when.hour < 16 \
+                else "शाम" if when.hour < 20 else "रात"
             return f"{day} {part} {h12}{mins} बजे"
         if sess.language == "ta-IN":
             day = {0: "இன்று", 1: "நாளை"}.get(days, when.strftime("%-d %B"))

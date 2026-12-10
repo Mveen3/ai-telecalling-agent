@@ -2,7 +2,7 @@
 
 What this script owns: replaying scripted retailer lines through the real dialogue engine (rules path, no LLM) on a
 throw-away copy of the demo database, and writing the resulting call snapshots, call plan, orders, records,
-escalations and call logs as one ES module for ``ui/assets/mock.js``.
+escalations, call logs and insights as one ES module for ``ui/assets/mock.js``.
 What it must never do: touch the real demo database, call a network LLM, or read secrets (it sets
 ``TELECALLER_DISABLE_LLM=1`` and builds the engine with ``llm=None``).
 
@@ -26,6 +26,7 @@ os.environ["TELECALLER_DISABLE_LLM"] = "1"
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from telecaller.api.insights import build_insights  # noqa: E402
 from telecaller.config import load_settings  # noqa: E402
 from telecaller.data.repository import SQLiteRepository  # noqa: E402
 from telecaller.dialogue.engine import DialogueEngine  # noqa: E402
@@ -131,6 +132,9 @@ def build() -> dict[str, Any]:
                      for r in repo.retailers()]
         voices = [{"id": vid, "label": p.label, "gender": p.gender, "agent_name": p.agent_name}
                   for vid, p in s.tts.voices.items()]
+        # Insights are computed by the same function as /api/insights, after the scripted calls, so the preview's
+        # Insights view and its CSV download show real counted numbers.
+        insights = build_insights(repo, s, now=s.demo_clock)
         escalations = repo.records("Escalation")
         for e in escalations:
             e["overdue"] = False
@@ -148,6 +152,7 @@ def build() -> dict[str, Any]:
             "records": list(reversed([r for r in repo.records(None) if r["_kind"] != "CallLog"])),
             "escalations": escalations,
             "call_logs": logs,
+            "insights": insights,
         }
 
 

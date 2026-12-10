@@ -1,6 +1,6 @@
 /*
  * Marico console layout ("/console"): sign-in card, app shell (sidebar + top bar), and the seven views
- * (live calls, planner, orders, escalations, records, insights, text simulator), plus the stat tiles and the
+ * (live calls, text messages, planner, orders, escalations, records, insights), the do-not-call admin, plus the stat tiles and the
  * ranked bar charts from charts.js.
  * Owns layout only; colours, chips, buttons, tables and the call panel come from base.css and callview.css.
  *
@@ -465,8 +465,7 @@ body.console-page {
 }
 
 /* ------------------------------------------------------------------------------------------- live view */
-.view[data-view="live"],
-.view[data-view="text"] {
+.view[data-view="live"] {
   height: 100%;
 }
 
@@ -474,7 +473,7 @@ body.console-page {
   height: 100%;
   min-height: 560px;
   display: grid;
-  grid-template-columns: 340px minmax(0, 1fr);
+  grid-template-columns: 360px minmax(0, 1fr);
   gap: 16px;
 }
 
@@ -494,12 +493,6 @@ body.console-page {
 .side-section .card-head {
   padding: 0;
   margin-bottom: 10px;
-}
-
-.voice-desc {
-  margin: 8px 2px 0;
-  font-size: 12px;
-  line-height: 1.4;
 }
 
 .card-title {
@@ -531,81 +524,81 @@ body.console-page {
   font-size: 12px;
 }
 
-.live-panel,
-.text-panel {
+.live-panel {
   min-width: 0;
   min-height: 0;
 }
 
-/* voice picker */
-.voice-picker {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+/* agent-voice switch: a compact two-option segmented control (tooltip carries the voice description) */
+.devices-head {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
   gap: 8px;
 }
 
-.voice-opt {
+.voice-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px;
-  border: 1.5px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--surface);
-  color: var(--ink);
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.voice-switch {
+  display: inline-flex;
+  padding: 3px;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-2);
+}
+
+.voice-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px 0 6px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-2);
   font: inherit;
-  text-align: left;
+  font-size: 12.5px;
+  font-weight: 650;
   cursor: pointer;
-  transition: border-color var(--dur-1) var(--ease), background var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease);
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease);
 }
 
 .voice-opt:hover {
-  border-color: var(--line-strong);
+  color: var(--ink);
 }
 
 .voice-opt[aria-checked="true"] {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-1);
 }
 
 .voice-ico {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 20px;
+  height: 20px;
   flex: none;
-  border-radius: 10px;
-  background: var(--surface-2);
+  border-radius: 50%;
+  background: var(--accent-soft);
   color: var(--accent);
 }
 
+.voice-ico svg.icon {
+  width: 12px;
+  height: 12px;
+}
+
 .voice-ico.male {
+  background: var(--saffron-soft);
   color: var(--saffron);
-}
-
-.voice-opt[aria-checked="true"] .voice-ico {
-  background: var(--surface);
-}
-
-.voice-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.voice-text b {
-  font-size: 14px;
-}
-
-.voice-text small {
-  color: var(--ink-2);
-  font-size: 11.5px;
-  line-height: 1.3;
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
 }
 
 /* device cards */
@@ -621,9 +614,10 @@ body.console-page {
 
 .device {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 6px 12px;
-  padding: 12px;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   background: var(--raised);
@@ -636,13 +630,15 @@ body.console-page {
   box-shadow: var(--shadow-2);
 }
 
+/* The call state shows on the card edge (and in the button label), not in a separate chip. */
 .device.is-ringing {
   border-color: color-mix(in srgb, var(--ring-dot) 60%, var(--line));
-  box-shadow: 0 0 0 3px var(--ring-soft);
+  box-shadow: inset 3px 0 0 var(--ring-dot), 0 0 0 3px var(--ring-soft);
 }
 
 .device.is-in_call {
   border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 .device.is-dnc {
@@ -655,8 +651,9 @@ body.console-page {
 
 .device-top {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
 .device-name {
@@ -664,53 +661,35 @@ body.console-page {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 14.5px;
-}
-
-.rid {
-  font-size: 11.5px;
-  color: var(--ink-3);
+  font-size: 14px;
 }
 
 .device-meta {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
-  margin-top: 3px;
-  font-size: 12.5px;
-  color: var(--ink-2);
-}
-
-.why {
-  display: flex;
-  align-items: flex-start;
   gap: 6px;
-  margin: 8px 0 0;
-  font-size: 12.5px;
-  line-height: 1.4;
+  margin-top: 2px;
+  min-width: 0;
+  font-size: 12px;
   color: var(--ink-2);
 }
 
-.why-label {
+.device-meta > span {
   flex: none;
-  padding: 1px 6px;
-  border-radius: 6px;
-  background: var(--accent-soft);
-  color: var(--accent-soft-ink);
-  font-size: 10.5px;
-  font-weight: 750;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
 }
 
-.why-text {
-  flex: 1;
+.device-meta > span + span::before {
+  content: "·";
+  margin-right: 6px;
+  color: var(--ink-3);
+}
+
+.device-meta .why-text {
+  flex: 1 1 auto;
   min-width: 0;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
   overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .score {
@@ -732,20 +711,10 @@ body.console-page {
   font-weight: 600;
 }
 
-.why-dnc svg.icon {
-  width: 15px;
-  height: 15px;
-  flex: none;
-}
-
 .device-cta {
-  grid-column: 1 / -1;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-top: 8px;
-  border-top: 1px dashed var(--line);
+  gap: 6px;
 }
 
 .btn-dnc {
@@ -863,7 +832,7 @@ body.console-page {
 
 /* ------------------------------------------------------------------------------------------- planner */
 .plan-table td {
-  vertical-align: top;
+  vertical-align: middle;
 }
 
 .rank {
@@ -880,7 +849,6 @@ body.console-page {
   grid-template-columns: 1fr 30px;
   align-items: center;
   gap: 8px;
-  padding-top: 6px;
 }
 
 .prio-cell b {
@@ -891,16 +859,31 @@ body.console-page {
   min-width: 260px;
 }
 
-.reasons {
-  margin: 0;
-  padding-left: 16px;
-  font-size: 12.5px;
+.why-now {
+  font-size: 13px;
   line-height: 1.45;
+}
+
+.why-main {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  max-width: 560px;
+}
+
+.why-main span {
   color: var(--ink-2);
 }
 
-.reasons li::marker {
-  color: var(--accent);
+.why-sub {
+  font-size: 12.5px;
+}
+
+.why-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
 }
 
 .act {
@@ -921,28 +904,76 @@ body.console-page {
 }
 
 /* ------------------------------------------------------------------------------------------- orders */
+.export-btns {
+  display: inline-flex;
+  gap: 6px;
+}
+
 .items {
-  max-width: 340px;
-  font-size: 13px;
-  color: var(--ink-2);
+  max-width: 460px;
+}
+
+.item-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.item-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+/* Lines the agent suggested (repeat or cross-sell) get the accent tint. */
+.item-chip.is-agent {
+  background: var(--accent-soft);
+  color: var(--accent-soft-ink);
+}
+
+.items .small {
+  margin-top: 4px;
+}
+
+.chev svg.icon {
+  width: 16px;
+  height: 16px;
+  color: var(--ink-3);
+  transition: transform var(--dur-1) var(--ease);
+}
+
+.click-row[aria-expanded="true"] .chev svg.icon {
+  transform: rotate(180deg);
 }
 
 .order-detail {
   display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
   gap: 16px;
   padding: 16px;
-}
-
-.order-lines {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
 }
 
 .lines-table {
   background: var(--surface);
   border-radius: var(--r-sm);
+  align-self: start;
+}
+
+.lines-table tfoot td {
+  border-top: 1px solid var(--line-strong);
+}
+
+.order-side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
 }
 
 .order-facts {
@@ -963,9 +994,25 @@ body.console-page {
   overflow-wrap: anywhere;
 }
 
-.order-json-wrap .json {
-  max-height: 340px;
-  margin: 8px 0 0;
+/* The order JSON is for the integration team: collapsed by default. */
+details.tech {
+  font-size: 12.5px;
+}
+
+details.tech summary {
+  cursor: pointer;
+  color: var(--ink-2);
+  font-weight: 600;
+}
+
+details.tech .row {
+  margin: 8px 0 6px;
+  gap: 8px;
+}
+
+details.tech .json {
+  max-height: 300px;
+  margin: 0;
 }
 
 /* ------------------------------------------------------------------------------------------- escalations */
@@ -1367,50 +1414,456 @@ body.console-page {
   font-size: 13px;
 }
 
+/* Insights KPIs: two even rows of four on wide screens. */
+.kpi-row.kpi-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+@media (max-width: 1100px) {
+  .kpi-row.kpi-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* insights: actions, section labels and compact tables */
+.actions-card {
+  margin-bottom: 16px;
+}
+
+.actions-card .card-title {
+  margin-bottom: 10px;
+}
+
+.actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.action {
+  display: flex;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--raised);
+}
+
+.action b {
+  font-size: 13.5px;
+}
+
+.action p {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.action-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.action-icon svg.icon {
+  width: 16px;
+  height: 16px;
+}
+
+.action.tone-saffron .action-icon {
+  background: var(--saffron-soft);
+  color: var(--saffron);
+}
+
+.action.tone-live .action-icon {
+  background: var(--live-soft);
+  color: var(--live);
+}
+
+.action.tone-dnc .action-icon {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.section-label {
+  margin: 22px 0 10px;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.tables-grid {
+  margin-top: 14px;
+}
+
+.section-label + .tables-grid {
+  margin-top: 0;
+}
+
+.insight-table .card-head {
+  gap: 10px;
+}
+
+/* Tables with many numeric columns span the full row, so product names stay on one line. */
+.insight-table.is-wide {
+  grid-column: 1 / -1;
+}
+
+.table.compact th,
+.table.compact td {
+  padding-top: 7px;
+  padding-bottom: 7px;
+  font-size: 12.5px;
+}
+
+.empty-line {
+  margin: 4px 0 0;
+}
+
 .footnote {
   margin: 16px 2px 0;
   font-size: 12px;
 }
 
-/* ------------------------------------------------------------------------------------------- text simulator */
-.text-grid {
+/* ------------------------------------------------------------------------------------------- text messages */
+/* Decision: the same two-pane shape as Live calls (list left, conversation right), so staff read a text thread the
+   way they read a call; the cart and activity cards reuse the call panel's side cards. */
+.view[data-view="messages"] {
+  height: 100%;
+}
+
+.msg-view {
   height: 100%;
   min-height: 560px;
+  display: flex;
+  flex-direction: column;
+}
+
+.msg-toolbar {
+  flex: none;
+}
+
+.msg-grid {
+  flex: 1;
+  min-height: 0;
   display: grid;
-  grid-template-columns: 320px minmax(0, 1fr);
+  grid-template-columns: 340px minmax(0, 1fr);
   gap: 16px;
 }
 
-.setup-card {
+.msg-side {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.msg-side-head {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.msg-filters {
+  gap: 6px;
+}
+
+.thread-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+}
+
+.thread-empty {
+  padding: 16px 10px;
+  font-size: 13px;
+}
+
+.thread-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  padding: 10px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.thread-row:hover {
+  background: var(--surface-2);
+}
+
+.thread-row[aria-current="true"] {
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.thread-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.thread-top {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.thread-top b {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 14px;
+}
+
+.thread-time {
+  flex: none;
+  font-size: 11.5px;
+}
+
+.thread-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.thread-preview {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.thread-row.is-needs .thread-preview {
+  color: var(--ink);
+}
+
+.thread-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.msg-pane {
+  min-width: 0;
+  min-height: 0;
+}
+
+.msg-thread {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.msg-thread-empty {
+  display: grid;
+  place-items: center;
+}
+
+.msg-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.msg-who {
+  flex: 1;
+  min-width: 0;
+}
+
+.msg-head .thread-chips {
+  justify-content: flex-end;
+  margin: 0;
+}
+
+.msg-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+}
+
+.msg-convo {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--line);
+  background:
+    radial-gradient(120% 60% at 0% 0%, var(--bg-glow-1), transparent 60%),
+    var(--surface);
+}
+
+.msg-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 18px 10px;
+  overscroll-behavior: contain;
+}
+
+.msg-time {
+  margin-left: auto;
+  font-weight: 500;
+  opacity: 0.8;
+}
+
+.msg-demo summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink-2);
+}
+
+.msg-demo summary svg.icon {
+  width: 15px;
+  height: 15px;
+}
+
+.msg-demo[open] summary {
+  margin-bottom: 6px;
+}
+
+.msg-demo p {
+  margin: 0 0 8px;
+}
+
+.msg-aside {
   min-height: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
+  padding: 12px;
+  background: var(--surface-2);
 }
 
-.setup-card > :not(.pick-list) {
-  flex: none;
+.msg-dialog {
+  width: min(520px, calc(100vw - 32px));
 }
 
-.setup-step {
+.msg-pick {
+  max-height: 320px;
+}
+
+/* ------------------------------------------------------------------------------------------- do-not-call admin */
+.dnc-list {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: 8px;
-  margin-top: 4px;
-  font-size: 13px;
-  font-weight: 700;
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
 }
 
-.step-n {
+.dnc-row {
   display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: var(--accent-soft);
-  color: var(--accent-soft-ink);
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 1px solid color-mix(in srgb, var(--danger) 22%, var(--line));
+  border-radius: var(--r-md);
+  background: var(--raised);
+}
+
+.dnc-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+}
+
+.dnc-main .faint {
   font-size: 12px;
+}
+
+.dnc-why {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.dnc-card .dnc-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0;
+  margin-bottom: 12px;
+}
+
+.dnc-card .card-title svg.icon {
+  color: var(--danger);
+}
+
+.dnc-context {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 9px 11px;
+  border-radius: var(--r-sm);
+  background: var(--danger-soft);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.dnc-context svg.icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  color: var(--danger);
+}
+
+.dlg-error {
+  min-height: 1em;
+  margin: 0;
+  color: var(--danger);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.dlg-error:empty {
+  display: none;
 }
 
 .pick-list {
@@ -1472,18 +1925,18 @@ body.console-page {
   font-size: 12.5px;
 }
 
-.text-grid .voice-picker {
-  grid-template-columns: 1fr;
-}
-
 /* ------------------------------------------------------------------------------------------- responsive */
 @media (max-width: 1280px) {
   .live-grid {
+    grid-template-columns: 320px minmax(0, 1fr);
+  }
+
+  .msg-grid {
     grid-template-columns: 300px minmax(0, 1fr);
   }
 
-  .text-grid {
-    grid-template-columns: 290px minmax(0, 1fr);
+  .msg-body {
+    grid-template-columns: minmax(0, 1fr) 260px;
   }
 
   .esc-list {
@@ -1548,14 +2001,28 @@ body.console-page {
   }
 
   .view[data-view="live"],
-  .view[data-view="text"] {
+  .view[data-view="messages"],
+  .msg-view {
     height: auto;
   }
 
   .live-grid,
-  .text-grid {
+  .msg-grid,
+  .msg-body {
     grid-template-columns: minmax(0, 1fr);
     height: auto;
+  }
+
+  .msg-side {
+    max-height: 420px;
+  }
+
+  .msg-scroll {
+    max-height: 520px;
+  }
+
+  .msg-convo {
+    border-right: 0;
   }
 
   .live-left {
@@ -1563,13 +2030,11 @@ body.console-page {
   }
 
   /* On one column, a focused call comes first (nobody should have to scroll past the phone list to see it). */
-  .live-grid:has(.callpanel:not(.callpanel-empty)) .live-panel,
-  .text-grid:has(.callpanel:not(.callpanel-empty)) .text-panel {
+  .live-grid:has(.callpanel:not(.callpanel-empty)) .live-panel {
     order: -1;
   }
 
-  .live-panel .callpanel,
-  .text-panel .callpanel {
+  .live-panel .callpanel {
     height: auto;
     min-height: 640px;
   }

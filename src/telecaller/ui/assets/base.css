@@ -90,12 +90,6 @@
   --code-lit: #b42318;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) {
-    color-scheme: dark;
-  }
-}
-
 /* Dark: deep ink / indigo. Its own tuned steps, not an automatic inversion. */
 [data-theme="dark"] {
   color-scheme: dark;

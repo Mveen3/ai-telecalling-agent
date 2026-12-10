@@ -1,6 +1,6 @@
 """The six published surprise scenarios (S1-S6), each tested on the ability it names, offline.
 
-Fixtures follow docs/EDGE_CASES.md section 2 (R059 main flow). REQ: S1-S6, CS03-CS07, CS09, CS02.
+Fixtures follow docs/design/EDGE_CASES.md section 2 (R059 main flow). REQ: S1-S6, CS03-CS07, CS09, CS02.
 """
 
 from __future__ import annotations
@@ -68,7 +68,7 @@ def test_S4_midway_quantity_change_reflected_in_final_order(call, repo) -> None:
 def test_S5_ten_boxes_clarified_before_any_line(call) -> None:
     """S5: "10 box" is never converted: the agent asks for pieces, then captures the stated pieces (I4)."""
     sess, rs = call("R059", OPEN + ["Livon serum 50 ml ke 10 box bhej do"])
-    assert "Box" in rs[-1].text and not sess.cart.lines
+    assert "पीस में होता है" in rs[-1].text and "box" not in rs[-1].text.lower() and not sess.cart.lines
     sess, rs = call("R059", OPEN + ["Livon serum 50 ml ke 10 box bhej do", "12 pieces"])
     assert sess.cart.lines["P013"].quantity == 12
 

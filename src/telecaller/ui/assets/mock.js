@@ -8,8 +8,16 @@
  * What it must never do: reach the network, or pretend to be live (every page shows a "Mock mode" banner).
  *
  * Scenes (query parameter `scene`, for demos and screenshots):
- *   console: "call" auto-dials R059 so a live call is on screen; "signin" (or `signin=1`) shows the sign-in card.
- *   phone:   "waiting" auto-joins R059; "ringing" rings at once; "incall" also accepts; "ended" plays fast to the end.
+ *   console: "call" auto-dials R059 so a live call is on screen (with a pre-call brief); "signin" (or `signin=1`)
+ *            shows the sign-in card; "messages" (or the old "text") opens Text messages.
+ *   phone:   "waiting" auto-joins R059; "ringing" rings at once; "incall" also accepts; "ended" plays fast to the end;
+ *            "messages" never rings (for the Messages screen).
+ *
+ * Text messages: three seeded threads (R059 Hindi order confirmed after a reply an hour later, with a pre-call brief;
+ * R050 Tamil waiting for the retailer; R064 closed with a follow-up), every /api/messages and /api/device/messages
+ * route, the console's message.new events and the phone's {"type": "message"} frames; replies come from a small
+ * scripted responder (STOP, a quantity, yes, no). Do-not-call admin: GET/POST /api/retailers/{id}/do-not-call and
+ * GET /api/do-not-call update the retailer list, the phones and the plan, and emit the same events as the server.
  *
  * Decision: a fake backend behind the same api()/openSocket() calls over separate demo-only page code, because the
  * pages then run exactly the code paths they run in production, and visual review needs no server, keys or audio.
@@ -161,6 +169,8 @@ function scriptFor(name, callId, voice, deviceId) {
     // The scripted lines were recorded with one agent persona; swap the spoken name to match the chosen voice.
     if (s.agent && s.agent.text && from && to) s.agent.text = s.agent.text.split(from).join(to);
     if (s.order) s.order.call_id = callId;
+    // The main order scene carries a pre-call brief, so the brief card can be reviewed in mock mode.
+    if (name === "order") s.brief = mockBrief();
   }
   return snaps;
 }
@@ -307,6 +317,601 @@ function dialDevice(device, voice) {
   return call;
 }
 
+// ============================================================================================ pre-call brief
+/**
+ * The pre-call brief shown on the R059 call scene and the R059 message thread (shape of snapshot.brief).
+ *
+ * Returns:
+ *   A "ready" brief; every fact in it comes from the scripted R059 call (last order, stock, margin, the offer).
+ */
+function mockBrief() {
+  return {
+    retailer_id: "R059", status: "ready", model: "gemini-3.1-pro-preview",
+    headline: "Livon Serum 50 ml is due: 38 days since the last 8 pieces. Lead with it, keep the call short.",
+    lead_sku_id: "P013", lead_reason: "the most overdue SKU, in stock at the mapped distributor (D006)",
+    talking_points: ["Last order: 8 pieces of Livon Serum 50 ml, 38 days ago", "Margin ₹21 a piece (MRP ₹105, rate ₹84)",
+      "Parachute 500 ml is out of stock at D006: offer 200 ml and ask the quantity", "One cross-sell at most: Set Wet Hair Gel 250 g"],
+    objections: [{ objection: "Stock abhi pada hai", answer: "note the stock and offer a callback near the due date" },
+      { objection: "Koi scheme hai?", answer: "promise nothing; quote rate, MRP and margin" }],
+    avoid: ["Inventing discounts or delivery dates"], latency_s: 4.2, error: null, created_at: new Date().toISOString(),
+  };
+}
+
+// ============================================================================================ text messages
+/** Message threads: thread_id -> {thread, messages, snapshot, offer, stage}. */
+const threads = new Map();
+
+/**
+ * Products the mock knows prices for (from the recorded orders and call carts), keyed by lower-case display name.
+ *
+ * Returns:
+ *   Map name -> {sku_id, name, brand, pack_size, selling_unit, price, mrp}.
+ */
+function catalog() {
+  if (catalog.cache) return catalog.cache;
+  const map = new Map();
+  for (const o of D.orders) {
+    for (const l of o.lines) {
+      const name = `${l.product_name} ${l.pack_size}`;
+      map.set(name.toLowerCase(), { sku_id: l.sku_id, name, brand: l.brand, pack_size: l.pack_size, selling_unit: l.selling_unit,
+        price: l.unit_price_inr, mrp: l.mrp_inr });
+    }
+  }
+  for (const snaps of Object.values(D.calls)) {
+    for (const s of snaps) {
+      for (const l of (s.cart && s.cart.lines) || []) {
+        if (!map.has(l.name.toLowerCase())) {
+          map.set(l.name.toLowerCase(), { sku_id: l.sku_id, name: l.name, brand: l.brand, pack_size: l.pack_size,
+            selling_unit: l.selling_unit, price: l.unit_price_inr, mrp: l.mrp_inr });
+        }
+      }
+    }
+  }
+  catalog.cache = map;
+  return map;
+}
+
+/**
+ * The product the AI offers a retailer by text: its most overdue product the mock has a price for.
+ *
+ * Args:
+ *   rid: Retailer ID.
+ * Returns:
+ *   {p: product, qty}.
+ */
+function offerFor(rid) {
+  const cat = catalog();
+  for (const win of Object.values(D.plan.windows)) {
+    const row = win.plan.find((r) => r.retailer === rid);
+    for (const name of (row && row.facts && row.facts.top_due) || []) {
+      if (cat.has(name.toLowerCase())) return { p: cat.get(name.toLowerCase()), qty: 10 };
+    }
+  }
+  return { p: cat.get("livon serum 50 ml") || [...cat.values()][0], qty: 10 };
+}
+
+/**
+ * Which canned language a retailer's thread uses (the mock speaks Hindi, Tamil and English).
+ *
+ * Args:
+ *   r: Public retailer row.
+ * Returns:
+ *   "hi" | "ta" | "en".
+ */
+function lang(r) {
+  return r.language === "Hindi" ? "hi" : r.language === "Tamil" ? "ta" : "en";
+}
+
+/** Canned agent lines per language for the scripted text responder (mock only; the server runs the engine). */
+const LINES = {
+  hi: {
+    offer: (r, a, o) => `Namaste ${r.name} ji! Main ${a}, Marico ki AI sales assistant. ${o.p.name} ka stock shayad khatam hone wala hai. ${o.qty} piece bhej doon? Rate ₹${o.p.price}, MRP ₹${o.p.mrp}. Aise message nahi chahiye to STOP likhiye.`,
+    nudge: (r, a, o) => `${r.name} ji, ${o.p.name} ke ${o.qty} piece bhej doon? Bas number likh dijiye.`,
+    readback: (o, q) => `Theek hai. ${o.p.name}, ${q} piece, kul ₹${q * o.p.price}. Confirm karoon? 'haan' likh dijiye.`,
+    confirmed: (o, q) => `Order confirm ho gaya: ${o.p.name} × ${q}, ₹${q * o.p.price}. Distributor se delivery hogi. Dhanyavaad!`,
+    no: () => "Koi baat nahi. Zaroorat ho to yahin message kijiye.",
+    stop: () => "Theek hai, ab aapko Marico se aise message nahi aayenge.",
+    unclear: (o) => `Maaf kijiye, samajh nahi aaya. ${o.p.name} ke kitne piece bhejoon?`,
+    hello: (r, a, o) => `Namaste ${r.name} ji! Main ${a}, Marico ki AI sales assistant. ${o.p.name} ke ${o.qty} piece bhej doon?`,
+  },
+  ta: {
+    offer: (r, a, o) => `வணக்கம் ${r.name}! நான் Marico-விலிருந்து ${a}, ஒரு AI assistant. ${o.p.name} தீர்ந்திருக்கலாம். ${o.qty} பீஸ் அனுப்பட்டுமா? உங்கள் விலை ₹${o.p.price}. வேண்டாம் என்றால் STOP என்று அனுப்புங்கள்.`,
+    nudge: (r, a, o) => `${o.p.name} ${o.qty} பீஸ் அனுப்பட்டுமா? எண்ணிக்கையை மட்டும் அனுப்புங்கள்.`,
+    readback: (o, q) => `${o.p.name}, ${q} பீஸ், மொத்தம் ₹${q * o.p.price}. Confirm செய்யட்டுமா?`,
+    confirmed: () => "Order confirm ஆகிவிட்டது. நன்றி!",
+    no: () => "பரவாயில்லை. தேவைப்பட்டால் இங்கே message செய்யுங்கள்.",
+    stop: () => "சரி, இனி இதுபோன்ற message வராது.",
+    unclear: (o) => `மன்னிக்கவும், புரியவில்லை. ${o.p.name} எத்தனை பீஸ்?`,
+    hello: (r, a, o) => `வணக்கம் ${r.name}! நான் Marico-விலிருந்து ${a}. ${o.p.name} ${o.qty} பீஸ் அனுப்பட்டுமா?`,
+  },
+  en: {
+    offer: (r, a, o) => `Hello ${r.name}! I'm ${a}, Marico's AI sales assistant. ${o.p.name} may be running low. Shall I send ${o.qty} pieces? Rate ₹${o.p.price}, MRP ₹${o.p.mrp}. Reply STOP to opt out.`,
+    nudge: (r, a, o) => `Shall I send ${o.qty} pieces of ${o.p.name}? Just reply with a number.`,
+    readback: (o, q) => `${o.p.name}, ${q} pieces, total ₹${q * o.p.price}. Shall I confirm? Reply yes.`,
+    confirmed: (o, q) => `Order confirmed: ${o.p.name} × ${q}, ₹${q * o.p.price}. Thank you!`,
+    no: () => "No problem. Message here whenever you need stock.",
+    stop: () => "Done. You will not get these messages again.",
+    unclear: (o) => `Sorry, I did not get that. How many pieces of ${o.p.name}?`,
+    hello: (r, a, o) => `Hello ${r.name}! I'm ${a}, Marico's AI sales assistant. Shall I send ${o.qty} pieces of ${o.p.name}?`,
+  },
+};
+
+/** Spoken number words the scripted responder understands (Hindi, English, Tamil). */
+const NUMBER_WORDS = { ek: 1, do: 2, teen: 3, char: 4, paanch: 5, panch: 5, chhe: 6, saat: 7, aath: 8, nau: 9, das: 10,
+  pandrah: 15, bees: 20, pachees: 25, tees: 30, five: 5, ten: 10, fifteen: 15, twenty: 20, "பத்து": 10, "ஐந்து": 5, "இருபது": 20 };
+
+/**
+ * A quantity in a retailer's text ("haan 10 bhej do", "das", "பத்து"), or null.
+ *
+ * Args:
+ *   text: The text.
+ * Returns:
+ *   Number or null.
+ */
+function quantityIn(text) {
+  const m = /\d+/.exec(text);
+  if (m) return Number(m[0]);
+  for (const w of text.toLowerCase().split(/[\s,.!?]+/)) if (w !== "do" && NUMBER_WORDS[w]) return NUMBER_WORDS[w];
+  return null;
+}
+
+/**
+ * The agent's name in mock threads (the default voice's persona).
+ *
+ * Returns:
+ *   Name.
+ */
+function agentName() {
+  const preset = (D.config.voices || []).find((v) => v.id === D.config.default_voice);
+  return preset ? preset.agent_name : "Sanchita";
+}
+
+/**
+ * A cart view (snapshot.cart shape) for one product line.
+ *
+ * Args:
+ *   o: Offer {p}.
+ *   qty: Quantity (0 = empty cart).
+ *   status: Cart status.
+ * Returns:
+ *   Cart.
+ */
+function cartOf(o, qty, status = "OPEN") {
+  const lines = qty ? [{ sku_id: o.p.sku_id, name: o.p.name, brand: o.p.brand, pack_size: o.p.pack_size, selling_unit: o.p.selling_unit,
+    quantity: qty, state: "OK", source: "recommendation", unit_price_inr: o.p.price, mrp_inr: o.p.mrp, line_value_inr: qty * o.p.price }] : [];
+  return { version: qty ? 1 : 0, status, lines, total_units: qty, total_inr: qty * o.p.price, review_flags: [] };
+}
+
+/**
+ * Create a thread with no messages yet.
+ *
+ * Args:
+ *   rid: Retailer ID.
+ *   origin: "outreach" | "console" | "retailer".
+ *   at: ISO start time.
+ * Returns:
+ *   The thread entry.
+ */
+function newThread(rid, origin, at) {
+  const r = retailer(rid);
+  const id = newId("thr");
+  const entry = {
+    offer: offerFor(rid), stage: "offer", qty: 0, messages: [],
+    thread: { thread_id: id, retailer_id: rid, retailer_name: r.name, city: r.city, language: r.language_code, status: "active",
+      started_at: at, last_at: at, last_from: "agent", last_text: "", phase: "PURPOSE", cart_total: 0, outcome: null,
+      needs_reply: false, origin },
+    snapshot: { call_id: id, retailer_id: rid, retailer_name: r.name, channel: "text_message", agent_name: agentName(), phase: "PURPOSE",
+      language: r.language_code, cart: null, order: null, events: [], outcome: null, brief: null },
+  };
+  entry.snapshot.cart = cartOf(entry.offer, 0);
+  threads.set(id, entry);
+  return entry;
+}
+
+/**
+ * Append a message to a thread and update the thread's summary fields.
+ *
+ * Decision (mock): needs_reply is true while the AI waits for the retailer's answer to an open offer, because
+ * that is when a supervisor may want to nudge or type the demo reply; the server owns the real definition.
+ *
+ * Args:
+ *   entry: Thread entry.
+ *   from: "agent" | "retailer".
+ *   text: Text.
+ *   at: ISO time (default now).
+ * Returns:
+ *   The message.
+ */
+function addMessage(entry, from, text, at = new Date().toISOString()) {
+  const t = entry.thread;
+  const m = { id: newId("msg"), thread_id: t.thread_id, retailer_id: t.retailer_id, from, text, at, language: t.language };
+  entry.messages.push(m);
+  Object.assign(t, { last_at: at, last_from: from, last_text: text });
+  t.needs_reply = t.status === "active" && from === "agent";
+  return m;
+}
+
+/**
+ * Tell the consoles (and the retailer's phone, when it is joined) about a new message.
+ *
+ * Args:
+ *   entry: Thread entry.
+ *   m: Message.
+ *   toPhone: Also push the message to the phone (false for the phone's own POST, which gets it in the response).
+ */
+function notifyMessage(entry, m, toPhone = true) {
+  broadcast({ type: "message.new", thread: copy(entry.thread), message: copy(m) });
+  if (toPhone && server.phone && server.phone.rid === entry.thread.retailer_id) {
+    server.phone.sock._deliver({ type: "message", message: copy(m), thread: copy(entry.thread) });
+  }
+}
+
+/**
+ * Close a thread with an outcome.
+ *
+ * Args:
+ *   entry: Thread entry.
+ *   outcome: Outcome code.
+ *   phase: Final phase.
+ */
+function closeThread(entry, outcome, phase = "CLOSE") {
+  Object.assign(entry.thread, { status: "closed", outcome, phase, needs_reply: false });
+  Object.assign(entry.snapshot, { outcome, phase });
+}
+
+/**
+ * The scripted AI reply to a retailer's text (mock only: a few rules, not the dialogue engine).
+ *
+ * Decision: a tiny rule set (STOP, a number, yes, no) over replaying a fixed script, so the phone's Messages screen
+ * and the console's demo reply both answer what was typed with the right cart and order; the real server runs the
+ * engine with every rail.
+ *
+ * Args:
+ *   entry: Thread entry (its offer, stage and quantity).
+ *   text: The retailer's text.
+ * Returns:
+ *   The agent's reply text.
+ */
+function respond(entry, text) {
+  const r = retailer(entry.thread.retailer_id);
+  const L = LINES[lang(r)];
+  const o = entry.offer;
+  const low = text.trim().toLowerCase();
+  entry.snapshot.events = [];
+  if (/\bstop\b|mat bhejo|band karo|message mat/.test(low)) {
+    closeThread(entry, "DNC");
+    setMockDnc(r.retailer_id, true, { reason: "retailer asked", utterance: text, source: "message", actor: "Retailer, by text message" });
+    return L.stop();
+  }
+  if (entry.thread.status === "closed") {
+    Object.assign(entry.thread, { status: "active", outcome: null, phase: "PURPOSE" });
+    Object.assign(entry.snapshot, { outcome: null, order: null, phase: "PURPOSE", cart: cartOf(o, 0) });
+    entry.stage = "offer";
+  }
+  const q = quantityIn(low);
+  if (q) {
+    entry.qty = q;
+    entry.stage = "confirm";
+    Object.assign(entry.snapshot, { phase: "READ_BACK", cart: cartOf(o, q) });
+    entry.thread.phase = "READ_BACK";
+    entry.thread.cart_total = q * o.p.price;
+    return L.readback(o, q);
+  }
+  if (/^(haan|han|ha|yes|ok|okay|theek|thik|ji|confirm|bhej|ஆமா|சரி|ஆம்)/.test(low)) {
+    if (entry.stage === "offer") {
+      entry.qty = o.qty;
+      entry.stage = "confirm";
+      Object.assign(entry.snapshot, { phase: "READ_BACK", cart: cartOf(o, o.qty) });
+      entry.thread.phase = "READ_BACK";
+      entry.thread.cart_total = o.qty * o.p.price;
+      return L.readback(o, o.qty);
+    }
+    return confirmOrder(entry, L);
+  }
+  if (/nahi|nahin|\bno\b|mat\b|वेंडा|வேண்டாம்/.test(low)) {
+    closeThread(entry, "NOT_INTERESTED");
+    return L.no();
+  }
+  return L.unclear(o);
+}
+
+/**
+ * Confirm the thread's cart as an order: order JSON, the Orders list, the thread outcome and the console notice.
+ *
+ * Args:
+ *   entry: Thread entry.
+ *   L: Canned lines of the thread's language.
+ * Returns:
+ *   The agent's confirmation text.
+ */
+function confirmOrder(entry, L) {
+  const o = entry.offer;
+  const q = entry.qty;
+  const r = retailer(entry.thread.retailer_id);
+  const now = new Date().toISOString();
+  const order = {
+    schema_version: "1.0", order_id: globalThis.crypto && crypto.randomUUID ? crypto.randomUUID() : newId("ord"), idempotency_key: `${entry.thread.thread_id}:1`, call_id: entry.thread.thread_id,
+    retailer_id: r.retailer_id, retailer_name: r.name, distributor_id: "D006", created_at: now, data_as_of: D.config.as_of, currency: "INR",
+    lines: [{ sku_id: o.p.sku_id, brand: o.p.brand, product_name: o.p.name.replace(` ${o.p.pack_size}`, ""), pack_size: o.p.pack_size,
+      selling_unit: o.p.selling_unit, quantity_units: q, unit_price_inr: o.p.price, mrp_inr: o.p.mrp, line_value_inr: q * o.p.price,
+      stock_checked_units: q + 40, stock_snapshot_date: D.config.as_of, source: "recommendation" }],
+    total_units: q, order_value_inr: q * o.p.price, confirmation_status: "CONFIRMED",
+    confirmation: { utterance: entry.messages[entry.messages.length - 1].text, turn_index: entry.messages.length, timestamp: now, read_back_version: 1 },
+    language: r.language_code, channel: "text_message", agent_version: "0.1.0", notes: "", review_flags: [],
+  };
+  entry.stage = "done";
+  Object.assign(entry.snapshot, { cart: cartOf(o, q, "CONFIRMED"), order,
+    events: [{ tool: "confirm_order", order_id: order.order_id, created: true, total: order.order_value_inr }] });
+  entry.thread.cart_total = order.order_value_inr;
+  closeThread(entry, "ORDER_PLACED");
+  server.orders.unshift(order);
+  broadcast({ type: "records.changed", kinds: ["Order"] });
+  return L.confirmed(o, q);
+}
+
+/**
+ * A retailer's text on a thread: store it, answer it, and announce both messages.
+ *
+ * Args:
+ *   entry: Thread entry.
+ *   text: The retailer's text.
+ *   fromPhone: True when the phone sent it (it receives the messages in its HTTP response, not as frames).
+ * Returns:
+ *   [retailer message, agent message].
+ */
+function retailerTurn(entry, text, fromPhone) {
+  const mine = addMessage(entry, "retailer", text);
+  notifyMessage(entry, mine, !fromPhone);
+  const reply = addMessage(entry, "agent", respond(entry, text), new Date(Date.now() + 1200).toISOString());
+  notifyMessage(entry, reply, !fromPhone);
+  return [mine, reply];
+}
+
+/**
+ * Seed three realistic threads once: R059 (Hindi, order confirmed after a reply an hour later, with a pre-call
+ * brief), R050 (Tamil, waiting for the retailer) and R064 (Hindi, closed with a follow-up next week).
+ */
+function seedThreads() {
+  if (threads.size) return;
+  const min = 60e3;
+  const ago = (m) => new Date(Date.now() - m * min).toISOString();
+  const a = agentName();
+  const r059 = newThread("R059", "outreach", ago(190));
+  r059.offer = { p: catalog().get("livon serum 50 ml") || r059.offer.p, qty: 10 };
+  r059.snapshot.brief = mockBrief();
+  addMessage(r059, "agent", `Namaste Sharma Agency ji! Main ${a}, Marico ki AI sales assistant. Livon Serum 50 ml shayad khatam hone wala hai: pichhli baar 8 liye the, 38 din ho gaye. 10 piece bhej doon? Rate ₹84, MRP ₹105. Aise message nahi chahiye to STOP likhiye.`, ago(190));
+  addMessage(r059, "retailer", "haan 10 bhej do", ago(128));
+  r059.qty = 10;
+  addMessage(r059, "agent", "Theek hai. Livon Serum 50 ml, 10 piece, kul ₹840. Confirm karoon? 'haan' likh dijiye.", ago(127.9));
+  addMessage(r059, "retailer", "haan", ago(126));
+  const text = confirmOrder(r059, LINES.hi);
+  addMessage(r059, "agent", text, ago(125.9));
+  r059.snapshot.order.created_at = ago(126);
+  const r050 = newThread("R050", "outreach", ago(25));
+  r050.offer = { p: catalog().get("parachute coconut oil 500 ml") || r050.offer.p, qty: 10 };
+  addMessage(r050, "agent", `வணக்கம் Gupta Traders! நான் Marico-விலிருந்து ${a}, ஒரு AI assistant. Parachute Coconut Oil 500 ml தீர்ந்திருக்கலாம்; போன முறை 7 வாங்கினீர்கள், 32 நாள் ஆகிறது. 10 பீஸ் அனுப்பட்டுமா? உங்கள் விலை ₹176. வேண்டாம் என்றால் STOP என்று அனுப்புங்கள்.`, ago(25));
+  const r064 = newThread("R064", "outreach", ago(26 * 60));
+  addMessage(r064, "agent", `Namaste Mahalaxmi Agency ji! Main ${a}, Marico ki AI sales assistant. ${r064.offer.p.name} ka stock shayad khatam hone wala hai. ${r064.offer.qty} piece bhej doon?`, ago(26 * 60));
+  addMessage(r064, "retailer", "abhi stock hai, agle hafte message karna", ago(25 * 60));
+  addMessage(r064, "agent", "Theek hai, main agle Somvar subah message karungi. Dhanyavaad!", ago(25 * 60 - 0.1));
+  r064.snapshot.events = [{ tool: "schedule_callback", due_at: "2026-11-23T10:00:00" }];
+  closeThread(r064, "CALLBACK_SCHEDULED");
+}
+
+/**
+ * Threads sorted newest first (copies).
+ *
+ * Returns:
+ *   Thread list.
+ */
+function threadList() {
+  return [...threads.values()].map((e) => copy(e.thread)).sort((x, y) => y.last_at.localeCompare(x.last_at));
+}
+
+/**
+ * The retailer's open thread, else its newest one, else null.
+ *
+ * Args:
+ *   rid: Retailer ID.
+ * Returns:
+ *   Thread entry or null.
+ */
+function latestThread(rid) {
+  const mine = [...threads.values()].filter((e) => e.thread.retailer_id === rid)
+    .sort((x, y) => y.thread.last_at.localeCompare(x.thread.last_at));
+  return mine.find((e) => e.thread.status === "active") || mine[0] || null;
+}
+
+/**
+ * Send the AI's first message (or a nudge in an open thread) to a retailer.
+ *
+ * Args:
+ *   rid: Retailer ID.
+ *   origin: "console" | "outreach".
+ * Returns:
+ *   {entry, message}.
+ */
+function sendFirstMessage(rid, origin) {
+  const r = retailer(rid);
+  const L = LINES[lang(r)];
+  const open = latestThread(rid);
+  if (open && open.thread.status === "active") {
+    const m = addMessage(open, "agent", L.nudge(r, agentName(), open.offer));
+    notifyMessage(open, m);
+    return { entry: open, message: m };
+  }
+  const entry = newThread(rid, origin, new Date().toISOString());
+  const m = addMessage(entry, "agent", L.offer(r, agentName(), entry.offer));
+  notifyMessage(entry, m);
+  return { entry, message: m };
+}
+
+// ============================================================================================ do-not-call admin
+/** Retailers flagged in the workbook (flagged in the public list but with no runtime record). */
+const SHEET_DNC = new Set(D.retailers.filter((r) => r.do_not_call).map((r) => r.retailer_id)
+  .filter((rid) => !D.records.some((x) => x._kind === "DNCUpdate" && x.retailer_id === rid)));
+/** The window each do-not-call retailer was suppressed in (to put it back there when marked again). */
+const DNC_WINDOW = new Map();
+for (const [w, p] of Object.entries(D.plan.windows)) for (const s of p.suppressed) DNC_WINDOW.set(s.retailer, w);
+
+/**
+ * One do-not-call record as a decision (same shape as the server's).
+ *
+ * Args:
+ *   x: DNCUpdate record.
+ * Returns:
+ *   Decision.
+ */
+function decision(x) {
+  const source = x.source || (x.call_id ? "call" : "console");
+  return { action: x.action === "removed" ? "removed" : "added", source, actor: x.actor || (source === "call" ? "Retailer, on a call" : "Marico console"),
+    reason: x.reason || "", utterance: x.utterance || null, created_at: x.created_at || null, call_id: x.call_id || null, record_id: x._id || null };
+}
+
+/**
+ * A retailer's do-not-call state (same shape as GET /api/retailers/{id}/do-not-call).
+ *
+ * Args:
+ *   rid: Retailer ID.
+ * Returns:
+ *   State.
+ */
+function dncState(rid) {
+  const r = retailer(rid);
+  const history = SHEET_DNC.has(rid) ? [{ action: "added", source: "sheet", actor: "Retailer master (workbook)",
+    reason: "Do_Not_Call_Flag is Yes in the retailer master", utterance: null, created_at: null, call_id: null, record_id: null }] : [];
+  for (const x of [...server.records].reverse()) if (x._kind === "DNCUpdate" && x.retailer_id === rid) history.push(decision(x));
+  const latest = history[history.length - 1] || null;
+  return { retailer_id: rid, do_not_call: Boolean(latest && latest.action === "added"), sheet_flag: SHEET_DNC.has(rid), latest, history,
+    name: r.name, city: r.city, language: r.language };
+}
+
+/**
+ * Change a retailer's do-not-call flag in the mock: record, retailer list, phones, plan, and console events.
+ *
+ * Args:
+ *   rid: Retailer ID.
+ *   dnc: New flag.
+ *   fields: Record fields (actor, reason, utterance, call_id, source).
+ */
+function setMockDnc(rid, dnc, fields) {
+  const rec = { retailer_id: rid, call_id: null, action: dnc ? "added" : "removed", utterance: null, created_at: new Date().toISOString(),
+    ...fields, _id: 5000 + server.seq++, _kind: "DNCUpdate" };
+  server.records.unshift(rec);
+  const r = retailer(rid);
+  r.do_not_call = dnc;
+  for (const p of Object.values(D.plan.windows)) p.suppressed = p.suppressed.filter((s) => !(s.retailer === rid && s.reason === "DO_NOT_CALL"));
+  if (dnc) {
+    const w = DNC_WINDOW.get(rid) || Object.keys(D.plan.windows).find((k) => D.plan.windows[k].plan.some((x) => x.retailer === rid)) || Object.keys(D.plan.windows)[0];
+    D.plan.windows[w].plan = D.plan.windows[w].plan.filter((x) => x.retailer !== rid);
+    D.plan.windows[w].suppressed.push({ retailer: rid, reason: "DO_NOT_CALL" });
+    DNC_WINDOW.set(rid, w);
+  }
+  broadcast({ type: "dnc.changed", retailer_id: rid, do_not_call: dnc, latest: decision(rec) });
+  broadcast({ type: "records.changed", kinds: ["DNCUpdate"] });
+  for (const d of server.devices.values()) {
+    if (d.retailer_id === rid) {
+      d.do_not_call = dnc;
+      broadcast({ type: "device.status", device: copy(d) });
+    }
+  }
+}
+
+/**
+ * The plan with each do-not-call row's deciding record (like GET /api/plan).
+ *
+ * Returns:
+ *   The plan (a copy).
+ */
+function planView() {
+  const plan = copy(D.plan);
+  for (const p of Object.values(plan.windows)) {
+    for (const s of p.suppressed) if (s.reason === "DO_NOT_CALL") s.dnc = dncState(s.retailer).latest;
+  }
+  return plan;
+}
+
+/**
+ * Serve the messaging and do-not-call routes of the fake backend (null when the path is not one of them).
+ *
+ * Args:
+ *   p: URL path.
+ *   method: HTTP method.
+ *   body: JSON body.
+ *   url: Parsed URL.
+ * Returns:
+ *   The JSON response, or undefined when the route is not handled here.
+ */
+function messagingRoutes(p, method, body, url) {
+  let m;
+  seedThreads();
+  if (p === "/api/device/messages") {
+    const rid = url.searchParams.get("retailer_id") || (server.phone && server.phone.rid);
+    if (!rid || !retailer(rid)) fail(404, { reason: "unknown_device" });
+    if (method === "POST") {
+      const text = String(body.text || "").trim();
+      if (!text) fail(422, "text required");
+      let entry = latestThread(rid);
+      if (!entry) {
+        entry = newThread(rid, "retailer", new Date().toISOString());
+      }
+      return copy({ messages: retailerTurn(entry, text, true), thread: entry.thread });
+    }
+    const entry = latestThread(rid);
+    return copy({ thread: entry ? entry.thread : null, messages: entry ? entry.messages : [] });
+  }
+  if (!p.startsWith("/api/messages/") && !p.startsWith("/api/retailers/") && p !== "/api/do-not-call") return undefined;
+  if (!server.loggedIn) fail(401, "sign in required");
+  if (p === "/api/messages/threads") return { threads: threadList() };
+  if ((m = p.match(/^\/api\/messages\/threads\/([^/]+)$/))) {
+    const entry = threads.get(decodeURIComponent(m[1]));
+    if (!entry) fail(404, { reason: "unknown_thread" });
+    return copy({ thread: entry.thread, messages: entry.messages, snapshot: entry.snapshot });
+  }
+  if ((m = p.match(/^\/api\/messages\/threads\/([^/]+)\/reply$/)) && method === "POST") {
+    const entry = threads.get(decodeURIComponent(m[1]));
+    if (!entry) fail(404, { reason: "unknown_thread" });
+    const text = String(body.text || "").trim();
+    if (!text) fail(422, "text required");
+    return copy({ messages: retailerTurn(entry, text, false) });
+  }
+  if (p === "/api/messages/send" && method === "POST") {
+    const r = retailer(body.retailer_id);
+    if (!r) fail(404, { reason: "unknown_retailer" });
+    if (r.do_not_call) fail(409, { reason: "do_not_call" });
+    const { entry, message } = sendFirstMessage(r.retailer_id, "console");
+    return copy({ thread: entry.thread, message });
+  }
+  if (p === "/api/messages/outreach" && method === "POST") {
+    const clock = String(D.config.demo_clock || "").slice(11, 16);
+    const win = Object.keys(D.plan.windows).find((w) => w.split("-")[0] <= clock && clock < w.split("-")[1]) || Object.keys(D.plan.windows)[0];
+    const sent = [];
+    const skipped = D.plan.windows[win].suppressed.filter((s) => s.reason === "DO_NOT_CALL").map((s) => ({ retailer_id: s.retailer, reason: "do_not_call" }));
+    for (const row of D.plan.windows[win].plan) {
+      const open = latestThread(row.retailer);
+      if (open && open.thread.status === "active") skipped.push({ retailer_id: row.retailer, reason: "active_thread" });
+      else if (sent.length < 3 && !retailer(row.retailer).do_not_call) sent.push(sendFirstMessage(row.retailer, "outreach").entry.thread);
+    }
+    return copy({ sent, skipped });
+  }
+  if (p === "/api/do-not-call") {
+    const ids = new Set([...SHEET_DNC, ...server.records.filter((x) => x._kind === "DNCUpdate").map((x) => x.retailer_id)]);
+    const list = [...ids].map(dncState).sort((x, y) => Number(y.do_not_call) - Number(x.do_not_call) || x.retailer_id.localeCompare(y.retailer_id));
+    return copy({ retailers: list });
+  }
+  if ((m = p.match(/^\/api\/retailers\/(R\d+)\/do-not-call$/))) {
+    if (!retailer(m[1])) fail(404, { reason: "unknown_retailer" });
+    if (method !== "POST") return copy(dncState(m[1]));
+    const reason = String(body.reason || "").trim();
+    const actor = String(body.actor || "").trim();
+    if (reason.length < 3 || reason.length > 300 || !actor || typeof body.do_not_call !== "boolean") fail(422, "reason (3-300 chars), actor and do_not_call are required");
+    const changed = dncState(m[1]).do_not_call !== body.do_not_call;
+    if (changed) setMockDnc(m[1], body.do_not_call, { actor, reason, source: "console" });
+    return copy({ ...dncState(m[1]), changed });
+  }
+  return undefined;
+}
+
 // ============================================================================================ HTTP routes
 /**
  * Raise an HTTP-style error like the real backend.
@@ -341,6 +946,53 @@ function kpis() {
     cross_sell_accepted: recs.filter((r) => r.outcome === "accepted").length,
     outcomes,
   };
+}
+
+/**
+ * One CSV cell, quoted when needed.
+ *
+ * Args:
+ *   v: Value.
+ * Returns:
+ *   Text.
+ */
+function csvCell(v) {
+  const text = v === null || v === undefined ? "" : String(v);
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+/**
+ * Build a download in the browser for mock mode (no server): a CSV of the mock orders or the mock insights.
+ *
+ * Decision: mock mode always produces CSV (also for the Excel button, with a note), over bundling an .xlsx
+ * writer into the page, because a real Excel file comes from the server; the preview only proves the flow.
+ *
+ * Args:
+ *   path: Export path, e.g. "/api/export/insights.xlsx".
+ * Returns:
+ *   {blob, name, note}.
+ */
+export function mockExport(path) {
+  const what = path.includes("insights") ? "insights" : "orders";
+  const lines = [];
+  if (what === "orders") {
+    lines.push(["Time", "Order ID", "Retailer ID", "Retailer", "SKU", "Product", "Qty", "Rate (Rs)", "Value (Rs)", "Added by"]);
+    for (const o of server.orders) {
+      for (const l of o.lines) {
+        lines.push([o.created_at.replace("T", " ").slice(0, 16), o.order_id, o.retailer_id, o.retailer_name, l.sku_id,
+          `${l.product_name} ${l.pack_size}`, l.quantity_units, l.unit_price_inr, l.line_value_inr, l.source]);
+      }
+    }
+  } else {
+    lines.push(["Marico GT telecalling: sales and operations insights (mock preview)"]);
+    for (const t of Object.values(D.insights.tables)) {
+      lines.push([], [t.title, t.note || ""], t.columns.map((c) => c.label));
+      for (const r of t.rows) lines.push(t.columns.map((c) => (c.kind === "pct" && r[c.key] !== null ? `${Math.round(r[c.key] * 100)}%` : r[c.key])));
+    }
+  }
+  const text = "\ufeff" + lines.map((row) => row.map(csvCell).join(",")).join("\r\n");
+  return { blob: new Blob([text], { type: "text/csv;charset=utf-8" }), name: `marico-${what}-mock.csv`,
+    note: path.endsWith(".xlsx") ? "Mock mode builds a CSV in the browser; the live server sends a real Excel file." : null };
 }
 
 /** Scripted text calls in progress: call_id -> {snaps, index}. */
@@ -381,14 +1033,17 @@ export async function mockApi(path, req = {}) {
   if (p === "/api/public/config") return copy({ ...D.config, auth_required: true });
   if (p === "/api/public/retailers") return copy(D.retailers);
   if (p === "/healthz") return { ok: true };
+  const routed = messagingRoutes(p, method, body, url);
+  if (routed !== undefined) return routed;
   if (!server.loggedIn && p.startsWith("/api/")) fail(401, "sign in required");
-  if (p === "/api/plan") return copy(D.plan);
+  if (p === "/api/plan") return planView();
   if (p === "/api/records") {
     const kind = url.searchParams.get("kind");
     return copy({ orders: server.orders, records: kind ? server.records.filter((r) => r._kind === kind) : server.records });
   }
   if (p === "/api/calls") return copy(server.callLogs);
   if (p === "/api/kpis") return kpis();
+  if (p === "/api/insights") return copy(D.insights);
   if (p === "/api/escalations") return copy(server.escalations);
   if ((m = p.match(/^\/api\/escalations\/(\d+)$/)) && method === "POST") {
     const item = server.escalations.find((e) => String(e._id) === m[1]);
@@ -587,7 +1242,7 @@ function deviceSocket(rid) {
     server.phone = { sock, deviceId, rid, ring: null };
     sock._deliver({ type: "welcome", device_id: deviceId, retailer: { retailer_id: rid, name: r.name, city: r.city,
       language: r.language, language_code: r.language_code, do_not_call: r.do_not_call } });
-    if (r.do_not_call) return; // the agent never calls a do-not-call shop, even in the mock
+    if (r.do_not_call || SCENE === "messages") return; // never ring a do-not-call shop; the Messages scene stays quiet
     const delay = SCENE === "ringing" || SCENE === "incall" || SCENE === "ended" ? 400 : SCENE === "waiting" ? 600000 : 3500;
     const callId = newId("call");
     const voice = D.config.default_voice;

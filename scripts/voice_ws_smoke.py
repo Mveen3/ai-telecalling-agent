@@ -18,7 +18,7 @@ Usage::
 
 Decision: a scripted WebSocket phone over a browser test, because it needs no microphone or browser automation,
 reproduces the exact wire protocol of ``ui/assets/retailer.js`` and gives repeatable timings. It never prints keys.
-REQ: FR-02, FR-03 (and the voice latency targets in docs/ARCHITECTURE.md).
+REQ: FR-02, FR-03 (and the voice latency targets in docs/design/ARCHITECTURE.md).
 """
 
 from __future__ import annotations

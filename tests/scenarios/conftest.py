@@ -27,21 +27,24 @@ def call(repo: SQLiteRepository, settings: Settings) -> Runner:
         settings: Settings.
 
     Returns:
-        ``call(retailer_id, lines, clock=None) -> (session, replies)``; replies[0] is the opening.
+        ``call(retailer_id, lines, clock=None, channel="text_sim") -> (session, replies)``; replies[0] is the
+        opening.
     """
-    def run(retailer_id: str, lines: list[str], clock: datetime | None = None) -> tuple[Session, list[Reply]]:
+    def run(retailer_id: str, lines: list[str], clock: datetime | None = None,
+            channel: str = "text_sim") -> tuple[Session, list[Reply]]:
         """Play the lines in order until the call ends.
 
         Args:
             retailer_id: The retailer to call.
             lines: The retailer's turns, in order (lines after the agent ends the call are not played).
             clock: A fixed demo time for the call, or None for the configured demo clock.
+            channel: The channel (``voice_ws`` for behaviour that only exists on a call, such as silence).
 
         Returns:
             The session and every agent reply (replies[0] is the opening).
         """
         engine = DialogueEngine(repo, settings, llm=None, clock=(lambda: clock) if clock else None)
-        sess, first = engine.start(retailer_id)
+        sess, first = engine.start(retailer_id, channel=channel)
         replies = [first]
         for line in lines:
             if replies[-1].end:

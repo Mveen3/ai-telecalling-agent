@@ -13,7 +13,7 @@ Re-resolve every SKU from the retailer's raw words; reject values the retailer d
 
 ## Why
 
-- Each rail answers a failure seen in our own tests (`docs/MODEL_SELECTION.md` 4.1, 4.2).
+- Each rail answers a failure seen in our own tests (`docs/design/MODEL_SELECTION.md` 4.1, 4.2).
 - Every resolver ambiguity set and 55 quantity expressions are unit-tested.
 
 ## Alternatives considered
