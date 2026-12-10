@@ -220,4 +220,4 @@ Found in test calls on 2026-12-10. Tests: `tests/scenarios/test_live_feedback.py
 - **Text mode:** every P0 row except E33 and E34 runs in text mode with a scripted LLM.
 - **Voice:** E31, E33, E34, E36, E44 and E45 are tested on the voice processor with simulated frames (`tests/unit/test_voice_ws.py`, `tests/unit/test_voice_resilience.py`); E33 also runs as a whole call through the real pipeline (`tests/unit/test_voice_full_call.py`); the hosted flow is checked end to end with real providers by `scripts/e2e_live_demo.py`. Recorded-audio replay (planned for E31, E33, E34 and S1) is not built.
 - **Language openings:** a parametrised text test covers all 97 callable retailers: opening, disclosure, identity question and read-back in each `Preferred_Language`.
-- **User actions:** a live rehearsal of the surprise scenarios and native-speaker listen tests for each demo language.
+- **Not yet done:** native-speaker listen tests for each language.

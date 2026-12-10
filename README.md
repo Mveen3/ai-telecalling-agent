@@ -2,7 +2,7 @@
 
 A voice AI agent that phones kirana retailers in their own language, says it is an AI, checks it is speaking to the right shop, recommends Marico products from that shop's own purchase history, checks stock at the shop's mapped distributor, and captures a read-back-confirmed order as structured JSON for an order-management system. It handles complaints, callbacks, do-not-call requests and hand-offs to a human. The same assistant also works by text message: it messages a shop when a product is due and answers each reply at once, whenever it comes. One dialogue engine drives the hosted phone call, the text messages, a local browser call, a command-line text simulator and the test suite.
 
-**Demo video:** _link added at submission_ · **Try it live:** [marico-gt-voice-agent.cloud.run](https://marico-gt-voice-agent.cloud.run) (retailer phone: `/retailer`; Marico console: `/console`, whose passcode is sent with the submission, never stored in this repository) · **Sample calls without any API key:** [`outputs/samples/`](outputs/samples) (Hindi, English, Tamil; transcripts and order JSON) and a 43-second [audio clip](outputs/samples/audio) of the agent in a live call
+**Try it live:** [marico-gt-voice-agent.cloud.run](https://marico-gt-voice-agent.cloud.run) (retailer phone: `/retailer`; Marico console: `/console`, whose passcode is sent with the submission, never stored in this repository) · **Sample calls without any API key:** [`outputs/samples/`](outputs/samples) (Hindi, English, Tamil; transcripts and order JSON) and a 43-second [audio clip](outputs/samples/audio) of the agent in a live call
 
 ## How the live demo works
 
@@ -156,7 +156,7 @@ The full index, grouped into design, evaluation, operations and business, is [do
 
 | Deliverable | Document |
 |---|---|
-| A. Working prototype | This repository, the live demo above, [outputs/samples/](outputs/samples/README.md) and [docs/operations/DEMO_SCRIPT.md](docs/operations/DEMO_SCRIPT.md) |
+| A. Working prototype | This repository, the live demo above, [outputs/samples/](outputs/samples/README.md) and [docs/screenshots/](docs/screenshots/) |
 | B. Product and technology architecture (decisions D01-D31) | [docs/design/ARCHITECTURE.md](docs/design/ARCHITECTURE.md), [docs/design/MODEL_SELECTION.md](docs/design/MODEL_SELECTION.md), [docs/adr/](docs/adr/README.md) (records 0001-0025) |
 | B. Roadmap to 5 lakh outlets called in a day | [docs/business/ROADMAP.md](docs/business/ROADMAP.md) (scale section) |
 | C. Business logic: when to call, what, how much, cross-sell, escalation | [docs/design/BUSINESS_LOGIC.md](docs/design/BUSINESS_LOGIC.md) |

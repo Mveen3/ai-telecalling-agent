@@ -184,11 +184,8 @@ The paid Gemini re-run listed here on 2026-12-08 was run on 2026-12-09 (section 
 |---|---|---|---|---|---|
 | `SARVAM_API_KEY` | STT, TTS, hedged LLM fallback | Set, works | https://dashboard.sarvam.ai | Rs 100 credit that does not expire (~200 STT minutes); top up Rs 1,000-2,000 for testing and the demo | **Required** for voice |
 | `GEMINI_API_KEY` | Main LLM when run locally (Gemini API); Assamese TTS; offline judge | Set; the 2026-12-09 re-run used a billed key (paid tier). Cloud Run uses the same key from Secret Manager by default; `GEMINI_BACKEND=vertex` uses the service account instead | https://aistudio.google.com/apikey | Free tier: 20 requests per model per day, too few for testing | Optional (without it, Sarvam becomes the only LLM) |
-| `HF_TOKEN` | Indic Parler-TTS (Assamese lines) | Not set; not used since D25 (Gemini TTS speaks Assamese) | https://huggingface.co/ai4bharat/indic-parler-tts (accept the terms), then a read token | Free | Not needed |
-| `AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION` | Live Assamese TTS | Not set; not used since D25 | https://portal.azure.com (Speech resource) | F0 tier: 0.5M characters a month (https://azure.microsoft.com/en-us/pricing/details/speech/) | Not needed |
-| `ANTHROPIC_API_KEY` | Alternative fallback LLM or judge | Not set | https://console.anthropic.com | No free tier ($5 minimum) | Optional |
-| `SONIOX_API_KEY` | Standby STT | Not set | https://console.soniox.com | - | Optional |
-| `EXOTEL_*` | Telephony adapter (P2) | Not set | - | - | Not needed: no real phone lines in the prototype, because Indian numbers need KYC of a registered business (`docs/business/ROADMAP.md` section 2) |
+
+No other provider keys are used: the alternatives in section 6 were not adopted.
 
 Hosted demo: `CONSOLE_PASSCODE` and `SESSION_SECRET` protect the Marico console. On Cloud Run, `scripts/deploy_gcp.sh` copies them and the Sarvam key (and the Gemini key, when present) from `.env` into Secret Manager without printing them (`docs/operations/DEPLOYMENT.md`). `STT_KEYTERMS` (`none`, `brands` or `full`) is an optional setting, not a key.
 
@@ -196,7 +193,7 @@ Hosted demo: `CONSOLE_PASSCODE` and `SESSION_SECRET` protect the Marico console.
 
 | Risk | Mitigation | Revisit if |
 |---|---|---|
-| Sarvam is the only speech vendor (STT and TTS): an outage stops voice calls | Gemini takes over STT or TTS mid-call (D27); the LLM no longer depends on one vendor (Gemini primary, Sarvam hedge); text messages; demo video as backup | Sarvam error rate > 1% in rehearsals |
+| Sarvam is the only speech vendor (STT and TTS): an outage stops voice calls | Gemini takes over STT or TTS mid-call (D27); the LLM no longer depends on one vendor (Gemini primary, Sarvam hedge); text messages as a fallback channel | Sarvam error rate > 1% in rehearsals |
 | Credit runs out mid-demo | Top-up before rehearsals; `scripts/preflight.py --online` checks the keys and makes live Sarvam and Gemini calls | - |
 | Streaming TTS too slow | Sentence-level streaming and short turns (pre-rendered lines and fillers are designed, not built). Measured 2026-12-09: first reply audio 0.59-0.72 s after the end of speech in the hosted end-to-end test | Tool-turn p95 > 3.5 s in live calls |
 | Real audio is harder than synthetic clips | Phonetic resolver, homophone sets, confirm before commit; keyterms available through `STT_KEYTERMS` but off by default after a live failure (section 9.4) | Entity accuracy on real audio < 85% |

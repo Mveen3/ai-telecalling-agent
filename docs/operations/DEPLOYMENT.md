@@ -104,12 +104,11 @@ Settings are passed as environment variables. Every one has a safe default.
 4. In the console, R059 appears under online retailers. Choose a voice and press **Call**.
 5. The phone rings. Accept, and the agent opens the call in Hindi.
 
-## 5. Demo-day checklist
+## 5. Operating checklist
 
-- Keep one instance warm (`MIN_INSTANCES=1`, the default), so there is no cold start. Place one warm-up call 10 minutes before the demo.
+- Keep one instance warm (`MIN_INSTANCES=1`, the default), so there is no cold start. Place one warm-up call a few minutes before a session.
 - **Phone:** keep it unlocked with the page open, because a locked screen pauses the browser. Use earphones for clean barge-in. Close other apps that use the microphone.
-- **Remote interview:** the panel cannot hear your phone over a video call. Join as the retailer in a second laptop browser window with a headset, or send the panel the `/retailer` link so they can play the retailer themselves.
-- **Console access for the panel:** share the URL and the console passcode outside the repository. One retailer can be in one call at a time, and at most 3 calls run at once.
+- **Console access:** share the URL and the console passcode outside the repository. One retailer can be in one call at a time, and at most 3 calls run at once.
 - **Fallback:** the console's **Text messages** view runs the same engine in writing, without audio.
 - **Text-message outreach:** press **Run outreach now** in the **Text messages** view rather than waiting for the timer (see the CPU note in section 7).
 

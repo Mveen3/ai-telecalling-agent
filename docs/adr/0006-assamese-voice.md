@@ -1,6 +1,6 @@
 # ADR 0006: Assamese voice through a second vendor
 
-- **Status:** Accepted; depends on a user action (HF token or Azure key)
+- **Status:** Accepted; partly superseded by ADR 0019 (Gemini TTS speaks Assamese)
 - **Decision ID:** D07
 
 ## Context
@@ -25,7 +25,7 @@ Text mode runs fully in Assamese. In voice, pre-render the fixed Assamese lines 
 
 ## Consequences
 
-Needs `HF_TOKEN` (gated model) or `AZURE_SPEECH_KEY`; both are optional and pending.
+Superseded for live Assamese speech by ADR 0019: Gemini TTS speaks the Assamese lines, so neither the Indic Parler-TTS model nor an Azure key is used.
 
 ## Revisit if
 

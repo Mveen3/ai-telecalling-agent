@@ -22,12 +22,11 @@ Start with the [project README](../README.md) (what the agent does, the quicksta
 | [JUDGE_REPORT.md](evaluation/JUDGE_REPORT.md) | LLM-judge quality scores for the sample calls (pass/fail comes from the deterministic tests) |
 | [DATA_AUDIT.md](evaluation/DATA_AUDIT.md) | Checks on the synthetic workbook, its traps, and how the design handles each one |
 
-## Operations: running and demonstrating it
+## Operations: running it
 
 | Document | What it covers |
 |---|---|
 | [DEPLOYMENT.md](operations/DEPLOYMENT.md) | Deploying the hosted demo to Google Cloud Run: secrets, settings, the short URL, troubleshooting |
-| [DEMO_SCRIPT.md](operations/DEMO_SCRIPT.md) | A 5-7 minute live demo of the ring flow, with lines for each surprise scenario |
 
 ## Business: impact and the path to scale
 
